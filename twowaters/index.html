@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="《松骨峰阻击战》是以 1950 年 11 月松骨峰战斗为背景的单人 3D 第一人称剧情关卡。">
+  <title>松骨峰阻击战</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="vendor/three.min.js"></script>
+  <script defer src="campaign.js"></script>
+  <script defer src="assets/atlas.js"></script>
+  <script defer src="landscape.js"></script>
+  <script defer src="rig.js"></script>
+  <script defer src="actors.js"></script>
+  <script defer src="battle.js"></script>
+  <script defer src="feedback.js"></script>
+  <script defer src="ordnance.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <main id="screen">
+    <canvas id="view" aria-label="3D 游戏画面"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
+    <div id="low-health" aria-hidden="true"></div>
+    <div id="damage" aria-hidden="true"></div>
+
+    <section id="menu" class="overlay briefing" aria-labelledby="title">
+      <header class="masthead">
+        <a href="../index.html">ZANDER CHEN <span>／</span> 游戏库</a>
+        <span class="masthead-date">1950.11.30　/　朝鲜北部</span>
+      </header>
+      <div class="briefing-content">
+        <div class="chapter"><span></span> 任务 01 / 10</div>
+        <h1 id="title">松骨峰<span>阻击战</span></h1>
+        <p class="briefing-copy">拂晓，山下传来车队的引擎声。你随志愿军三连登上石脊，在烟火中接应失联的战友。</p>
+        <div class="menu-actions">
+          <button id="start" class="primary" disabled>正在载入阵地</button>
+          <button id="continue" hidden>继续检查点</button>
+        </div>
+        <p class="briefing-meta" id="support">单人剧情　·　约 6–8 分钟　·　桌面键鼠</p>
+      </div>
+      <footer class="briefing-footer">
+        <span>抗美援朝　/　第二次战役</span>
+        <span>基于历史背景创作的虚构任务</span>
+      </footer>
+    </section>
+
+    <section id="hud" hidden aria-label="任务状态">
+      <div class="objective">
+        <span id="objective-index" class="small-label"></span>
+        <strong id="objective-title"></strong>
+        <span id="objective-detail"></span>
+        <div id="hold" hidden><span id="hold-label"></span><progress id="hold-meter" max="1" value="0"></progress></div>
+        <span id="squad" class="small-label" hidden></span>
+      </div>
+      <div class="bearing" aria-hidden="true"><span id="ruler"></span><div id="heading"></div><div id="bearing-target"></div></div>
+      <button id="pause" class="pause-button" aria-label="暂停游戏">Ⅱ</button>
+      <div id="goal-world" aria-hidden="true" hidden></div>
+      <div id="unit-markers" aria-hidden="true" hidden></div>
+      <div id="ammo-world" aria-hidden="true" hidden><span>弹药</span></div>
+      <div id="medkit-world" aria-hidden="true" hidden><span>医药包</span></div>
+      <div id="reticle" aria-hidden="true"></div>
+      <div id="threat-arcs" aria-hidden="true"><i hidden></i><i hidden></i><i hidden></i></div>
+      <div id="threat-copy" hidden role="status"></div>
+      <div id="prompt" hidden></div>
+      <div id="toast" hidden role="status"></div>
+      <div id="incoming" hidden role="status"></div>
+      <div id="subtitle" hidden><span id="speaker"></span><div id="line"></div></div>
+      <div id="field-voice" hidden><span id="field-speaker"></span><div id="field-line"></div></div>
+      <div id="squad-orders" hidden aria-label="队伍指令">
+        <strong>队伍指令</strong>
+        <div><kbd>1</kbd> 分散跟上</div><div><kbd>2</kbd> 就地掩护</div><div><kbd>3</kbd> 呼叫支援</div>
+        <small><kbd>Q</kbd> 关闭</small>
+      </div>
+      <div id="hint" hidden></div>
+      <div class="vitals">
+        <div class="life-heading"><span class="small-label">生命</span><strong id="health-value">100</strong></div>
+        <div class="health-track"><div id="health"></div></div>
+        <div id="stamina" hidden><span class="small-label">冲刺</span><div class="stamina-track"><div id="stamina-bar"></div></div></div>
+      </div>
+      <div class="weapon"><span id="weapon-state" class="small-label">步枪</span><div><strong id="ammo">5</strong><span id="reserve">/ 30</span></div><span id="grenades" class="small-label"></span></div>
+    </section>
+
+    <section id="panel" class="overlay modal-wrap" hidden aria-labelledby="panel-title">
+      <div class="modal">
+        <p class="chapter"><span></span> 松骨峰阻击战</p>
+        <h2 id="panel-title"></h2>
+        <p id="panel-copy"></p>
+        <dl id="results" hidden></dl>
+        <div id="options" hidden>
+          <div class="option"><label for="quality">光影品质</label><select id="quality"><option value="high">精细</option><option value="low">流畅</option></select></div>
+          <div class="option"><label for="volume">声音</label><input id="volume" type="range" min="0" max="100" value="65"></div>
+          <div class="option"><label for="battle-voice">战场语音</label><select id="battle-voice"><option value="on">开启</option><option value="off">字幕</option></select></div>
+          <div class="option"><label for="sensitivity">鼠标灵敏度</label><input id="sensitivity" type="range" min="35" max="200" value="100"></div>
+          <div class="option"><label for="aim-sensitivity">瞄准时灵敏度</label><input id="aim-sensitivity" type="range" min="20" max="110" value="65"></div>
+          <div class="option"><label for="aim-mode">右键瞄准</label><select id="aim-mode"><option value="hold">按住</option><option value="toggle">切换</option></select></div>
+          <div class="option"><label for="fov">视野 <output id="fov-value" for="fov">65°</output></label><input id="fov" type="range" min="55" max="85" value="65"></div>
+          <div class="keys"><div><kbd>W A S D</kbd> 移动</div><div><kbd>鼠标</kbd> 视角</div><div><kbd>Shift</kbd> 奔跑</div><div><kbd>C</kbd> 蹲伏</div><div><kbd>左键</kbd> 射击</div><div><kbd>右键</kbd> 瞄准</div><div><kbd>R</kbd> 换弹</div><div><kbd>G</kbd> 手榴弹</div><div><kbd>E</kbd> 互动</div><div><kbd>Q</kbd> 队伍指令</div></div>
+        </div>
+        <div class="menu-actions">
+          <button id="panel-main" class="primary"></button>
+          <button id="panel-menu">返回标题</button>
+        </div>
+        <p class="fallback">鼠标未锁定时，按住 <kbd>Alt</kbd> 移动鼠标，或用方向键转动视角。</p>
+      </div>
+    </section>
+    <noscript>需要启用 JavaScript 才能进入阵地。</noscript>
+  </main>
+</body>
+</html>
