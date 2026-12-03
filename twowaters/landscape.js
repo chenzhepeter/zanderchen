@@ -18,7 +18,7 @@
     material.customProgramCacheKey = () => 'ridge-' + surface;
     material.onBeforeCompile = shader => {
       shader.uniforms.ridgeHaze = haze;
-      const vertex = 'varying vec3 ridgeWorld;\n' + (terrain ? 'attribute vec3 groundWeights; varying vec3 weights;\n' : '');
+      const vertex = 'varying vec3 ridgeWorld;\n' + (terrain ? 'attribute vec4 groundWeights; varying vec4 weights;\n' : '');
       shader.vertexShader = vertex + shader.vertexShader.replace('#include <project_vertex>', `
         vec4 ridgePosition = vec4(transformed,1.);
         #ifdef USE_INSTANCING
@@ -32,7 +32,7 @@
       if (terrain) {
         shader.fragmentShader = shader.fragmentShader.replace('#include <map_pars_fragment>', `
           #include <map_pars_fragment>
-          varying vec3 weights;
+          varying vec4 weights;
           vec3 sampleGround(vec2 uv, vec2 tile) {
             float scale = .4921875;
             vec2 point = fract(uv)*scale+tile+vec2(.00390625);
@@ -46,12 +46,23 @@
           float aggregate = smoothstep(.23,.74,weights.x+(frost.r-soil.r)*.52);
           vec3 surface = mix(soil, frost, aggregate*(1.-weights.z));
           surface = mix(surface,slate,weights.y);
+          vec3 churned = mix(soil*vec3(.66,.55,.47),slate*.62,smoothstep(.17,.49,slate.r));
+          surface = mix(surface,churned,weights.w);
           diffuseColor.rgb *= surface*(.94+.17*weights.z);
-          float relief = dot(surface,vec3(.42,.44,.14))*.11;
+          float relief = dot(surface,vec3(.42,.44,.14))*(.11+.10*weights.w);
         `).replace('#include <normal_fragment_maps>', `
           #ifdef USE_BUMPMAP
             normal=perturbNormalArb(-vViewPosition,normal,vec2(dFdx(relief),dFdy(relief)),faceDirection);
           #endif
+        `);
+      } else if (surface === 'foliage') {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>', `
+          #include <alphatest_fragment>
+          float clearance = length(vViewPosition);
+          if (clearance < .82) {
+            float stipple = fract(52.9829189 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+            if (stipple >= smoothstep(.29,.82,clearance)) discard;
+          }
         `);
       } else if (surface === 'rock') {
         shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
@@ -173,19 +184,21 @@
   function buildLandscape(scene) {
     scene.fog = new T.FogExp2(fogColor, .007);
     const [soil, , slate, wood, atlas] = surfaceMaps();
-    const rng = random(296117), colliders = [], occluders = [], materials = new Map(), cover = [];
-    const sun = new T.DirectionalLight(0xffd8ae, 3.35);
-    const skyLight = new T.HemisphereLight(0xb2ccf4, 0x69635b, 1.52);
+    const rng = random(296117), colliders = [], collisionTiles = new Map(), materials = new Map(), cover = [];
+    const tileSize=8, collisionRay=new T.Raycaster(), collisionDirection=new T.Vector3(), intersections=[];
+    const sun = new T.DirectionalLight(0xffd2a4, 3.35);
+    const skyLight = new T.HemisphereLight(0xa8c5f4, 0x615447, 1.29);
     sun.castShadow = true;
     Object.assign(sun.shadow.camera, { near: .7, far: 258, left: -73, right: 73, top: 73, bottom: -73 });
     sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.normalBias = .085;
-    sun.shadow.bias = -.00034;
-    sun.shadow.radius = 3;
+    sun.shadow.normalBias = .065;
+    sun.shadow.bias = -.00037;
+    sun.shadow.radius = 3.5;
     sun.shadow.mapSize.set(3072, 3072);
     scene.add(sun, sun.target, skyLight);
-    const flash = new T.PointLight(0xffa654, 0, 14, 2), blast = new T.PointLight(0xff8439, 0, 42, 2);
-    scene.add(flash, blast);
+    const flash = new T.PointLight(0xffa654, 0, 14, 2);
+    const blasts = Array.from({length:2},()=>({light:new T.PointLight(0xff984d,0,42,2),life:0,weight:0}));
+    scene.add(flash,...blasts.map(blast=>blast.light));
     const cloudTime = { value: 0 }, dawnColor = { value: 0 };
     const sky = new T.Mesh(new T.SphereGeometry(900, 36, 24), new T.ShaderMaterial({
       uniforms: { sunDir: { value: dawn }, seconds: cloudTime, dawnColor },
@@ -216,45 +229,73 @@
     sky.renderOrder = -10;
     scene.add(sky);
 
-    const terrain = new T.PlaneGeometry(640, 700, 320, 350).rotateX(-Math.PI / 2);
-    terrain.translate(0, 0, -208);
+    // A denser play area makes blast lips continuous without subdividing the far hills.
+    function terrainAxis(min, near, far, max) {
+      const values=[];
+      for(let i=min;i<near;i+=4) values.push(i);
+      for(let i=near;i<far;i++) values.push(i);
+      for(let i=far;i<max;i+=4) values.push(i);
+      return [...values,max];
+    }
+    const columns=terrainAxis(-320,-96,96,320);
+    const rows=terrainAxis(-142,-18,270,558).reverse();
+    const terrain = new T.PlaneGeometry(640,700,columns.length-1,rows.length-1).rotateX(-Math.PI/2);
     const pos = terrain.attributes.position, uv = terrain.attributes.uv;
-    const weights = new Float32Array(pos.count * 3);
+    const weights = new Float32Array(pos.count * 4);
     const earthMarks = new Float32Array(pos.count);
+    const terrainCuts = new Map(), terrainObjects = [];
     for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), s = -pos.getZ(i), y = ground(x, s);
+      const x=columns[i%columns.length], s=rows[Math.floor(i/columns.length)];
       const track = C.pathDistance(x, s), road = Math.abs(x - C.roadX(s));
       const frost = clamp(.52 + Math.sin(x * .082 + s * .075) * .18 +
         Math.cos(s * .183 - x * .096) * .23 + Math.sin(x * .52 + s * .47) * .12, 0, 1);
       const stony = smooth(.12, .65, Math.abs(ground(x + .6, s) - ground(x - .6, s))) * .65;
-      pos.setY(i, y);
+      pos.setXYZ(i,x,ground(x,s),-s);
       uv.setXY(i, x * .47, s * .47);
       earthMarks[i] = Math.max(.68 * (1 - smooth(1.6, 4.9, track)), 1 - smooth(2.8, 5.0, road));
-      weights.set([frost, stony, Math.max(earthMarks[i], smooth(.10,.75,-C.craterOffset(x,s)))], i * 3);
+      weights.set([frost,stony,Math.max(earthMarks[i],smooth(.06,.70,Math.abs(C.craterOffset(x,s)))),0],i*4);
     }
     terrain.computeVertexNormals();
-    terrain.setAttribute('groundWeights', new T.BufferAttribute(weights, 3));
-    const terrainCuts = [];
+    terrain.setAttribute('groundWeights', new T.BufferAttribute(weights, 4).setUsage(T.DynamicDrawUsage));
+    pos.setUsage(T.DynamicDrawUsage);
+    terrain.attributes.normal.setUsage(T.DynamicDrawUsage);
     function refreshArea(x, s, radius) {
-      const column = Math.round((x-pos.getX(0))/2), row = Math.round((-pos.getZ(0)-s)/2);
-      const span = Math.ceil(radius/2) + 2;
+      const extent=radius+1.5;
+      const startX=columns.findIndex(px=>px>=x-extent);
+      const startS=rows.findIndex(ps=>ps<=s+extent);
       const normals = terrain.attributes.normal, tint = terrain.attributes.groundWeights;
-      for(let j=Math.max(0,row-span);j<=Math.min(350,row+span);j++) {
-        for(let i=Math.max(0,column-span);i<=Math.min(320,column+span);i++) {
-          const vertex = j*321+i, px=pos.getX(vertex), ps=-pos.getZ(vertex);
+      if(startX<0 || startS<0) return;
+      for(let j=startS;j<rows.length && rows[j]>=s-extent;j++) {
+        for(let i=startX;i<columns.length && columns[i]<=x+extent;i++) {
+          const vertex=j*columns.length+i, px=columns[i], ps=rows[j];
           pos.setY(vertex,ground(px,ps));
-          tint.setZ(vertex,Math.max(earthMarks[vertex],smooth(.10,.75,-C.craterOffset(px,ps))));
-          const nx = ground(px-1,ps)-ground(px+1,ps), nz = ground(px,ps+1)-ground(px,ps-1);
-          const len = Math.hypot(nx,2,nz);
-          normals.setXYZ(vertex,nx/len,2/len,nz/len);
+          const soil=Math.abs(C.craterOffset(px,ps));
+          tint.setZ(vertex,Math.max(earthMarks[vertex],smooth(.06,.70,soil)));
+          let burn=0;
+          for(const [cx,cs,r,depth] of terrainCuts.keys()) {
+            const distance=Math.hypot(px-cx,ps-cs);
+            burn=Math.max(burn,(1-smooth(r*.47,r*1.12,distance))*(.32+depth*.23));
+          }
+          tint.setW(vertex,burn);
+          const nx=ground(px-.55,ps)-ground(px+.55,ps), nz=ground(px,ps+.55)-ground(px,ps-.55);
+          const len=Math.hypot(nx,1.1,nz);
+          normals.setXYZ(vertex,nx/len,1.1/len,nz/len);
         }
       }
+      for(const {mesh,base} of terrainObjects) {
+        const {x:px,z}=mesh.position;
+        if(Math.abs(px-x)<extent && Math.abs(-z-s)<extent) {
+          mesh.position.y=ground(px,-z)+base;
+          mesh.updateMatrixWorld(true);
+        }
+      }
+      refreshInstances(x,s,extent);
       pos.needsUpdate = normals.needsUpdate = tint.needsUpdate = true;
     }
     const land = new T.Mesh(terrain, atmospheric(new T.MeshStandardMaterial({
       color: 0xffffff, roughness: .86, map: atlas, bumpMap: atlas,
     }), 'terrain'));
-    land.receiveShadow = true;
+    land.castShadow = land.receiveShadow = true;
     scene.add(land);
 
     const cube = new T.BoxGeometry(1, 1, 1);
@@ -266,6 +307,19 @@
       points.setXYZ(i, x * f + y * .12, y * f, z * f - x * .12);
     }
     rockShape.computeVertexNormals();
+    // Blend matching facet normals before applying the small slate relief in the shader.
+    const rockNormals=rockShape.attributes.normal, rockFacets=new Map();
+    const rockKeys=Array.from({length:points.count},(_,i)=>
+      [points.getX(i),points.getY(i),points.getZ(i)].map(value=>Math.round(value*10000)).join('/'));
+    const facet=new T.Vector3(), rockNormal=new T.Vector3();
+    for(const [i,key] of rockKeys.entries()) {
+      if(!rockFacets.has(key)) rockFacets.set(key,new T.Vector3());
+      rockFacets.get(key).add(facet.fromBufferAttribute(rockNormals,i));
+    }
+    for(const [i,key] of rockKeys.entries()) {
+      rockNormal.copy(rockFacets.get(key)).normalize().lerp(facet.fromBufferAttribute(rockNormals,i),.37).normalize();
+      rockNormals.setXYZ(i,rockNormal.x,rockNormal.y,rockNormal.z);
+    }
     rockShape.setAttribute('uv', new T.Float32BufferAttribute(Array.from({ length: points.count * 2 }, (_, i) => {
       const k = i >> 1;
       return i % 2 ? points.getY(k) * .70 + points.getZ(k) * .41 : points.getX(k) * .68 + points.getZ(k) * .42;
@@ -281,10 +335,46 @@
       return materials.get(key);
     }
 
-    function obstacle(x, s, w, d, angle, mesh) {
-      const c = Math.cos(angle), r = Math.sin(angle);
-      colliders.push({ x, s, w, d, c, r, mesh });
-      if (mesh) occluders.push(mesh);
+    function obstacle(mesh) {
+      mesh.updateMatrixWorld(true);
+      const vertices=mesh.geometry.attributes.position;
+      const projected=[], vertex=new T.Vector3();
+      let bottom=Infinity, top=-Infinity;
+      for(let i=0;i<vertices.count;i++) {
+        vertex.fromBufferAttribute(vertices,i).applyMatrix4(mesh.matrixWorld);
+        projected.push({x:vertex.x,s:-vertex.z});
+        bottom=Math.min(bottom,vertex.y);
+        top=Math.max(top,vertex.y);
+      }
+      const shape=C.footprint(projected);
+      const collider={...shape,mesh,bottom:bottom-mesh.position.y,top:top-mesh.position.y};
+      colliders.push(collider);
+      for(let i=Math.floor(shape.minX/tileSize);i<=Math.floor(shape.maxX/tileSize);i++) {
+        for(let j=Math.floor(shape.minS/tileSize);j<=Math.floor(shape.maxS/tileSize);j++) {
+          const key=i+':'+j;
+          if(!collisionTiles.has(key)) collisionTiles.set(key,[]);
+          collisionTiles.get(key).push(collider);
+        }
+      }
+      return collider;
+    }
+
+    function nearbyObstacles(x,s,toX,toS,padding=0) {
+      const left=Math.floor((Math.min(x,toX)-padding)/tileSize);
+      const right=Math.floor((Math.max(x,toX)+padding)/tileSize);
+      const start=Math.floor((Math.min(s,toS)-padding)/tileSize);
+      const end=Math.floor((Math.max(s,toS)+padding)/tileSize);
+      if(left===right && start===end) return collisionTiles.get(left+':'+start)??[];
+      if((right-left+1)*(end-start+1)>24) return colliders;
+      const result=new Set();
+      for(let i=left;i<=right;i++) for(let j=start;j<=end;j++) {
+        for(const item of collisionTiles.get(i+':'+j)??[]) result.add(item);
+      }
+      return result;
+    }
+
+    function attachToGround(mesh) {
+      terrainObjects.push({mesh,base:mesh.position.y-ground(mesh.position.x,-mesh.position.z)});
     }
 
     function coverAround(x, s, w, d, angle, quality) {
@@ -306,17 +396,26 @@
 
     function impactTerrain(x,s,radius,depth) {
       if(!C.addCrater(x,s,radius,depth)) return;
-      terrainCuts.push({x,s,radius,spots:craterCover(x,s,radius)});
-      refreshArea(x,s,radius);
+      const crater=C.craters.findLast(entry=>entry[0]===x && entry[1]===s && entry[3]===depth);
+      const replaced=[...terrainCuts.keys()].find(entry=>!C.craters.includes(entry));
+      terrainCuts.set(crater,craterCover(x,s,radius));
+      if(replaced) {
+        removeCraterCover(replaced);
+        refreshArea(...replaced);
+      }
+      refreshArea(...crater);
+    }
+
+    function removeCraterCover(crater) {
+      for(const spot of terrainCuts.get(crater)) cover.splice(cover.indexOf(spot),1);
+      terrainCuts.delete(crater);
     }
 
     function resetTerrain() {
       C.resetCraters();
-      for(const {x,s,radius,spots} of terrainCuts) {
-        for(const spot of spots) cover.splice(cover.indexOf(spot),1);
-        refreshArea(x,s,radius);
-      }
-      terrainCuts.length=0;
+      const cuts=[...terrainCuts.keys()];
+      for(const crater of cuts) removeCraterCover(crater);
+      for(const crater of cuts) refreshArea(...crater);
     }
 
     function rock(x, s, width, height, depth, angle, cover = true) {
@@ -326,9 +425,10 @@
       m.rotation.set(.14, angle, -.09);
       m.castShadow = m.receiveShadow = true;
       scene.add(m);
+      attachToGround(m);
+      const shape=obstacle(m);
       if (cover) {
-        obstacle(x, s, width * .49, depth * .47, angle, m);
-        coverAround(x,s,width*.49+.66,depth*.47+.66,angle,1.3);
+        coverAround(x,s,(shape.maxX-shape.minX)*.5+.59,(shape.maxS-shape.minS)*.5+.59,0,1.3);
       }
     }
 
@@ -365,8 +465,9 @@
       [5,146,3.7,-.42],[-28,204,3.4,.18],[-13,207,3.8,.59],[-23.8,216.9,3.3,.26],
       [-12,227,4.1,-.25],[2,218,3.8,.42],[-33,230,4.45,-.07]]) {
       const pad=box(scene,x,ground(x,s)+.30,-s,length,.68,.66,'#716c5b',soil);
+      attachToGround(pad);
       pad.rotation.y=yaw;
-      obstacle(x,s,length/2,.37,yaw,pad);
+      obstacle(pad);
       coverAround(x,s,length/2+.63,1.06,yaw,1.6);
       for (const row of [0,1]) for(let j=0;j<Math.ceil(length/.52);j++) {
         const at=(j+.5)/Math.ceil(length/.52)*length-length/2+(row?.065:0);
@@ -377,6 +478,8 @@
         bag.rotation.y=yaw+(rng()-.5)*.29;
         bag.castShadow=bag.receiveShadow=true;
         scene.add(bag);
+        attachToGround(bag);
+        obstacle(bag);
       }
     }
     const crates = [
@@ -386,8 +489,9 @@
     for (const [x, s, w, h] of crates) {
       const y = ground(x, s);
       const m = box(scene, x, y + .40 * h, -s, w, h, .84, '#aa9f92', wood);
-      obstacle(x, s, w / 2, .42, 0, m);
-      for (const dx of [-.34,.34]) box(scene, x + dx, y + .42 * h, -s, .13, h + .05, .88, '#817f73', wood);
+      attachToGround(m);
+      obstacle(m);
+      for (const dx of [-.34,.34]) attachToGround(box(scene,x+dx,y+.42*h,-s,.13,h+.05,.88,'#817f73',wood));
     }
     const medkitPouches=new Map();
     for(const {id,x,s} of C.medkits) {
@@ -429,8 +533,9 @@
     }
     const trucks = Array.from({ length: 5 }, vehicle);
 
-    const temp = new T.Object3D(), tint = new T.Color();
-    function batch(items, shape, mat, shadow = false) {
+    const temp = new T.Object3D(), tint = new T.Color(), instanceMatrix=new T.Matrix4();
+    const groundedBatches=[];
+    function batch(items, shape, mat, shadow = false, grounded = false) {
       const buckets = new Map();
       for (const o of items) {
         const key = Math.floor(o.x / 54) + ':' + Math.floor(o.s / 58);
@@ -446,11 +551,53 @@
           temp.updateMatrix();
           mesh.setMatrixAt(i, temp.matrix);
           mesh.setColorAt(i, tint.set(item.tint));
+          if(item.solid) {
+            const proxy=new T.Mesh(shape,mat);
+            proxy.position.copy(temp.position);
+            proxy.rotation.copy(temp.rotation);
+            proxy.scale.copy(temp.scale);
+            obstacle(proxy);
+            item.proxy=proxy;
+          }
+          if(grounded) {
+            item.baseX??=item.x;
+            item.baseS??=item.s;
+            item.lift=item.y-ground(item.baseX,item.baseS);
+          }
         });
         mesh.castShadow = shadow;
         mesh.receiveShadow = true;
         mesh.computeBoundingSphere();
         scene.add(mesh);
+        if(grounded) {
+          const xs=items.map(item=>item.baseX), ss=items.map(item=>item.baseS);
+          groundedBatches.push({mesh,items,minX:Math.min(...xs),maxX:Math.max(...xs),minS:Math.min(...ss),maxS:Math.max(...ss)});
+        }
+      }
+    }
+
+    function refreshInstances(x,s,extent) {
+      for(const {mesh,items,minX,maxX,minS,maxS} of groundedBatches) {
+        if(x+extent<minX || x-extent>maxX || s+extent<minS || s-extent>maxS) continue;
+        let dirty=false;
+        for(const [i,item] of items.entries()) {
+          if(Math.abs(item.baseX-x)>=extent || Math.abs(item.baseS-s)>=extent) continue;
+          const height=ground(item.baseX,item.baseS)+item.lift;
+          if(height===item.y) continue;
+          item.y=height;
+          mesh.getMatrixAt(i,instanceMatrix);
+          instanceMatrix.elements[13]=height;
+          mesh.setMatrixAt(i,instanceMatrix);
+          if(item.proxy) {
+            item.proxy.position.y=height;
+            item.proxy.updateMatrixWorld(true);
+          }
+          dirty=true;
+        }
+        if(dirty) {
+          mesh.instanceMatrix.needsUpdate=true;
+          mesh.computeBoundingSphere();
+        }
       }
     }
 
@@ -483,15 +630,15 @@
       const color = needleColor[i % needleColor.length];
       if (dist > 50) { forest.push({ x,s,y:y+h*.5,w:w*2.6,h,d:w*2.6,angle,tint:color }); continue; }
       const bare = s > 75 && s < 148 && x > -22 && x < 21 && rng() < .81;
-      trunks.push({ x,s,y:y+h*.48,w:h*.036,h,d:h*.042,angle,tint:bare?'#444849':'#726c60' });
+      const solid=Math.abs(x)<96 && s>-19 && s<269;
+      trunks.push({ x,s,y:y+h*.48,w:h*.036,h,d:h*.042,angle,solid,tint:bare?'#444849':'#726c60' });
       if (bare) {
-        for (let b = 0; b < 5; b++) trunks.push({ x:x+Math.cos(b*2.4)*w*.26,s:s+Math.sin(b*2.4)*w*.24,y:y+h*(.40+b*.085),
-          w:h*.014,h:h*.21,d:h*.015,angle:(b*2.4),roll:-.88,tint:'#3b403d' });
+        for (let b = 0; b < 5; b++) trunks.push({ x:x+Math.cos(b*2.4)*w*.26,s:s+Math.sin(b*2.4)*w*.24,y:y+Math.max(2.4,h*(.40+b*.085)),
+          w:h*.014,h:h*.21,d:h*.015,angle:(b*2.4),roll:-.88,baseX:x,baseS:s,tint:'#3b403d' });
       } else for (let b = 0; b < 21; b++) {
         const q = b / 21, span = w * (1.69 - q*1.48) * (.84+rng()*.40);
         foliage.push({ x,s,y:y+h*(.26+q*.74),w:span,h:span*.72,d:span*1.1,angle:angle+b*2.393,roll:mix(-.23,.85,q),tint:color });
       }
-      if (dist < 23) obstacle(x,s,h*.033,h*.033,0);
     }
 
     const stalks = [];
@@ -509,20 +656,21 @@
       const size = .055 + (rng()**2)*(dist < 3 ? .25 : 1.02);
       const y = ground(x,s), angle = rng()*6.28;
       if (rng() < mix(.65,.16,smooth(.4,6,dist))) {
-        grit.push({ x,s,y:y+size*.21,w:size*1.44,h:size*.63,d:size,angle,roll:rng()*.52,tint:lowColor[i%4] });
+        grit.push({ x,s,y:y+size*.21,w:size*1.44,h:size*.63,d:size,angle,roll:rng()*.52,
+          solid:size>.76 && dist<32 && Math.abs(x)<96 && s>-19 && s<269,tint:lowColor[i%4] });
       } else if (dist > 1.35 && rng() < .66) {
         scrub.push({ x,s,y,w:size*.72,h:size*.98,d:size*.74,angle,tint:lowColor[i%4] });
       }
     }
     const needles = boughTexture();
-    const foliageMaterial = map => atmospheric(new T.MeshStandardMaterial({
+    const foliageMaterial = (map,surface) => atmospheric(new T.MeshStandardMaterial({
       color: 0xe6e8db, map, alphaTest: .43, side: T.DoubleSide, roughness: 1,
-    }));
-    batch(trunks,new T.CylinderGeometry(.31,.58,1,9),material('#bcb9ae',wood),true);
-    batch(foliage,bough,foliageMaterial(needles),true);
+    }),surface);
+    batch(trunks,new T.CylinderGeometry(.31,.58,1,9),material('#bcb9ae',wood),true,true);
+    batch(foliage,bough,foliageMaterial(needles,'foliage'),true,true);
     batch(forest,trees,foliageMaterial(distantTreeTexture(needles)));
-    batch(grit,new T.IcosahedronGeometry(.6,0),material('#8d938e',slate));
-    batch(scrub,brush,atmospheric(new T.MeshStandardMaterial({ color:0x958d71, side:T.DoubleSide, roughness:1 })));
+    batch(grit,new T.IcosahedronGeometry(.6,0),material('#8d938e',slate),false,true);
+    batch(scrub,brush,atmospheric(new T.MeshStandardMaterial({ color:0x958d71, side:T.DoubleSide, roughness:1 }),'foliage'),false,true);
 
     const cloud = document.createElement('canvas');
     cloud.width = cloud.height = 128;
@@ -547,59 +695,100 @@
       for (let i = 0; i < 17; i++) smoke.push({ x,s,scale, y:ground(x,s),
         phase:i/17, sprite:plume(i%3 ? '#50535a' : '#77746e') });
     }
-    const dust = Array.from({ length:26 }, () => {
+    const dust = Array.from({ length:36 }, () => {
       const sprite = plume('#938c7e');
       sprite.visible = false;
       return { sprite, age:0 };
     });
-    let dustIndex = 0, flashLife = 0;
+    let dustIndex = 0;
 
-    function addDust(x,y,s,size,flare=false) {
+    function addDust(x,y,s,size,weight=0,flare=false) {
       const item = dust[dustIndex++ % dust.length];
-      Object.assign(item,{x,y,s,size,age:0,life:.62+size*.66,flare});
-      item.sprite.material.color.set(flare ? '#c7a083' : '#aca391');
+      Object.assign(item,{x,y,s,size,age:0,life:.62+size*(weight>1?.92:.66),weight});
+      item.sprite.material.color.set(weight>1?'#776d64':weight>0?'#b9937d':'#aca391');
       item.sprite.visible = true;
-      if (flare) { flashLife = .75; blast.position.set(x, y+.75, -s); }
+      if(flare) {
+        const blast=blasts[0].life<=blasts[1].life?blasts[0]:blasts[1];
+        blast.life=.68+weight*.13;
+        blast.weight=weight;
+        blast.light.color.set(weight>1?'#ff9660':'#ffcb85');
+        blast.light.position.set(x,y+size*.17,-s);
+        blast.light.distance=23+weight*13;
+      }
     }
 
     function clearDust() {
       for(const item of dust) item.sprite.visible = false;
-      flashLife = 0;
-      blast.intensity = 0;
+      for(const blast of blasts) blast.life=blast.light.intensity=0;
     }
 
-    function canWalk(x,s,radius=.33,npc=false) {
-      if(npc ? x < -94 || x > 94 || s < -17 || s > 267 : !C.walkable(x,s)) return false;
-      for(const o of colliders) {
-        const dx=x-o.x, ds=s-o.s;
-        if (Math.abs(dx*o.c+ds*o.r)<o.w+radius && Math.abs(-dx*o.r+ds*o.c)<o.d+radius) return false;
+    function canTraverse(x,s,toX,toS,radius=C.bodyRadius,npc=false) {
+      if(npc ? toX < -94 || toX > 94 || toS < -17 || toS > 267 : !C.walkable(toX,toS)) return false;
+      for(const shape of nearbyObstacles(x,s,toX,toS,radius)) {
+        if(C.footprintEntry(shape,x,s,toX,toS,radius)!==Infinity) return false;
       }
       return true;
     }
 
+    function canWalk(x,s,radius=C.bodyRadius,npc=false) {
+      return canTraverse(x,s,x,s,radius,npc);
+    }
+
+    function openPosition(x,s,radius=C.bodyRadius,npc=false) {
+      if(canWalk(x,s,radius,npc)) return {x,s};
+      for(let step=.24;step<=3.6;step+=.24) for(let i=0;i<24;i++) {
+        const angle=i*Math.PI/12;
+        const px=x+Math.cos(angle)*step, ps=s+Math.sin(angle)*step;
+        if(canWalk(px,ps,radius,npc)) return {x:px,s:ps};
+      }
+      return null;
+    }
+
+    function obstacleHit(from,to) {
+      collisionDirection.subVectors(to,from);
+      const distance=collisionDirection.length();
+      if(distance<=.02) return null;
+      collisionRay.set(from,collisionDirection.multiplyScalar(1/distance));
+      collisionRay.near=.012;
+      collisionRay.far=distance;
+      let nearest=null;
+      const low=Math.min(from.y,to.y), high=Math.max(from.y,to.y);
+      for(const shape of nearbyObstacles(from.x,-from.z,to.x,-to.z)) {
+        const y=shape.mesh.position.y;
+        if(y+shape.bottom>high || y+shape.top<low) continue;
+        if(C.footprintEntry(shape,from.x,-from.z,to.x,-to.z)*distance>collisionRay.far) continue;
+        intersections.length=0;
+        collisionRay.intersectObject(shape.mesh,false,intersections);
+        if(intersections.length) {
+          nearest=intersections[0];
+          collisionRay.far=nearest.distance;
+        }
+      }
+      return nearest;
+    }
+
+    function clearance(from,to,step=.68) {
+      const distance=from.distanceTo(to);
+      if(distance<=.02) return 1;
+      const solid=obstacleHit(from,to);
+      const end=solid?solid.distance/distance:1;
+      const samples=Math.ceil(distance/step);
+      for(let i=1;i<=samples && i/samples<=end;i++) {
+        const t=i/samples;
+        if(ground(mix(from.x,to.x,t),-mix(from.z,to.z,t))>mix(from.y,to.y,t)+.025) {
+          return Math.max(0,(i-.5)/samples);
+        }
+      }
+      return end;
+    }
+
     function occludes(from,to) {
-      const dx=to.x-from.x, ds=from.z-to.z, dy=to.y-from.y, s=-from.z;
-      const distance=Math.hypot(dx,ds,dy);
-      for(const o of colliders) {
-        if(!o.mesh) continue;
-        const ax=from.x-o.x, as=s-o.s, mx=ax*o.c+as*o.r, ms=-ax*o.r+as*o.c;
-        const vx=dx*o.c+ds*o.r, vs=-dx*o.r+ds*o.c;
-        const nearX=Math.abs(vx)<.0001?(Math.abs(mx) < o.w?-Infinity:Infinity):Math.min((-o.w-mx)/vx,(o.w-mx)/vx);
-        const farX=Math.abs(vx)<.0001?Infinity:Math.max((-o.w-mx)/vx,(o.w-mx)/vx);
-        const nearS=Math.abs(vs)<.0001?(Math.abs(ms) < o.d?-Infinity:Infinity):Math.min((-o.d-ms)/vs,(o.d-ms)/vs);
-        const farS=Math.abs(vs)<.0001?Infinity:Math.max((-o.d-ms)/vs,(o.d-ms)/vs);
-        const at=Math.max(.015,nearX,nearS);
-        if(at < Math.min(.988,farX,farS) && from.y+dy*at < o.mesh.position.y+o.mesh.scale.y*.52) return true;
-      }
-      for(let i=1.05;i<distance-.34;i+=1.36) {
-        const t=i/distance;
-        if(ground(from.x+dx*t,s+ds*t)>from.y+dy*t+.055) return true;
-      }
-      return false;
+      return clearance(from,to)<.999;
     }
 
     function setQuality(quality) {
       const size = quality === 'high' ? 3072 : 1536;
+      land.castShadow=quality==='high';
       if(sun.shadow.mapSize.x===size) return;
       sun.shadow.mapSize.set(size,size);
       sun.shadow.map?.dispose();
@@ -614,7 +803,7 @@
         if(pouch.visible) pouch.position.y=ground(x,s);
       }
       haze.value = stage === 2 ? .0079 : .0058;
-      sun.intensity = 2.60 + dawnColor.value*.85;
+      sun.intensity = 2.87 + dawnColor.value*.96;
       const sx = Math.round(x/2)*2, sz = Math.round(s/2)*2;
       sun.target.position.set(sx,ground(sx,sz),-sz);
       sun.position.copy(sun.target.position).addScaledVector(dawn,128);
@@ -634,21 +823,25 @@
         item.sprite.material.opacity=.44*smooth(0,.16,age+.045)*(1-age*.94);
         item.sprite.material.rotation=2*age+item.phase;
       }
-      flashLife = Math.max(0,flashLife-dt);
-      blast.intensity = flashLife**3*245;
+      for(const blast of blasts) {
+        blast.life=Math.max(0,blast.life-dt);
+        blast.light.intensity=blast.life**4*620*blast.weight;
+      }
       for(const item of dust) {
         if(!item.sprite.visible) continue;
         item.age+=dt;
         const t=item.age/item.life;
         if(t>=1) { item.sprite.visible=false; continue; }
-        const size=item.size*(.40+t*1.09);
-        item.sprite.position.set(item.x-t*item.size*.54,item.y+size*.46,-item.s+.26*t);
-        item.sprite.scale.set(size,size*.86,1);
-        item.sprite.material.opacity=(1-t)**1.9*(item.flare?.89:.61);
+        const lift=item.weight>1?1.3:.55;
+        const size=item.size*(.26+t**.46*1.19);
+        item.sprite.position.set(item.x-t*item.size*.72,item.y+size*.36+item.size*Math.sqrt(t)*lift,-item.s+.26*t);
+        item.sprite.scale.set(size,size*(.82+item.weight*.19),1);
+        item.sprite.material.rotation=t*(item.weight>1?.42:.74);
+        item.sprite.material.opacity=(1-t)**(item.weight>1?1.48:1.9)*(item.weight>0?.89:.61);
       }
     }
 
-    return { land, occluders, cover, canWalk, occludes, impactTerrain, resetTerrain, update, flash, setQuality, showMedkit,
+    return { land, cover, canWalk, canTraverse, openPosition, obstacleHit, clearance, occludes, impactTerrain, resetTerrain, update, flash, setQuality, showMedkit,
       addDust, clearDust };
   }
 
@@ -662,16 +855,37 @@
     const uniforms = {
       colorMap:{ value: target.texture }, depthMap:{ value:target.depthTexture }, sunPos:{ value:new T.Vector2() },
       px:{ value:new T.Vector2(1,1) }, time:{ value:0 }, light:{ value:0 }, effects:{ value:1 }, grain:{ value:1 },
+      clipPlanes:{ value:new T.Vector2() },
     };
     const post = new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
       uniforms, depthTest:false, depthWrite:false,
       vertexShader:`varying vec2 screen; void main(){screen=uv; gl_Position=vec4(position.xy,0.,1.);}`,
-      fragmentShader:`uniform sampler2D colorMap,depthMap; uniform vec2 px,sunPos; uniform float time,light,effects,grain;
+      fragmentShader:`uniform sampler2D colorMap,depthMap; uniform vec2 px,sunPos,clipPlanes; uniform float time,light,effects,grain;
         varying vec2 screen;
         vec3 hot(vec2 p) { return max(texture2D(colorMap,p).rgb-.95,0.); }
+        float viewDepth(vec2 p) {
+          float raw=texture2D(depthMap,clamp(p,.001,.999)).r;
+          float n=clipPlanes.x, f=clipPlanes.y;
+          return n*f/(f-(f-n)*raw);
+        }
+        float contactShade() {
+          float depth=viewDepth(screen);
+          if(depth<.75 || depth>70.) return 0.;
+          float darken=0.;
+          float radius=clamp(190./depth,2.5,21.);
+          for(int i=0;i<8;i++) {
+            float a=float(i)*.785398+.22;
+            vec2 offset=vec2(cos(a),sin(a))*radius*px;
+            if(i%2==0) offset*=.55;
+            float delta=depth-viewDepth(screen+offset);
+            darken+=smoothstep(.03,.16,delta)*(1.-smoothstep(.28,1.05,delta));
+          }
+          return darken*.035*(1.-smoothstep(35.,70.,depth));
+        }
         void main() {
           vec3 color=texture2D(colorMap,screen).rgb;
           if(effects>.5) {
+            color*=1.-contactShade();
             vec3 glow=vec3(0.);
             for(int i=0;i<8;i++) {
               float a=float(i)*.785398;
@@ -724,6 +938,7 @@
       uniforms.light.value=lens.z>0 && lens.z<1.04 ?
         1-smooth(.95,1.67,Math.max(Math.abs(lens.x),Math.abs(lens.y))) : 0;
       uniforms.time.value=seconds;
+      uniforms.clipPlanes.value.set(camera.near,camera.far);
       uniforms.effects.value=quality==='high' ? 1 : 0;
       uniforms.grain.value=reduced ? 0 : 1;
       renderer.setRenderTarget(target);

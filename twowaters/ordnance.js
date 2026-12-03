@@ -1,5 +1,47 @@
 (() => {
   const C = Songgufeng;
+  const bombardment = {
+    mortar:{label:'迫击炮', delay:2.7, craterRadius:.78, depth:.72, damage:30, color:'#f2c58b', weight:1},
+    heavy:{label:'重炮', delay:3.8, craterRadius:1, depth:2.30, damage:59, color:'#ff8956', weight:1.55},
+    air:{label:'空袭', delay:4.1, craterRadius:.94, depth:1.55, damage:40, color:'#f0a85d', weight:1.25},
+  };
+
+  function createStationPressure() {
+    let anchor, dwell, lockout, shots;
+    function reset() {
+      anchor=null;
+      dwell=lockout=shots=0;
+    }
+    function check(player, dt, stage, eligible, nearby) {
+      lockout=Math.max(0,lockout-dt);
+      if(!eligible || !anchor || Math.hypot(player.x-anchor.x,player.s-anchor.s)>5.2) {
+        anchor=eligible?{x:player.x,s:player.s}:null;
+        dwell=0;
+        return null;
+      }
+      dwell+=dt;
+      if(nearby || lockout>0 || dwell<(stage===4?11.2:13.2)) return null;
+      const kind=stage===4 || shots%2===1?'heavy':'mortar';
+      shots++;
+      lockout=kind==='heavy'?15:13;
+      dwell=0;
+      return {x:player.x,s:player.s,kind,radius:kind==='heavy'?7.2:5.5,delay:bombardment[kind].delay};
+    }
+    reset();
+    return {check,reset};
+  }
+
+  function nearestStrike(impacts,x,s) {
+    let item=null, best=Infinity;
+    for(const pending of impacts) {
+      const distance=Math.hypot(x-pending.x,s-pending.s);
+      if(distance>34) continue;
+      const score=distance<=pending.radius ? pending.remaining*.85 :
+        10+(distance-pending.radius)*.38+pending.remaining*.72;
+      if(score<best) { item=pending; best=score; }
+    }
+    return item;
+  }
 
   function createOrdnance(scene, world, signals, reduced) {
     const T = THREE, rng = C.random(24209);
@@ -11,24 +53,35 @@
     const temp = new T.Object3D(), color = new T.Color(), prev = new T.Vector3();
     const shellGeo = new T.SphereGeometry(.086,12,8);
     const shellMat = new T.MeshStandardMaterial({color:'#505547',roughness:.71,metalness:.1});
+    const streakShape = new T.CylinderGeometry(.024,.115,1,5);
+    const streakMats = Object.fromEntries(Object.entries(bombardment).map(([kind,spec])=>[kind,
+      new T.MeshBasicMaterial({color:new T.Color(spec.color).multiplyScalar(3.6),fog:false})]));
+    const up = new T.Vector3(0,1,0), flight = new T.Vector3();
     flecks.frustumCulled=false;
     flecks.count=0;
     scene.add(flecks);
 
-    function warningRing(x,s,radius) {
+    function warningRing(x,s,radius,spec) {
       const points=directions.map(angle=>{
         const px=x+Math.cos(angle)*radius, ps=s+Math.sin(angle)*radius;
         return new T.Vector3(px,C.ground(px,ps)+.21,-ps);
       });
       const mesh=new T.LineLoop(new T.BufferGeometry().setFromPoints(points),
-        new T.LineBasicMaterial({color:'#d99b69',transparent:true,opacity:.29,depthWrite:false}));
+        new T.LineBasicMaterial({color:spec.color,transparent:true,opacity:.29,depthWrite:false}));
       scene.add(mesh);
       return mesh;
     }
 
-    function queue(x,s,radius,delay,kind) {
-      impacts.push({x,s,radius,total:delay,remaining:delay,kind,ring:warningRing(x,s,radius)});
-      if(kind==='shell') signals.incoming(x,s);
+    function queue(x,s,radius,kind,delay=bombardment[kind].delay) {
+      const spec=bombardment[kind];
+      const streak=reduced?null:new T.Mesh(streakShape,streakMats[kind]);
+      if(streak) {
+        streak.visible=false;
+        scene.add(streak);
+      }
+      impacts.push({x,s,radius,total:delay,remaining:delay,kind,
+        ring:warningRing(x,s,radius,spec),streak});
+      if(kind!=='air') signals.incoming(x,s);
     }
 
     function aircraft() {
@@ -65,9 +118,9 @@
       const offset=(rng()-.5)*9;
       Object.assign(flight,{age:0,x,s:s+offset,life:8.1});
       planes.push(flight);
-      queue(x-7,s-4,5.0,3.55,'air');
-      queue(x+3,s+1,5.7,4.27,'air');
-      queue(x+12,s+6,5.4,5.16,'air');
+      queue(x-7,s-4,5.0,'air',3.55);
+      queue(x+3,s+1,5.7,'air',4.27);
+      queue(x+12,s+6,5.4,'air',5.16);
       signals.air(x,s);
     }
 
@@ -83,10 +136,12 @@
     }
 
     function dustAndFlecks(x,y,s,radius,source) {
-      world.addDust(x,y+.08,s,radius*1.44,!reduced);
+      const weight=bombardment[source]?.weight??.72;
+      world.addDust(x,y+.08,s,radius*1.44,weight,!reduced);
       world.addDust(x+.58,y+.14,s+1.4,radius*.83);
+      if(weight>1) world.addDust(x-1.0,y+.90,s-.72,radius*1.08,weight);
       if(reduced) return;
-      const amount=source==='player'?20:29;
+      const amount=Math.round(25*weight);
       for(let i=0; i<amount && debris.length<flecks.instanceMatrix.count; i++) {
         const angle=rng()*Math.PI*2, speed=radius*(.38+rng()*1.6);
         const duration=.27+rng()*.79;
@@ -99,11 +154,13 @@
       const y=C.ground(x,s);
       dustAndFlecks(x,y,s,radius,source);
       signals.blast(x,s,radius,source);
-      if(source!=='player') world.impactTerrain(x,s,radius*.98,source==='air'?1.28:.94);
+      const spec=bombardment[source];
+      if(spec) world.impactTerrain(x,s,radius*spec.craterRadius,spec.depth);
     }
 
     function cleanRing(item) {
       scene.remove(item.ring);
+      if(item.streak) scene.remove(item.streak);
       item.ring.geometry.dispose();
       item.ring.material.dispose();
     }
@@ -123,8 +180,19 @@
       for(let i=impacts.length-1;i>=0;i--) {
         const pending=impacts[i];
         pending.remaining-=dt;
-        pending.ring.material.opacity=.16+.42*(1-pending.remaining/pending.total);
-        if(pending.remaining>0) continue;
+        if(pending.remaining>0) {
+          const ramp=1-pending.remaining/pending.total;
+          pending.ring.material.opacity=.23+.52*ramp;
+          if(pending.streak && pending.remaining<.57) {
+            const {x,s,kind,streak,remaining}=pending;
+            flight.set(kind==='air'?-.82:.33,1,kind==='heavy'?-.46:.17).normalize();
+            streak.visible=true;
+            streak.scale.y=kind==='heavy'?7.4:4.0;
+            streak.position.set(x,C.ground(x,s)+.22,-s).addScaledVector(flight,remaining*122+streak.scale.y*.5);
+            streak.quaternion.setFromUnitVectors(up,flight);
+          }
+          continue;
+        }
         cleanRing(pending);
         impacts.splice(i,1);
         blow(pending.x,pending.s,pending.radius,pending.kind);
@@ -189,15 +257,6 @@
       if(debris.length) flecks.instanceMatrix.needsUpdate=flecks.instanceColor.needsUpdate=true;
     }
 
-    function nearest(x,s) {
-      let item=null, best=Infinity;
-      for(const pending of impacts) {
-        const distance=Math.hypot(x-pending.x,s-pending.s);
-        if(distance<17 && distance<best) { item=pending; best=distance; }
-      }
-      return item;
-    }
-
     function clear() {
       for(const item of impacts) cleanRing(item);
       for(const item of planes) cleanPlane(item);
@@ -206,8 +265,8 @@
       flecks.count=0;
     }
 
-    return {queue,raid,toss,step,nearest,clear};
+    return {queue,raid,toss,step,clear,nearest:(x,s)=>nearestStrike(impacts,x,s),pending:impacts};
   }
 
-  C.createOrdnance=createOrdnance;
+  Object.assign(C,{createOrdnance,createStationPressure,nearestStrike,bombardment});
 })();

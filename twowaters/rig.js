@@ -1,6 +1,8 @@
 (() => {
   const T = THREE, C = Songgufeng;
   const geometryCache = new Map();
+  const crouchPoses = {peek:.62,sidestep:.46,evade:.31,crouch:1,crouchAim:1,seated:1};
+  const gunOrigin=new T.Vector3(), gunEnd=new T.Vector3();
   let weaponGeometry;
   const color = new T.Color();
 
@@ -299,7 +301,7 @@
     return geometry;
   }
 
-  function actor(scene, kind, x, s, yaw = 0, appearance = 0) {
+  function actor(scene, kind, x, s, yaw = 0, appearance = 0, world = null) {
     const root = new T.Group(), body = new T.Group(), rig = skeleton();
     root.add(body);
     const mesh = new T.SkinnedMesh(soldierGeometry(kind, appearance % 4), cloth);
@@ -325,7 +327,7 @@
     root.position.set(x,C.ground(x,s),-s);
     root.rotation.y = yaw;
     scene.add(root);
-    return { root,body,rig,mesh,weapon,kind,appearance:appearance%4,detailed:false,x,s,yaw,step:appearance+.13,moving:0,height:1.28,
+    return { root,body,rig,mesh,weapon,kind,world,appearance:appearance%4,detailed:false,x,s,yaw,step:appearance+.13,moving:0,height:1.28,
       crouchAmount: 0, aimAmount: 0, health: 2, death: null, flinch: 0, fire: 0 };
   }
 
@@ -337,9 +339,8 @@
     actor.mesh.boundingSphere=actor.mesh.geometry.boundingSphere;
   }
 
-  function plantedFoot(phase, stride, lift) {
+  function plantedFoot(phase, stride, lift, stance) {
     const fraction=(phase%1+1)%1;
-    const stance=.61;
     if(fraction<stance) return { reach:stride*(.5-fraction/stance), lift:0 };
     const swing=(fraction-stance)/(1-stance);
     return { reach:stride*(C.smooth(0,1,swing)-.5), lift:Math.sin(Math.PI*swing)*lift };
@@ -354,7 +355,7 @@
   }
 
   function pose(a, dt, state) {
-    const crouching = state === 'peek' ? .62 : Number(state === 'crouch' || state === 'crouchAim' || state === 'seated');
+    const crouching = crouchPoses[state]??0;
     const aiming = state === 'aim' || state === 'peek' || state === 'crouchAim';
     const blend = dt ? 1 - Math.exp(-dt * 10.5) : 1;
     a.crouchAmount = C.mix(a.crouchAmount, crouching, blend);
@@ -362,14 +363,25 @@
     a.flinch = Math.max(0, a.flinch - dt * 5);
     a.fire = Math.max(0, a.fire - dt * 8);
     const ground=C.ground(a.x,a.s);
-    const travel=dt?Math.min(.40,Math.hypot(a.x-(a.poseX??a.x),a.s-(a.poseS??a.s))):0;
+    const nearCover=a.world && !a.world.canWalk(a.x,a.s,.97,true);
+    const dx=a.x-(a.poseX??a.x), ds=a.s-(a.poseS??a.s);
+    const motion=Math.hypot(dx,ds);
+    const travel=dt?Math.min(.40,motion):0;
+    const cos=Math.cos(a.yaw),sin=Math.sin(a.yaw);
+    const flying=state==='evade'?1:0;
+    const facingChange=a.yaw-(a.poseYaw??a.yaw);
+    const twist=dt?C.clamp(Math.atan2(Math.sin(facingChange),Math.cos(facingChange))/dt,-5,5):0;
+    a.poseYaw=a.yaw;
     a.poseX=a.x;
     a.poseS=a.s;
     a.gaitBlend=C.mix(a.gaitBlend||0,C.smooth(.08,1.15,dt?travel/dt:0),blend);
+    a.sideMotion=C.mix(a.sideMotion||0,travel>.001?(dx*cos+ds*sin)/motion:0,blend);
+    a.forwardMotion=C.mix(a.forwardMotion??1,travel>.001?(ds*cos-dx*sin)/motion:1,blend);
+    a.bank=C.mix(a.bank||0,(-a.sideMotion*.20+twist*.023)*a.gaitBlend,blend);
     a.visualClock=(a.visualClock??a.step)+dt;
     const low=a.crouchAmount, ready=a.aimAmount;
-    const speed=C.smooth(.6,3.8,a.moving);
-    const cycleLength=C.mix(.88,1.92,speed)*(1-low*.23);
+    const speed=C.smooth(.6,4.9,a.moving);
+    const cycleLength=C.mix(.88,2.17,speed)*(1-low*.23)*(1-Math.abs(a.sideMotion)*.28);
     a.step += travel/cycleLength;
     a.root.position.set(a.x,ground,-a.s);
     a.root.rotation.y = a.yaw;
@@ -379,40 +391,62 @@
     const limp=state==='limp'?a.gaitBlend:0;
     const drop = state === 'seated' ? .545 : .37 * low;
     const breath=Math.sin(a.visualClock*2.65)*.011*(1-a.gaitBlend*.65);
-    a.body.rotation.set(-.037*speed*a.gaitBlend+.019*stride,0,.019*stride);
+    a.body.rotation.set(-.15*speed*a.gaitBlend+.032*stride,0,a.bank+.027*stride);
     a.body.position.y = 0;
-    pelvis.position.y=.887-drop-Math.cos(rhythm*2)*.023*a.gaitBlend+breath*.40;
-    pelvis.position.x=stride*.023;
-    chest.rotation.set(-.058-.21*low-.16*speed*a.gaitBlend+a.fire*.12+breath,stride*.085,
-      -.14*a.flinch+.027*stride-.083*limp);
+    pelvis.position.y=.887-drop-Math.cos(rhythm*2)*(.022+.03*speed)*a.gaitBlend+breath*.40;
+    pelvis.position.x=stride*.032+a.sideMotion*.026;
+    chest.rotation.set(-.025-.11*low-.08*flying*a.gaitBlend+a.fire*.16+breath,
+      stride*.135-a.sideMotion*.22,-.14*a.flinch+.036*stride-.083*limp-a.bank*.48);
     let look=Math.sin(a.visualClock*1.05)*.19;
     if(a.attention) {
       const difference=Math.atan2(a.x-a.attention.x,a.attention.s-a.s)-a.yaw;
       look=C.clamp(Math.atan2(Math.sin(difference),Math.cos(difference)),-.62,.62);
     }
     a.headLook=C.mix(a.headLook||0,look*(1-ready*.82),dt?1-Math.exp(-dt*6):1);
-    head.rotation.set(.033+.18*low+breath,a.headLook,-.023*stride);
+    head.rotation.set(.022+.10*low+.13*speed*a.gaitBlend+breath,a.headLook,-a.bank*.45-.023*stride);
     a.height = C.mix(1.30,.89,low) + ready*.06;
-    const cos=Math.cos(a.yaw),sin=Math.sin(a.yaw);
     for (let i=0; i<2; i++) {
       const phase = i ? -stride : stride*(1-limp*.48), side = i ? 1 : -1;
       const { thigh, shin, foot } = legs[i], { shoulder, elbow, wrist } = arms[i];
-      const part=plantedFoot(a.step+i*.5,cycleLength*.63*(i===0?1-limp*.48:1),.11+.115*speed);
-      const reach=part.reach*a.gaitBlend + .105*low;
-      const footX=a.x+side*.106*cos-reach*sin, footS=a.s+side*.106*sin+reach*cos;
+      const part=plantedFoot(a.step+i*.5,cycleLength*.64*(i===0?1-limp*.48:1),.10+.18*speed,.62-.13*speed);
+      let reach=part.reach*a.gaitBlend*a.forwardMotion+.105*low;
+      let lateral=C.clamp(part.reach*a.gaitBlend*a.sideMotion,-.18,.18);
+      let width=side*(.106+.065*Math.abs(a.sideMotion))+lateral;
+      let footX=a.x+width*cos-reach*sin, footS=a.s+width*sin+reach*cos;
+      if(nearCover && !a.world.canWalk(footX,footS,.07,true)) {
+        reach*=.26;
+        lateral=0;
+        width=side*.106;
+        footX=a.x+width*cos-reach*sin;
+        footS=a.s+width*sin+reach*cos;
+      }
       const sole=state==='seated'?0:C.clamp(C.ground(footX,footS)-ground,-.23,.28);
       const below=pelvis.position.y-.107-sole-part.lift*a.gaitBlend;
       const bend=state==='seated'?{hip:.91,knee:-1.52}:bendLeg(reach,below);
-      thigh.rotation.set(bend.hip,0,side*(.035+.07*low));
+      const tilt=Math.atan2(lateral,Math.max(.26,below));
+      thigh.rotation.set(bend.hip,a.sideMotion*.19,side*(.035+.07*low)+tilt);
       shin.rotation.x=bend.knee;
       foot.rotation.x=-(bend.hip+bend.knee)*.93+part.lift*a.gaitBlend*.63;
-      shoulder.rotation.set(.34+.92*ready-phase*.54*(1-ready)+breath,side*.12,side*(.17-.09*ready));
-      elbow.rotation.x = .64 + .57*ready;
+      foot.rotation.z=-tilt*.68;
+      shoulder.rotation.set(.34+.92*ready-phase*(.54+.22*speed)*(1-ready)+breath,
+        side*.12,side*(.17-.09*ready+flying*.10));
+      elbow.rotation.x = .64 + .57*ready + flying*.28;
       wrist.rotation.x = -.24 - .24*ready;
     }
     a.weapon.visible = state !== 'seated';
-    a.weapon.position.set(C.mix(.14,.115,ready), C.mix(.005,.25,ready), C.mix(-.24,-.36,ready) + a.fire*.09);
+    a.weapon.position.set(C.mix(.14,.115,ready), C.mix(.005+flying*.055,.25,ready), C.mix(-.24,-.36,ready) + a.fire*.09);
     a.weapon.rotation.set(C.mix(-.23,.02,ready) + a.fire*.13, C.mix(-.67,.02,ready), -.19*(1-ready));
+    a.weapon.scale.setScalar(1);
+    if(nearCover && a.weapon.visible) {
+      chest.getWorldPosition(gunOrigin);
+      a.weapon.localToWorld(gunEnd.set(0,.036,-.55));
+      const room=a.world.clearance(gunOrigin,gunEnd,.17);
+      if(room<1) {
+        const fit=Math.max(.15,room*.87);
+        a.weapon.position.multiplyScalar(fit);
+        a.weapon.scale.setScalar(fit);
+      }
+    }
   }
 
   function fall(a, dt) {
@@ -429,19 +463,20 @@
         [arms[0].elbow,.38,0,0], [arms[1].elbow,.21,0,0],
         [arms[0].wrist,-.05,0,0], [arms[1].wrist,-.13,0,0],
       ];
-      const fx=-Math.sin(a.yaw), fs=Math.cos(a.yaw), base=C.ground(a.x,a.s);
+      const heading=a.deathHeading??a.yaw, fx=-Math.sin(heading), fs=Math.cos(heading), base=C.ground(a.x,a.s);
       const headSlope=C.ground(a.x-fx*1.5,a.s-fs*1.5)-base;
       a.root.position.set(a.x,base,-a.s);
       a.root.rotation.y=a.yaw;
       a.death = {
         elapsed:0, settled:false, rest:rest.map(([bone,x,y,z])=>({bone,start:bone.rotation.clone(),x,y,z})),
-        hip:pelvis.position.clone(), bodyStart:a.body.rotation.clone(), lift:a.body.position.y, lean,
+        hip:pelvis.position.clone(), bodyStart:a.body.rotation.clone(), lift:a.body.position.y, lean, heading,
         pitch:1.56-C.clamp(Math.atan2(headSlope,1.5),-.31,.31),
       };
     }
     const d=a.death;
     d.elapsed=Math.min(.31,d.elapsed+dt);
     const t=(d.elapsed/.31)**1.48;
+    a.root.rotation.y=C.mix(a.yaw,d.heading,t);
     a.body.rotation.set(C.mix(d.bodyStart.x,d.pitch,t),0,C.mix(d.bodyStart.z,d.lean,t));
     a.body.position.y=C.mix(d.lift,.17,t);
     a.rig.pelvis.position.set(C.mix(d.hip.x,0,t),C.mix(d.hip.y,.92,t),d.hip.z);

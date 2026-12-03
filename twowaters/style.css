@@ -129,9 +129,15 @@ kbd { background: #12160e; border: 1px solid #f2e9c449; border-radius: 3px; padd
 #hold-meter::-webkit-progress-value { background: var(--amber); }
 #squad { margin-top: .52rem; color: #d7d5bb; }
 #grenades { margin-top: .35rem; padding-top: .35rem; border-top: 1px solid var(--line); }
-#incoming { position: absolute; top: 65px; left: 50%; translate: -50%; max-width: 45vw; text-align: center;
-  padding: .35rem .67rem; color: #ffd6a5; background: #352117ed; border-top: 1px solid #b87958; font-size: .86rem; }
-@media (max-width: 650px) { #incoming { top: 86px; left: 68%; } }
+#incoming { position: absolute; top: 67px; left: 50%; translate: -50%; max-width: min(66vw, 29rem);
+  align-items: center; gap: .62rem; padding: .38rem .71rem; color: #ffe2b5; background: #2e2018ef;
+  border: 1px solid #a5684a; border-radius: .2rem; box-shadow: 0 .25rem .9rem #140a074d; font-size: .88rem; }
+#incoming:not([hidden]) { display: flex; }
+#incoming.urgent { background: #512221f2; border-color: #fa906b; color: #fff3de; }
+#incoming-arrow { font-size: 1.31rem; line-height: 1; min-width: 1.1rem; text-align: center; }
+#incoming-time { margin-left: auto; padding-left: .62rem; border-left: 1px solid #ffe0b851;
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 650px) { #incoming { top: 86px; left: 68%; max-width: 56vw; gap: .4rem; } }
 .briefing { background: linear-gradient(88deg, #101416ee 0%, #101416b4 27%, #11191d29 58%, #10151808 100%),
     linear-gradient(0deg, #12181cbd, transparent 26%, transparent 80%, #10151988); }
 .vignette { background: radial-gradient(ellipse at 51% 47%, transparent 46%, #14161b40 100%); }

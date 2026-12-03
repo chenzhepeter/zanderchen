@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="vendor/three.min.js"></script>
   <script defer src="campaign.js"></script>
+  <script defer src="collision.js"></script>
   <script defer src="assets/atlas.js"></script>
   <script defer src="landscape.js"></script>
   <script defer src="rig.js"></script>
@@ -65,7 +66,11 @@
       <div id="threat-copy" hidden role="status"></div>
       <div id="prompt" hidden></div>
       <div id="toast" hidden role="status"></div>
-      <div id="incoming" hidden role="status"></div>
+      <div id="incoming" hidden>
+        <span id="incoming-arrow" aria-hidden="true"></span>
+        <span id="incoming-copy" role="status"></span>
+        <span id="incoming-time" aria-hidden="true"></span>
+      </div>
       <div id="subtitle" hidden><span id="speaker"></span><div id="line"></div></div>
       <div id="field-voice" hidden><span id="field-speaker"></span><div id="field-line"></div></div>
       <div id="squad-orders" hidden aria-label="队伍指令">

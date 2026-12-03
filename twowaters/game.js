@@ -7,6 +7,7 @@
     'line', 'hint', 'pause', 'health', 'health-value', 'low-health', 'ammo', 'reserve', 'weapon-state', 'damage', 'panel',
     'panel-title', 'panel-copy', 'panel-main', 'panel-menu', 'options', 'results', 'quality', 'volume',
     'sensitivity', 'aim-sensitivity', 'aim-mode', 'hold', 'hold-label', 'hold-meter', 'grenades', 'squad', 'incoming',
+    'incoming-arrow', 'incoming-copy', 'incoming-time',
     'threat-arcs', 'threat-copy', 'stamina', 'stamina-bar', 'fov', 'fov-value', 'goal-world', 'unit-markers','ammo-world','medkit-world',
     'field-voice','field-speaker','field-line','squad-orders','battle-voice',
   ].map(id => [id, get(id)]));
@@ -58,26 +59,34 @@
   const cinematic = C.createCinematicPipeline(renderer);
   const viewModel = C.viewWeapon(camera);
   const audio = C.createAudio();
-  const guide = C.actor(scene, 'guide', 0, 12);
-  const friend = C.actor(scene, 'friend', C.points.ally.x, C.points.ally.s, -2.42);
-  const captain = C.actor(scene, 'captain', -13.9, 43.5, 2.65);
-  const medic = C.actor(scene, 'guide', C.points.aid.x - 2, C.points.aid.s + 1.8, -.7);
+  const guide = C.actor(scene,'guide',0,12,0,0,landscape);
+  const friend = C.actor(scene,'friend',C.points.ally.x,C.points.ally.s,-2.42,0,landscape);
+  const captain = C.actor(scene,'captain',-13.9,43.5,2.65,0,landscape);
+  const medic = C.actor(scene,'guide',C.points.aid.x-2,C.points.aid.s+1.8,-.7,0,landscape);
+  placeActor(medic,medic.x,medic.s);
   C.pose(medic, 0, 'seated');
-  // The shelling is an authored game cue. Marks appear before impact.
+  // Scheduled battlefield cues run on stage time, even when hold progress pauses.
   const strikes = [
-    [[4,14,9,4.3],[12,20,27,3.8]],
-    [[4,9,57,4.8],[17,22,57,4.2],[26,8,52,0],[39,6,64,6.1],[51,-3,43,4.2],[62,25,58,5.5],[70,-17,53,4.0]],
-    [[2,8,77,6.1],[13,-33,103,5.5],[22,26,114,5.6],[34,20,122,0],[41,-23,128,5.1],[52,-47,121,4.9],[58,22,147,5.9],[68,2,150,4.1]],
-    [[9,-1,176,5.4],[20,-34,182,4.7]],
-    [[8,-2,219,5.6],[21,-30,201,5.2],[32,10,218,5.2],[39,7,221,0],[55,-35,216,6.8],
-      [63,-9,220,4.4],[76,-35,231,5.7],[85,-17,226,4.65],[99,-24,221,0],[106,3,218,4.9],
-      [119,-29,214,5.1],[125,14,233,7.2],[137,-4,223,5.7],[143,-16,227,4.4]],
+    [[4,14,9,4.6],[11,20,27,4.2],[18,-2,26,6.5,'heavy']],
+    [[3,9,57,4.8],[11,-3,46,5.3],[20,22,57,4.2],[29,8,52,0,'air'],[38,-19,46,6.7,'heavy'],
+      [47,6,64,6.7,'heavy'],[56,-3,43,4.8],[64,25,58,5.5],[73,-17,53,6.4,'heavy'],[82,-24,45,4.7]],
+    [[2,8,77,6.9,'heavy'],[10,-33,88,4.9],[17,-33,103,5.5],[24,26,114,5.6],[32,20,122,0,'air'],
+      [39,-23,128,5.1],[46,-47,121,6.8,'heavy'],[53,22,147,5.9],[60,2,150,5.0],[69,-34,136,5.4]],
+    [[5,5,166,4.8],[11,-1,176,5.4],[18,-34,182,6.6,'heavy'],[25,-18,187,4.6]],
+    [[5,-2,219,5.6],[14,-30,201,5.2],[23,10,218,6.8,'heavy'],[32,-9,209,4.7],[41,7,221,0,'air'],
+      [50,-35,216,6.8,'heavy'],[59,-15,228,4.8],[68,-35,231,7.2,'heavy'],[77,-17,226,4.7],
+      [86,-24,221,0,'air'],[96,3,218,6.9,'heavy'],[105,-29,214,5.1],[114,14,233,7.2,'heavy'],
+      [124,-32,207,4.5],[133,-16,227,6.8,'heavy'],[142,-27,220,4.9],[152,-4,227,5.0],[162,-35,238,6.7,'heavy']],
     [],
   ];
 
   const forward = new T.Vector3(), hitTest = new T.Vector3();
   const ray = new T.Raycaster(), origin = new T.Vector3(), target = new T.Vector3(), throwOrigin = new T.Vector3();
   const muzzle = new T.Vector3(), trailAim = new T.Vector3(), goalScreen = new T.Vector3();
+  const modelProbe=new T.Vector3();
+  const rifleTip=new T.Vector3(0,.055,-.602);
+  const rifleBounds=[[0,.055,-.65],[-.14,.085,-.57],[.14,.085,-.57],[-.20,-.18,-.33],[.25,-.28,-.10]];
+  const palmBounds=[[0,0,-.10],[-.07,-.10,0],[.07,.06,0]];
   const effects = [];
   const lootEye = new T.Vector3(), lootPosition = new T.Vector3();
   const unitAnchor = new T.Vector3(), screenPoint = new T.Vector3();
@@ -91,6 +100,7 @@
   const prefReduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let flashTime = 0;
   const threats = C.createThreats();
+  const stationPressure = C.createStationPressure();
   const threatArcs = [...ui['threat-arcs'].children];
   const battle = C.createBattle(scene, landscape, {
     fire: npcFire, fall: npcFall, call:fieldCall,
@@ -117,10 +127,7 @@
     },
     air(x,s) {
       const side=directionTo(x,s);
-      if(side.distance<90) {
-        state.airUntil=state.time+6.1;
-        audio.airPass(side.pan);
-      }
+      if(side.distance<90) audio.airPass(side.pan);
     },
     land(x,s) {
       const side=directionTo(x,s);
@@ -290,29 +297,31 @@
     ordnance.clear();
     battle.reset();
     threats.reset();
+    stationPressure.reset();
+    const spawn=landscape.openPosition(p.x,p.s)??p;
     state = {
-      x: p.x, s: p.s, yaw: p.yaw, pitch: .029, stage: p.stage, time,
+      x: spawn.x, s: spawn.s, yaw: p.yaw, pitch: .029, stage: p.stage, time,
       health: snapshot?.health ?? C.vitalRules.maximum, spentMedkits: new Set(snapshot?.spentMedkits),
       ammo: magazine, reserve: p.stage >= 4 ? 40 : 30, shots: snapshot?.shots || 0,
-      grenades: snapshot?.grenades ?? (p.stage >= 4 ? 4 : 3), throwAt: -10, airUntil: 0, soundAt: 0,
+      grenades: snapshot?.grenades ?? (p.stage >= 4 ? 4 : 3), throwAt: -10, soundAt: 0,
       route: snapshot?.route || '', checkpoint, retry: snapshot, passed: new Set(),
-      eye: C.walkHeight(p.x, p.s) + 1.62, crouch: 0, step: 0, bob: 0, foot: 0,
+      eye: C.walkHeight(spawn.x,spawn.s) + 1.62, crouch: 0, step: 0, bob: 0, foot: 0, rifleRoom:1,
       sprint: 0, stamina: 7.4, winded: false, aim: 0, recoil: 0, reload: 0, shotAt: -10,
       lastHit: time - 10, hitMarker: -10, killMarker: -10, triggerUntil: -10, hurt: 0, shake: 0, reunited: p.stage >= 4,
-      trail: [], lastCrumb: { x: p.x, s: p.s }, foundAge: 0, ambientAt: time + 10, nextCall: time,
+      trail: [], lastCrumb:spawn, foundAge: 0, ambientAt: time + 10, nextCall: time,
       panelAt: 0, report: false, stageAt: time, holdTime: 0, blastIndex: 0, resupply: false,
     };
     for(const kit of C.medkits) landscape.showMedkit(kit.id,!state.spentMedkits.has(kit.id));
-    guide.x = C.routeX(C.entry, p.s + 7) - .35;
-    guide.s = p.s + 7;
+    placeActor(guide,C.routeX(C.entry,p.s+7)-.35,p.s+7);
     guide.root.visible = p.stage === 0;
-    friend.x = p.stage >= 4 ? medic.x + 1.1 : C.points.ally.x;
-    friend.s = p.stage >= 4 ? medic.s + 1.4 : C.points.ally.s;
+    const rest=landscape.openPosition(medic.x+1.1,medic.s+1.4,C.bodyRadius,true);
+    state.escortRest=rest??{x:medic.x+1.1,s:medic.s+1.4};
+    const waiting=p.stage>=4?state.escortRest:C.points.ally;
+    placeActor(friend,waiting.x,waiting.s);
     friend.yaw = -.69;
     friend.root.visible = p.stage >= 2;
     C.pose(friend, 0, 'seated');
-    captain.x = p.stage >= 4 ? C.points.report.x : -13.9;
-    captain.s = p.stage >= 4 ? C.points.report.s : 43.5;
+    placeActor(captain,p.stage>=4?C.points.report.x:-13.9,p.stage>=4?C.points.report.s:43.5);
     captain.yaw = p.stage >= 4 ? 2.5 : -1.35;
     for (const item of effects) {
       scene.remove(item.object);
@@ -461,6 +470,7 @@
     state.stageAt = state.time;
     state.holdTime = 0;
     state.blastIndex = 0;
+    stationPressure.reset();
     const data = C.stages[stage];
     setText(ui['objective-index'], '阶段 ' + String(stage + 1).padStart(2, '0') + '　/　06');
     setText(ui['objective-title'], data.title);
@@ -512,7 +522,11 @@
 
   function interaction() {
     if (state.report) return null;
-    if (state.stage === 2 && within(friend.x, friend.s, 3.25)) return {type:'rescue',label:'接应小周'};
+    if (state.stage === 2 && within(friend.x,friend.s,3.25) &&
+      !landscape.occludes(lootEye.set(state.x,state.eye,-state.s),
+        lootPosition.set(friend.x,C.ground(friend.x,friend.s)+.75,-friend.s))) {
+      return {type:'rescue',label:'接应小周'};
+    }
     if (state.stage === 4 && !state.resupply && within(-22.8, 221, 2.35)) return {type:'resupply',label:'领取弹药'};
     const end = C.points.report;
     if (state.stage === 5 && within(end.x, end.s, 4.15)) return {type:'report',label:'向班长报告'};
@@ -565,7 +579,7 @@
   }
 
   function damagePlayer(amount, impulse, source) {
-    if (state.report || mode !== 'playing' || state.time - state.lastHit < .36) return;
+    if (state.report || mode !== 'playing' || !source?.blast && state.time - state.lastHit < .36) return;
     if (source) threats.report(source.id, 'hit', source.x, source.s, state.time);
     state.health = Math.max(0, state.health - amount);
     state.lastHit = state.time;
@@ -575,16 +589,18 @@
 
   function onBlast(x,s,radius,source) {
     const side = directionTo(x, s);
+    const heavy=source==='heavy';
     audio.boom(side.distance, side.pan);
-    state.shake = Math.max(state.shake, .97 * (1 - smooth(7, 47, side.distance)));
+    state.shake = Math.max(state.shake, (heavy?1.42:.97) * (1 - smooth(7, heavy?62:47, side.distance)));
     battle.scatter(x,s,radius,source);
     if(side.distance>radius || state.stage===5) return;
     origin.set(x,C.ground(x,s)+.69,-s);
     target.set(state.x,state.eye-.21,-state.s);
     const sheltered=landscape.occludes(origin,target);
-    const power=(1-smooth(0,radius,side.distance))*(sheltered?.24:1)*(1-state.crouch*.38);
-    if(power>.08) damagePlayer(Math.round(power*(source==='air'?35:source==='player'?24:27)),.78,
-      { id:source+'-'+x+'-'+s,x,s });
+    const coverFactor=sheltered?(heavy?.58:.24):1;
+    const power=(1-smooth(0,radius,side.distance))*coverFactor*(1-state.crouch*(heavy?.20:.38));
+    if(power>.08) damagePlayer(Math.round(power*(C.bombardment[source]?.damage??24)),.78,
+      { id:source+'-'+x+'-'+s,x,s,blast:true });
   }
 
   function throwGrenade() {
@@ -603,7 +619,10 @@
   function releaseGrenade() {
     const { x, s, eye, yaw, pitch }=state;
     forward.set(-Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
-    throwOrigin.set(x,eye-.22,-s).addScaledVector(forward,.62);
+    origin.set(x,eye-.22,-s);
+    throwOrigin.copy(origin).addScaledVector(forward,.62);
+    const room=landscape.clearance(origin,throwOrigin,.10);
+    if(room<1) throwOrigin.lerp(origin,1-room*.72);
     state.throwPending=false;
     ordnance.toss(throwOrigin,forward);
   }
@@ -618,18 +637,22 @@
       setText(ui['objective-detail'], C.stages[4].detail);
     }
     if (point && !changingShelter() && C.withinHold(point, state.x, state.s)) state.holdTime += dt;
-    const cueTime = point ? state.holdTime : elapsed;
-    const pending = strikes[state.stage][state.blastIndex];
-    if (pending && cueTime >= pending[0]) {
-      if(pending[3]) ordnance.queue(pending[1],pending[2],pending[3],1.75,'shell');
-      else ordnance.raid(pending[1],pending[2]);
+    const scheduled = strikes[state.stage][state.blastIndex];
+    if (scheduled && elapsed >= scheduled[0]) {
+      const [,x,s,radius,kind='mortar']=scheduled;
+      if(kind==='air') ordnance.raid(x,s);
+      else ordnance.queue(x,s,radius,kind);
       state.blastIndex++;
     }
+    const occupying=Boolean(point && C.withinHold(point,state.x,state.s));
+    const nearStrike=ordnance.pending.some(p=>Math.hypot(state.x-p.x,state.s-p.s)<p.radius+3);
+    const targeted=stationPressure.check(state,dt,state.stage,occupying,nearStrike);
+    if(targeted) ordnance.queue(targeted.x,targeted.s,targeted.radius,targeted.kind,targeted.delay);
     if (state.stage === 0 && within(firstHold.x, firstHold.s, 5.6)) {
       setStage(1);
       saveCheckpoint('first');
       dialogue('班长', '先把这儿守住！有动静就贴着石头走。', 5.8, captain);
-      hint('左键射击　·　R 换弹　·　G 投掷手榴弹　·　C 蹲下', 12);
+      hint('炮击预警出现时，按 Shift 冲出落点范围', 8);
     } else if (state.stage === 1 && C.holdFraction(firstHold, state.holdTime) >= 1) {
       setStage(2);
       state.reserve = Math.max(24, state.reserve);
@@ -657,8 +680,7 @@
     } else if (state.stage === 3 && within(aid.x, aid.s, 5.2) && Math.hypot(friend.x - state.x, friend.s - state.s) < 9.0) {
       setStage(4);
       state.reserve = Math.max(state.reserve, 36);
-      captain.x = report.x;
-      captain.s = report.s;
+      placeActor(captain,report.x,report.s);
       captain.yaw = 2.5;
       state.grenades = Math.max(4,state.grenades);
       saveCheckpoint('last');
@@ -669,7 +691,7 @@
         state.passed.add('shelter-called');
         setText(ui['objective-detail'], '炮火压住了外沿，转到左侧岩缝。');
         dialogue('班长', '外沿守不住了，往左面的岩缝退！', 5.5, captain);
-        ordnance.queue(-9,220,6.1,1.5,'shell');
+        ordnance.queue(-9,220,7.4,'heavy');
       }
       if (state.holdTime > 55 && !state.passed.has('last-2')) {
         state.passed.add('last-2');
@@ -719,12 +741,12 @@
     const sin = Math.sin(state.yaw), cos = Math.cos(state.yaw);
     const dx = (lr * cos - fb * sin) * distance, ds = (fb * cos + lr * sin) * distance;
     const oldX = state.x, oldS = state.s;
-    if (landscape.canWalk(state.x + dx, state.s + ds)) {
+    if (distance && landscape.canTraverse(state.x,state.s,state.x+dx,state.s+ds)) {
       state.x += dx;
       state.s += ds;
     } else if (distance) {
-      if (landscape.canWalk(state.x + dx, state.s)) state.x += dx;
-      if (landscape.canWalk(state.x, state.s + ds)) state.s += ds;
+      if (landscape.canTraverse(state.x,state.s,state.x+dx,state.s)) state.x += dx;
+      if (landscape.canTraverse(state.x,state.s,state.x,state.s+ds)) state.s += ds;
     }
     const travelled = Math.hypot(state.x - oldX, state.s - oldS);
     state.step += travelled * (sprinting ? 5.2 : 7.2);
@@ -734,8 +756,9 @@
       state.foot = 0;
     }
     state.bob = mix(state.bob, clamp(travelled / dt / 2.1, 0, 1.42), 1 - Math.exp(-dt * 8));
-    const eyeHeight = C.walkHeight(state.x, state.s) + mix(1.64, 1.10, state.crouch);
-    state.eye = mix(state.eye, eyeHeight, 1 - Math.exp(-dt * 17));
+    const floor=C.walkHeight(state.x,state.s);
+    const eyeHeight=floor+mix(1.64,1.10,state.crouch);
+    state.eye=Math.max(floor+.76,mix(state.eye,eyeHeight,1-Math.exp(-dt*17)));
     state.aim = mix(state.aim, Number(aiming && !state.reload && !state.report), 1 - Math.exp(-dt * 12));
     state.recoil *= Math.exp(-dt * 13);
     state.hurt *= Math.exp(-dt * 2.95);
@@ -753,18 +776,28 @@
     state.health=C.recoverHealth(state.health,state.time-state.lastHit,dt);
   }
 
-  function moveActor(actor, x, s, goalSpeed, dt, respectObstacles = true) {
+  function placeActor(actor,x,s) {
+    const open=landscape.openPosition(x,s,C.bodyRadius,true);
+    actor.x=open?.x??x;
+    actor.s=open?.s??s;
+    actor.moving=0;
+  }
+
+  function moveActor(actor, x, s, goalSpeed, dt) {
     const dx = x - actor.x, ds = s - actor.s;
     const dist = Math.hypot(dx, ds), stride = Math.min(dist, goalSpeed * dt);
-    const nx = dist > .01 ? actor.x + stride * dx / dist : actor.x;
-    const ns = dist > .01 ? actor.s + stride * ds / dist : actor.s;
-    if (stride > .0001 && (!respectObstacles || landscape.canWalk(nx, ns, .23))) {
-      actor.x = nx; actor.s = ns;
-      actor.yaw += angleDelta(Math.atan2(-dx, ds), actor.yaw) * Math.min(1, dt * 7);
-      actor.moving = mix(actor.moving, goalSpeed, 1 - Math.exp(-dt * 9));
-    } else {
-      actor.moving *= Math.exp(-dt * 8);
+    const heading=Math.atan2(dx,ds);
+    if(stride>.001) for(const turn of [0,.52,-.52,1.04,-1.04,1.55,-1.55]) {
+      const angle=heading+turn;
+      const nx=actor.x+Math.sin(angle)*stride, ns=actor.s+Math.cos(angle)*stride;
+      if(!landscape.canTraverse(actor.x,actor.s,nx,ns,C.bodyRadius,true)) continue;
+      actor.x=nx;
+      actor.s=ns;
+      actor.yaw+=angleDelta(-angle,actor.yaw)*Math.min(1,dt*7);
+      actor.moving=mix(actor.moving,stride/dt,1-Math.exp(-dt*9));
+      return;
     }
+    actor.moving*=Math.exp(-dt*8);
   }
 
   function angleDelta(to, from) {
@@ -780,28 +813,29 @@
     guide.root.visible = state.stage === 0;
     if (guide.root.visible) {
       const next = Math.min(42, Math.max(guide.s, state.s + 8));
-      moveActor(guide, C.routeX(C.entry, next) - .21, next, 3.1, dt, false);
+      moveActor(guide,C.routeX(C.entry,next)-.21,next,3.1,dt);
       C.pose(guide, dt, 'idle');
     }
     friend.root.visible = state.stage >= 2;
     let pose = 'seated';
     if (state.reunited && state.stage === 3) {
       state.foundAge += dt;
-      if (Math.hypot(state.x - state.lastCrumb.x, state.s - state.lastCrumb.s) > .62) {
+      if (Math.hypot(state.x - state.lastCrumb.x, state.s - state.lastCrumb.s) > .44) {
         state.lastCrumb = { x: state.x, s: state.s };
         state.trail.push(state.lastCrumb);
       }
       const gap = Math.hypot(friend.x - state.x, friend.s - state.s);
       if (state.trail.length && state.foundAge > .45 && gap > 2.2) {
         const at = state.trail[0];
-        if (Math.hypot(friend.x - at.x, friend.s - at.s) < .19) state.trail.shift();
-        else moveActor(friend, at.x, at.s, gap > 4.9 ? 4.22 : 2.81, dt, false);
+        if (Math.hypot(friend.x-at.x,friend.s-at.s)<.20) state.trail.shift();
+        else moveActor(friend,at.x,at.s,gap>4.9?4.22:2.81,dt);
       } else friend.moving *= Math.exp(-dt * 7);
       pose = 'limp';
     } else if (state.stage >= 4) {
-      const gap = Math.hypot(friend.x - medic.x - 1.1, friend.s - medic.s - 1.4);
+      const rest=state.escortRest;
+      const gap=Math.hypot(friend.x-rest.x,friend.s-rest.s);
       if (gap > .3) {
-        moveActor(friend, medic.x + 1.1, medic.s + 1.4, 2.5, dt, false);
+        moveActor(friend,rest.x,rest.s,2.5,dt);
         pose = 'idle';
       } else friend.moving = 0;
     }
@@ -877,10 +911,13 @@
     state.shotAt = state.time;
     state.recoil = 1;
     forward.set(-Math.sin(state.yaw)*Math.cos(state.pitch),Math.sin(state.pitch),-Math.cos(state.yaw)*Math.cos(state.pitch));
-    target.copy(camera.position).addScaledVector(forward, 180);
-    ray.set(camera.position, forward);
+    origin.set(state.x,state.eye,-state.s);
+    target.copy(origin).addScaledVector(forward,180);
+    ray.set(origin,forward);
     ray.far = 180;
-    const worldHit = ray.intersectObjects([landscape.land, ...landscape.occluders], false)[0];
+    const solidHit=landscape.obstacleHit(origin,target);
+    if(solidHit) ray.far=solidHit.distance;
+    const worldHit=ray.intersectObject(landscape.land,false)[0]??solidHit;
     let closest = worldHit?.distance ?? 180;
     let hitActor = null;
     if (worldHit) target.copy(worldHit.point);
@@ -892,12 +929,13 @@
       const hitRadius=(aiming ? .41 : .37)*(1-actor.crouchAmount*.18);
       if (ray.ray.distanceSqToPoint(hitTest) > hitRadius ** 2) continue;
       closest = along;
-      target.copy(camera.position).addScaledVector(forward, along);
+      target.copy(origin).addScaledVector(forward,along);
       hitActor = actor;
     }
     audio.shot(0, -.02);
-    viewModel.rifle.getWorldPosition(muzzle);
-    muzzle.addScaledVector(forward, .58);
+    viewModel.rifle.localToWorld(muzzle.copy(rifleTip));
+    const room=landscape.clearance(origin,muzzle,.10);
+    if(room<1) muzzle.lerp(origin,1-room*.86);
     if (closest > 1.6) effectLine(muzzle, target, '#fff4be', .055);
     spark.position.copy(muzzle);
     spark.visible = !prefReduced;
@@ -969,13 +1007,16 @@
     ui.squad.hidden=nearbyAllies===0;
     if(nearbyAllies) setText(ui.squad, '附近战友　'+nearbyAllies+' 人　·　Q 指令');
     const strike=ordnance.nearest(state.x,state.s);
-    const coming=strike || state.airUntil>state.time;
-    ui.incoming.hidden=!coming || state.stage===5;
+    ui.incoming.hidden=!strike || state.stage===5;
     if(!ui.incoming.hidden) {
-      const title=strike ? strike.kind==='air'?'空袭':'炮击' : '空袭';
-      const direction=strike && directionTo(strike.x,strike.s);
-      const warning=direction && (direction.distance<strike.radius?'离开落弹区':direction.pan<-.36?'左侧':direction.pan>.36?'右侧':'附近');
-      setText(ui.incoming, title+'预警'+(warning?'　·　'+warning:''));
+      const distance=Math.hypot(state.x-strike.x,state.s-strike.s);
+      const close=distance<1.25, inside=distance<strike.radius;
+      const {direction,arrow}=C.bearingCue(state,strike);
+      const location=close?'脚下':direction+' '+Math.round(distance)+' m';
+      ui.incoming.classList.toggle('urgent',inside);
+      setText(ui['incoming-arrow'],close?'!':arrow);
+      setText(ui['incoming-copy'],C.bombardment[strike.kind].label+'落点　'+location+(inside?'　·　立即转移':''));
+      setText(ui['incoming-time'],strike.remaining.toFixed(1)+' s');
     }
     setText(ui.grenades, 'G　手榴弹 '+state.grenades);
     setText(ui.ammo, state.ammo);
@@ -1111,10 +1152,8 @@
         shoot();
       }
       if(state.throwPending && state.time-state.throwAt>=.25) releaseGrenade();
-      if(state.stage<5) {
-        const clock=holdPoint()?state.holdTime:state.time-state.stageAt;
-        battle.update(state.stage,clock,state,dt);
-      } else battle.update(5,state.time-state.stageAt,state,dt);
+      const clock=holdPoint()?state.holdTime:state.time-state.stageAt;
+      battle.update(state.stage,clock,state,dt,ordnance.pending);
       ordnance.step(dt);
     }
     updateEffects(dt);
@@ -1122,6 +1161,18 @@
   }
 
   let titleClock = 0, lastFrame = performance.now();
+  function nearbyModelRoom(model,probes) {
+    model.scale.setScalar(1);
+    model.updateWorldMatrix(true,false);
+    let room=1;
+    for(const point of probes) {
+      modelProbe.set(...point).applyMatrix4(model.matrixWorld);
+      const clearance=landscape.clearance(camera.position,modelProbe,.13);
+      if(clearance<1) room=Math.min(room,clearance*.88);
+    }
+    return Math.max(.12,room);
+  }
+
   function draw(dt) {
     if (mode === 'title') {
       const drift = prefReduced ? 0 : titleClock;
@@ -1154,12 +1205,19 @@
       const arm = smooth(0,.25,state.time-state.throwAt);
       viewModel.palm.position.set(mix(.49,.19,arm),mix(-.46,.015,arm),mix(-.70,-.43,arm));
       viewModel.palm.rotation.set(mix(.7,-.73,arm),-.32 + arm*.2,-.67+arm*.8);
+      const room=nearbyModelRoom(viewModel.palm,palmBounds);
+      viewModel.palm.position.multiplyScalar(room);
+      viewModel.palm.scale.setScalar(room);
     }
     viewModel.group.position.set(mix(.285, .002, state.aim) + Math.sin(state.step * .5) * movement * .021,
       mix(-.245, -.131, state.aim) + Math.abs(Math.sin(state.step)) * movement * .019 - reloadSwing * .35 - throwSwing*.38,
       -.55 + state.recoil * .12);
     viewModel.group.rotation.set(-.035 + .15 * state.recoil - reloadSwing * .55 - throwSwing*.34 - state.sprint * .15,
       mix(-.045, .002, state.aim) + reloadSwing * .25, -.04 - reloadSwing * .26);
+    const room=nearbyModelRoom(viewModel.group,rifleBounds);
+    state.rifleRoom=Math.min(room,mix(state.rifleRoom,room,1-Math.exp(-dt*15)));
+    viewModel.group.position.multiplyScalar(state.rifleRoom);
+    viewModel.group.scale.setScalar(state.rifleRoom);
     const targetExposure = state.stage === 2 ? .94 : 1.085;
     renderer.toneMappingExposure = mix(renderer.toneMappingExposure, targetExposure, 1-Math.exp(-dt * 2.4));
     landscape.update(state.x, state.s, state.time, dt, state.stage);

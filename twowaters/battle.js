@@ -42,15 +42,16 @@
 
     function register(stage,team,x,s,start,end,lane=0) {
       const id=members.length;
-      const unit=C.actor(scene,team,x,s,team==='ally'?-1.2:1.9,id);
+      const unit=C.actor(scene,team,x,s,team==='ally'?-1.2:1.9,id,world);
       const side=x < -17 ? -1 : 1;
       const offset=11+(id%6)*1.15+lane;
-      const entry=team==='enemy' ? {x:side*(81+(id%5)*1.2),s:C.clamp(s+offset,-15,262)} : {x,s};
+      const origin=team==='enemy' ? {x:side*(81+(id%5)*1.2),s:C.clamp(s+offset,-15,262)} : {x,s};
+      const entry=world.openPosition(origin.x,origin.s,C.bodyRadius,true)??origin;
       const path=team==='enemy' ? [
         {x:side*(57+(id%4)*1.8),s:C.clamp(s+offset*.8,-15,262)},
         {x:x+side*(13+(id%3)*2),s:s+offset*.36},
         {x,s},
-      ] : [];
+      ].map(point=>world.openPosition(point.x,point.s,C.bodyRadius,true)??point) : [];
       let runUp=0, previous=entry;
       for(const point of path) { runUp+=dist(previous,point)/4.35; previous=point; }
       Object.assign(unit,{stage,team,homeX:x,homeS:s,start,end,id,entry,path,runUp:runUp+2.9});
@@ -64,11 +65,11 @@
       nextVoice=0;
       for(const a of members) {
         Object.assign(a,{x:a.entry.x,s:a.entry.s,yaw:a.team==='ally'?-1.15:a.entry.x>0?1.65:-1.65,
-          health:a.team==='ally'?3:2,height:1.30,death:null,flinch:0,fire:0,moving:0,awake:false,
+          health:a.team==='ally'?3:2,height:1.30,death:null,deathHeading:null,flinch:0,fire:0,moving:0,awake:false,
           cover:null, suppression:0, pressureFrom:null, check:0, cooldown:.3+rng()*1.1, visible:false, target:null,
           coverStall:0, blockedCover:null, coverCheck:0,state:'idle',march:'waiting',waypoint:0,
           closedPath:0,aimAge:0,aimingAtPlayer:false,ammoDrop:null, pace:0, order:null, voiceWait:0,
-          attention:null, heard:null});
+          attention:null, heard:null, evadeGoal:null, evadeFor:0, evadeCheck:0, laneGoal:null, laneCheck:0});
         C.pose(a,0,'idle');
         a.root.visible=false;
       }
@@ -80,7 +81,7 @@
       a.yaw+=Math.atan2(Math.sin(diff),Math.cos(diff))*Math.min(1,dt*speed);
     }
 
-    function step(a, goal, speed, dt) {
+    function step(a, goal, speed, dt, look = null) {
       const distance=dist(a,goal);
       a.pace=Math.min(a.pace,a.moving+.42);
       a.pace=C.mix(a.pace,Math.min(speed,.68+distance*2.4),1-Math.exp(-dt*8));
@@ -93,7 +94,7 @@
       if(amount>.001) for(let turnIndex=0;turnIndex<9;turnIndex++) {
         const offset=turnIndex===0?0:Math.ceil(turnIndex/2)*.46*side*(turnIndex%2?1:-1);
         const x=a.x+Math.sin(direction+offset)*amount, s=a.s+Math.cos(direction+offset)*amount;
-        if(!world.canWalk(x,s,.29,true)) continue;
+        if(!world.canTraverse(a.x,a.s,x,s,C.bodyRadius,true)) continue;
         let penalty=0;
         for(const unit of nearby) {
           const gap=Math.hypot(unit.x-x,unit.s-s), old=dist(unit,a);
@@ -111,7 +112,7 @@
         a.moving*=Math.exp(-dt*10);
         return false;
       }
-      turn(a,best,dt,6.5);
+      turn(a,look??best,dt,look?7.4:6.5);
       a.x=best.x;
       a.s=best.s;
       a.moving=C.mix(a.moving,amount/dt,1-Math.exp(-dt*8));
@@ -124,11 +125,85 @@
       return !world.occludes(eye,aim);
     }
 
-    function spot(a, threat, radius) {
+    function clearRoute(a, goal) {
+      return world.canTraverse(a.x,a.s,goal.x,goal.s,C.bodyRadius,true);
+    }
+
+    function blastClearance(point, strikes) {
+      let clearance=12;
+      for(const blast of strikes) clearance=Math.min(clearance,dist(point,blast)-blast.radius);
+      return clearance;
+    }
+
+    function escapeGoal(a, blast, strikes) {
+      const outward=Math.atan2(a.x-blast.x,a.s-blast.s)+(dist(a,blast)<.1?a.id*2.4:0);
+      let best=null, score=-Infinity;
+      for(const reach of [3.2,6.4,9.5]) for(let j=0;j<10;j++) {
+        const angle=outward+j*Math.PI/5;
+        const goal={x:a.x+Math.sin(angle)*reach,s:a.s+Math.cos(angle)*reach};
+        if(!clearRoute(a,goal)) continue;
+        const margin=blastClearance(goal,strikes);
+        let crowd=0;
+        for(const other of traffic) {
+          if(other===a || other.health<=0) continue;
+          crowd+=Math.max(0,2.3-dist(goal,other.evadeGoal??other))*.9;
+        }
+        const value=(margin>=.8?6:0)+Math.min(3,margin)-reach*.30-crowd;
+        if(value>score) { best=goal; score=value; }
+      }
+      return best;
+    }
+
+    function evade(a,strikes,player,dt) {
+      const blast=strikes.find(p=>dist(a,p)<p.radius+(a.evadeGoal && dist(a,a.evadeGoal)>.55?2.2:.95));
+      if(!blast) {
+        a.evadeFor=a.evadeCheck=0;
+        a.evadeGoal=null;
+        return false;
+      }
+      a.evadeFor+=dt;
+      if(a.evadeFor<.11+(a.id%5)*.055 && blast.remaining>.68) return false;
+      a.evadeCheck-=dt;
+      if(a.evadeCheck<=0) {
+        a.evadeCheck=.39+(a.id%3)*.08;
+        a.evadeGoal=escapeGoal(a,blast,strikes);
+      }
+      a.cover=null;
+      a.laneGoal=null;
+      a.attention=blast;
+      if(a.evadeFor<.51) callout(a,'cover',blast,player);
+      if(a.evadeGoal) step(a,a.evadeGoal,5.6,dt);
+      else a.moving*=Math.exp(-dt*9);
+      finishAim(a,false,dt);
+      a.state=a.evadeGoal?'evade':'crouch';
+      C.pose(a,dt,a.state);
+      return true;
+    }
+
+    function sideLane(a, threat, strikes) {
+      const home={x:a.homeX,s:a.homeS};
+      const direction=Math.atan2(threat.x-a.x,threat.s-a.s);
+      const side=a.id%2===0?1:-1;
+      let best=null, score=-Infinity;
+      for(const offset of [1.05*side,-1.05*side,1.73*side,-1.73*side]) for(const reach of [3.4,6.8]) {
+        const x=a.x+Math.sin(direction+offset)*reach, s=a.s+Math.cos(direction+offset)*reach;
+        const goal={x,s};
+        if(dist(goal,home)>24 || blastClearance(goal,strikes)<1 || !clearRoute(a,goal)) continue;
+        if(traffic.some(other=>other!==a && dist(goal,other.laneGoal??other)<2.3)) continue;
+        if(!visible(x,s,1.45,threat)) continue;
+        const screened=!visible(x,s,.84,threat);
+        const value=(screened?2.75:0)-reach*.22-Math.abs(offset)*.24;
+        if(value>score) { best=goal; score=value; }
+      }
+      return best;
+    }
+
+    function spot(a, threat, radius, strikes) {
       const options=[];
       for(const p of world.cover) {
         const travel=dist(p,a);
-        if(travel>radius || travel<.58 || p===a.blockedCover || dist(p,{x:a.homeX,s:a.homeS})>33) continue;
+        if(travel>radius || travel<.58 || p===a.blockedCover || dist(p,{x:a.homeX,s:a.homeS})>33 ||
+          blastClearance(p,strikes)<1.1) continue;
         if(a.order?.type==='hold' && dist(p,a.order.anchor)>12) continue;
         if(active.some(other=>other!==a && other.health>0 && (dist(other,p)<1.40 ||
           other.team===a.team && other.cover && dist(other.cover,p)<2.0))) continue;
@@ -138,7 +213,7 @@
       options.sort((a,b)=>b.score-a.score);
       let best=null, score=-Infinity;
       for(const {point:p,score:base} of options.slice(0,15)) {
-        if(!world.canWalk(p.x,p.s,.27,true)) continue;
+        if(!world.canWalk(p.x,p.s,C.bodyRadius,true)) continue;
         if(visible(p.x,p.s,.81,threat)) continue;
         const useful=visible(p.x,p.s,1.55,threat);
         const distanceChange=dist(p,threat)-dist(a,threat);
@@ -200,7 +275,7 @@
       return -Infinity;
     }
 
-    function march(a, stage, clock, horizon, dt) {
+    function march(a, stage, clock, horizon, player, strikes, dt) {
       const time=a.stage===stage?clock:a.stage===stage+1?horizon:-Infinity;
       if(a.march==='waiting') {
         if(a.stage<stage) { a.march='gone'; return; }
@@ -209,6 +284,7 @@
         a.awake=true;
       }
       if(a.march==='gone' || a.march==='withdrawn') return;
+      if(a.march!=='engaged' && evade(a,strikes,player,dt)) return;
       if(a.stage<stage || a.stage===stage && clock>a.end) {
         if(a.march!=='withdrawing') {
           a.march='withdrawing';
@@ -251,7 +327,7 @@
       a.aimingAtPlayer=notify;
     }
 
-    function update(stage, clock, player, dt) {
+    function update(stage, clock, player, dt, strikes) {
       active.length=0;
       targets.length=0;
       nextVoice=Math.max(0,nextVoice-dt);
@@ -263,11 +339,13 @@
       for(const a of members) {
         if(a.health<=0) {
           a.root.visible=dist(a,player)<143;
-          if(!a.death?.settled) C.fall(a,dt);
+          if(a.death?.settled) {
+            if(a.root.visible) a.root.position.y=C.ground(a.x,a.s);
+          } else C.fall(a,dt);
           continue;
         }
         if(a.team==='enemy') {
-          march(a,stage,clock,horizon,dt);
+          march(a,stage,clock,horizon,player,strikes,dt);
           a.root.visible=a.march!=='gone' && a.stage<=stage+1 && dist(a,player)<143;
           if(a.root.visible) targets.push(a);
           if(!a.root.visible || a.march!=='engaged' || a.stage!==stage) {
@@ -280,12 +358,7 @@
         const close=dist(a,player)<108, current=a.stage===stage;
         const surviving=stage===5 && a.stage===4 && a.team==='ally' && a.awake;
         if(close && (current || surviving)) {
-          if(!a.awake) {
-            a.awake=true;
-            for(const shift of [0,.97,-1.21,2.03,-2.27]) {
-              if(world.canWalk(a.homeX+shift,a.homeS,.29,true)) { a.x=a.homeX+shift; break; }
-            }
-          }
+          a.awake=true;
           active.push(a);
         }
         a.root.visible=close && (current || surviving);
@@ -299,6 +372,7 @@
         a.cooldown-=dt;
         a.check-=dt;
         a.coverCheck-=dt;
+        a.laneCheck-=dt;
         a.voiceWait=Math.max(0,a.voiceWait-dt);
         if(a.order) {
           a.order.remaining-=dt;
@@ -308,6 +382,7 @@
           a.heard.remaining-=dt;
           if(a.heard.remaining<=0 || a.heard.target.health<=0) a.heard=null;
         }
+        if(evade(a,strikes,player,dt)) continue;
         if(a.check<=0 || a.target?.health<=0) {
           a.check=.42+rng()*.31;
           const { target,inSight }=acquire(a,playerTarget,range);
@@ -319,6 +394,7 @@
           }
           a.target=target;
           a.visible=inSight;
+          if(inSight) a.laneGoal=null;
         }
         const threat=a.target && !a.target.player ? a.target : playerTarget;
         const underFire=a.suppression>.04;
@@ -326,6 +402,7 @@
         a.attention=underFire?danger:a.target&&a.visible?threat:a.heard?.target||null;
         const seeking=Boolean(a.target || underFire);
         if(!seeking) a.cover=null;
+        if(a.cover && blastClearance(a.cover,strikes)<1.1) { a.cover=null; a.coverCheck=0; }
         if(a.order?.type==='support' && !underFire && dist(a,player)>14 && !a.visible) a.cover=null;
         if(a.coverCheck<=0 && seeking) {
           a.coverCheck=.70+rng()*.50;
@@ -336,7 +413,7 @@
             a.cover=null;
           }
           if(!a.cover && visible(a.x,a.s,.81,danger)) {
-            a.cover=spot(a,danger,underFire?22:17);
+            a.cover=spot(a,danger,underFire?22:17,strikes);
             a.coverStall=0;
             a.blockedCover=null;
             if(a.cover && underFire) callout(a,'cover',danger,player);
@@ -381,9 +458,18 @@
           const goal=orderGoal(a,player);
           if(goal && dist(a,goal)>1.25) step(a,goal,a.order.type==='support'?3.2:2.55,dt);
           else a.moving*=Math.exp(-dt*8);
-        } else if(a.target && !a.visible && a.team==='enemy' && dist(a,{x:a.homeX,s:a.homeS})<19) {
-          const phase=(a.id%3-1)*3.8;
-          step(a,{x:C.mix(a.homeX,threat.x,.60)+phase,s:C.mix(a.homeS,threat.s,.61)+phase},1.65,dt);
+        } else if(a.target && !a.visible && dist(a,{x:a.homeX,s:a.homeS})<21) {
+          if(a.laneCheck<=0) {
+            a.laneCheck=1.25+rng()*.68;
+            a.laneGoal=sideLane(a,threat,strikes);
+          }
+          if(a.laneGoal && dist(a,a.laneGoal)>.57 && blastClearance(a.laneGoal,strikes)>1) {
+            step(a,a.laneGoal,2.8,dt,threat);
+            role='sidestep';
+          } else {
+            a.moving*=Math.exp(-dt*9);
+            turn(a,threat,dt);
+          }
         } else if(stage===0 && !a.target && a.team==='ally') {
           step(a,{x:a.homeX-4.4,s:a.homeS+8.7},2.65,dt);
         } else {
@@ -418,7 +504,12 @@
       a.target=null;
       a.cover=null;
       a.state='fallen';
-      const pouchX=a.x+Math.sin(a.yaw)*.79, pouchS=a.s-Math.cos(a.yaw)*.79;
+      const angle=[0,.7,-.7,1.57,-1.57,2.35,-2.35,Math.PI].find(offset=>{
+        const yaw=a.yaw+offset;
+        return world.canTraverse(a.x,a.s,a.x+Math.sin(yaw)*1.55,a.s-Math.cos(yaw)*1.55,.30,true);
+      })??0;
+      a.deathHeading=a.yaw+angle;
+      const pouchX=a.x+Math.sin(a.deathHeading)*.79, pouchS=a.s-Math.cos(a.deathHeading)*.79;
       const reachable=world.canWalk(pouchX,pouchS,.12,true);
       a.ammoDrop={ x:reachable?pouchX:a.x, s:reachable?pouchS:a.s, rounds:(a.team==='ally'?7:5)+a.id%3 };
       C.fall(a,0);
