@@ -23,7 +23,7 @@
   ui.markers.append(...markers);
   let settings={quality:'high',volume:62,sensitivity:100};
   let saved=null,snapshot=null,mode='title',state,locked=false,lastFrame=performance.now(),needsDraw=true;
-  let firing=false,aiming=false,orders=false,drag=false,lockRequested=false;
+  let firing=false,aiming=false,drag=false,lockRequested=false;
   try{
     const stored=JSON.parse(localStorage.getItem('frostline-settings-v1'));
     if(stored){
@@ -38,10 +38,12 @@
   const allies=F.roles.map((role,i)=>{
     const row=document.createElement('div');row.className='squad-row';
     const name=document.createElement('strong'),job=document.createElement('span'),hp=document.createElement('small');
-    name.textContent=role.name;job.textContent=role.label;row.append(name,job,hp);ui.squad.append(row);
+    const bar=document.createElement('progress');
+    bar.max=role.hp;bar.setAttribute('aria-label',role.name+'装甲值');
+    name.textContent=role.name;job.textContent=role.label;row.title=role.label;row.append(name,job,hp,bar);ui.squad.append(row);
     row.style.setProperty('--unit-color',role.color);
     return {...role,index:i,kind:role.id,team:'ally',max:role.hp,radius:1.05,h:2.68*role.scale,
-      model:F.mech(role.id,role.color,role.scale),row,hpLabel:hp};
+      model:F.mech(role.id,role.color,role.scale),row,hpLabel:hp,statusLabel:job,bar};
   });
   for(const unit of allies)scene.add(unit.model.root);
   const markersByRing=new Map();
@@ -81,7 +83,7 @@
   }
   function markImpact(x,s,radius,delay,label,options={}){
     const threat={x,s,y:floor(x,s)+1.15,radius,remaining:delay,delay,label,shape:'circle',damage:57,...options};
-    const color=threat.shape==='wave'?'#ebae67':threat.shape==='beam'?'#d394ff':'#ff7e54';
+    const color=threat.shape==='wave'?'#ebae67':threat.shape==='beam'?F.teamSignal.enemy:'#ff7e54';
     const mesh=new T.Mesh(threat.end?strip:torus,new T.MeshBasicMaterial({color,transparent:true,opacity:.6,depthWrite:false,side:T.DoubleSide}));
     if(threat.end){
       const end=threat.end,midX=(x+end.x)/2,midS=(s+end.s)/2;
@@ -117,7 +119,7 @@
       hp:savedState?.hp??F.armor,ammo:F.magazine,reserve:192,reload:0,fireAt:0,recoil:0,moving:0,
       thrust:1,winded:false,step:0,foot:0,flash:0,hurt:0,hit:0,aim:0,jump:0,vy:0,
       wave:0,enemies:[],hazards:[],boss:null,radio:null,threat:null,hold:0,holdTarget:null,hudAt:-1,claim:null,pumpAt:0,
-      order:'follow',rescues:savedState?.rescues??0,downCount:0,restored:false,
+      furthestS:p.s,squadAdvance:p.s,rescues:savedState?.rescues??0,downCount:0,restored:false,lastHit:-Infinity,lastPressure:-Infinity,
       portals:new Map(),spent:new Set(savedState?.spent),special:{rail:0,arc:0,...savedState?.special},weapon:'rifle',
       events:new Set(),kitAnimation:0,
       shots:0,kills:0};
@@ -128,7 +130,8 @@
     for(const a of allies){
       Object.assign(a,{hp:savedState?.squad[a.index]??a.max,down:0,yaw:0,path:null,pathAt:0,speedNow:0,
         roll:0,gait:a.index,recoil:0,cd:.62+a.index*.27,check:0,target:null,danger:null,shield:0,shieldCD:0,
-        abilityAt:0,fx:0,patchAt:0,cover:null,flank:null,anchor:null,evade:null,syncPoint:null});
+        abilityAt:0,fx:0,patchAt:0,cover:null,flank:null,evade:null,syncPoint:null,
+        lastHit:-Infinity,lastPressure:-Infinity,aggressor:null,status:'巡进',coverAt:0,post:null,duck:0});
       place(a,(a.index-1)*4.75+p.x,p.s-2.0+(a.index===0?3:0));
       a.model.root.visible=a.hp>0;
       F.pose(a,.8,state.time);
@@ -157,7 +160,7 @@
       save(phase);
     }
     if(phase===4)stageBoss();
-    for(const a of allies){a.anchor=null;a.path=null;a.cover=null;}
+    for(const a of allies){a.path=null;a.cover=null;a.post=null;a.flank=null;}
     say(...F.stages[phase].intro,6);
     return true;
   }
@@ -171,8 +174,7 @@
     }catch{lockRequested=false;}
   }
   function setMode(next){
-    mode=next;orders=false;firing=aiming=drag=false;keys.clear();
-    ui.command.hidden=true;
+    mode=next;firing=aiming=drag=false;keys.clear();
     ui.title.hidden=next!=='title';ui.hud.hidden=next!=='playing';
     ui.panel.hidden=next==='title'||next==='playing';
     if(next!=='playing'&&document.pointerLockElement===ui.screen)document.exitPointerLock();
@@ -217,7 +219,7 @@
   document.addEventListener('pointerlockerror',()=>{lockRequested=false;});
   addEventListener('blur',()=>{if(mode==='playing')pause();});
   ui.screen.addEventListener('mousedown',event=>{
-    if(mode!=='playing'||orders)return;
+    if(mode!=='playing')return;
     if(event.button===0){
       if(!locked)lock();
       drag=!locked;firing=true;
@@ -231,24 +233,22 @@
   });
   ui.screen.addEventListener('contextmenu',e=>e.preventDefault());
   document.addEventListener('mousemove',e=>{
-    if(mode!=='playing'||orders||!locked&&!drag&&!e.altKey)return;
+    if(mode!=='playing'||!locked&&!drag&&!e.altKey)return;
     const sense=.0022*settings.sensitivity/100*(aiming?.57:1);
     state.yaw-=e.movementX*sense;state.pitch=clamp(state.pitch-e.movementY*sense,-1.36,1.36);
   });
-  const gameplayKeys=new Set(['KeyW','KeyA','KeyS','KeyD','KeyC','KeyQ','KeyE','KeyR','ShiftLeft','ShiftRight',
+  const gameplayKeys=new Set(['KeyW','KeyA','KeyS','KeyD','KeyC','KeyE','KeyR','ShiftLeft','ShiftRight',
     'Digit1','Digit2','Digit3','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space']);
   addEventListener('keydown',event=>{
     if(mode!=='playing')return;
-    if(event.code==='Escape'){event.preventDefault();if(orders)toggleOrders(false);else pause();return;}
-    if(gameplayKeys.has(event.code))event.preventDefault();
+    if(event.code==='Escape'){event.preventDefault();pause();return;}
+    if(!gameplayKeys.has(event.code))return;
+    event.preventDefault();
     if(!event.repeat){
-      if(event.code==='KeyQ'){toggleOrders(!orders);return;}
-      const commands={Digit1:'regroup',Digit2:'assault',Digit3:'follow'};
-      if(orders&&commands[event.code]){order(commands[event.code]);return;}
       const weapon={Digit1:'rifle',Digit2:'rail',Digit3:'arc'}[event.code];
-      if(!orders&&weapon){selectWeapon(weapon);return;}
+      if(weapon){selectWeapon(weapon);return;}
       if(event.code==='KeyR')reload();
-      if(event.code==='Space'&&!orders&&!state.jump&&state.thrust>.24){
+      if(event.code==='Space'&&!state.jump&&state.thrust>.24){
         state.vy=5.2;state.thrust-=.24;state.jump=.01;
         audio.foot(.72);
       }
@@ -256,33 +256,11 @@
     keys.add(event.code);
   });
   addEventListener('keyup',event=>keys.delete(event.code));
-  function toggleOrders(value){
-    orders=value;firing=false;ui.command.hidden=!value;
-    if(value)keys.clear();
-    audio.click();
-  }
-  ui.command.addEventListener('click',e=>{
-    const button=e.target.closest('[data-order]');
-    if(button)order(button.dataset.order);
-  });
-
-  function order(type){
-    toggleOrders(false);
-    state.order=type;
-    for(const a of allies){a.anchor=null;a.cover=null;a.path=null;}
-    if(type==='regroup'){
-      say('楔石','撤回。需要维修的人靠近铲锋，我开盾。');
-      if(allies[2].hp>0&&allies[2].shieldCD<=0){allies[2].shield=5.0;allies[2].shieldCD=19;}
-    }else{
-      say(type==='assault'?'钟摆':'楔石',type==='assault'?'收到，自主进攻。各自找射线。':'收到，跟你走。保持间距。');
-    }
-  }
-
   function origin(unit,height){
     return {x:unit.x,s:unit.s,y:floor(unit.x,unit.s)+(unit.hover??0)+height};
   }
   function eye(unit){
-    return unit===state?{x:unit.x,s:unit.s,y:unit.eye}:origin(unit,unit.h??2.35);
+    return unit===state?{x:unit.x,s:unit.s,y:unit.eye}:origin(unit,(unit.h??2.35)-(unit.duck??0)*.42);
   }
   function visible(a,b){
     if(!b)return false;
@@ -292,7 +270,8 @@
     const type=F.enemyTypes[kind],id=state.enemies.length;
     const actor={...type,id,team:'enemy',kind,h:type.air?1.05:2.70*type.scale,max:type.hp,
       x,s,yaw:Math.PI,down:0,speedNow:0,gait:id*.71,target:null,path:null,pathAt:0,
-      check:0,cover:null,cd:.56+random()*1.15,recoil:0,model:F.mech(kind,type.color,type.scale)};
+      check:0,plan:null,brainAt:0,dodgeAt:0,ambushAt:0,duck:0,lastPressure:-Infinity,lastHit:-Infinity,
+      cd:.56+random()*1.15,recoil:0,model:F.mech(kind,type.color,type.scale)};
     if(!place(actor,x,s))return;
     actor.anchor={x:actor.x,s:actor.s};
     const portal=F.entranceFor(state.phase,x,s);
@@ -352,17 +331,19 @@
     if(!goal||speed<=0||distance(unit,goal)<.51){unit.speedNow*=Math.exp(-dt*5.5);return;}
     let to=goal;
     if(!F.walk(unit,goal,unit.radius,state.phase)){
-      if(!unit.pathGoal||distance(goal,unit.pathGoal)>3.5||state.time>=unit.pathAt){
+      const revised=!unit.pathGoal||distance(goal,unit.pathGoal)>3.5;
+      const next=unit.path?.[0];
+      if(revised||state.time>=unit.pathAt&&(!next||!F.walk(unit,next,unit.radius,state.phase))){
         const open=F.nearestOpen(goal.x,goal.s,unit.radius,state.phase);
         unit.path=open?F.pathfind(unit,open,unit.radius,state.phase):[];
         unit.pathGoal={...goal};
         unit.pathAt=state.time+1.25+random()*.68;
       }
-      while(unit.path?.length&&distance(unit,unit.path[0])<.62)unit.path.shift();
+      // A waypoint on a ramp may be the last place from which the next turn is walkable.
+      while(unit.path?.[1]&&F.walk(unit,unit.path[1],unit.radius,state.phase))unit.path.shift();
       to=unit.path?.[0];
-      if(unit.path?.[1]&&F.walk(unit,unit.path[1],unit.radius,state.phase)){
-        unit.path.shift();
-        to=unit.path[0];
+      if(to&&distance(unit,to)<.045){
+        unit.path=null;unit.pathAt=0;to=null;
       }
       if(!to){unit.speedNow*=Math.exp(-dt*5.5);return;}
     }
@@ -414,13 +395,13 @@
     return true;
   }
   function coverNear(unit,threat,maxTravel=16){
+    const mates=unit.team==='ally'?allies:state.enemies;
     const candidates=F.covers.filter(p=>distance(unit,p)<maxTravel&&distance(unit,p)>1.7&&
-      Math.abs(p.s-state.s)<47&&!risk(p,.6)&&F.walk(p,p,unit.radius,state.phase)&&
-      !allies.some(a=>a!==unit&&a.hp>0&&distance(a.cover??a,p)<2.5));
+      !risk(p,.6)&&!mates.some(a=>a!==unit&&a.hp>0&&distance(a.cover??a.plan?.point??a,p)<2.5));
     let score=-Infinity,best=null;
     for(const p of candidates){
       if(!F.walk(unit,p,unit.radius,state.phase))continue;
-      const sheltered=F.trace(origin(p,1.73),eye(threat),state.phase)<.997;
+      const sheltered=F.trace(origin(p,unit.h-.50),eye(threat),state.phase)<.997;
       if(!sheltered)continue;
       const canPeek=F.trace(origin(p,unit.h),eye(threat),state.phase)>.998;
       const candidate=(canPeek?3:0)-distance(unit,p)*.16+distance(threat,p)*.022;
@@ -429,14 +410,53 @@
     return best;
   }
 
-  function rebalanceTarget(unit,targets){
+  function lateralPosition(unit,threat,hidden){
+    const angle=-heading(unit,threat);
+    const sign=(unit.index??unit.id)%2?1:-1;
+    const beforeGap=distance(unit,threat);
+    let best=null,score=-Infinity;
+    for(const reach of [3.2,6.3,9.1])for(const turn of [1.35,-1.35,2.10,-2.10,.78,-.78]){
+      const yaw=angle+turn*sign;
+      const p={x:unit.x+Math.sin(yaw)*reach,s:unit.s+Math.cos(yaw)*reach};
+      if(risk(p,.6)||!F.walk(unit,p,unit.radius,state.phase))continue;
+      const target=eye(threat), high=origin(p,unit.h+(unit.hover??0)), low=origin(p,unit.h+(unit.hover??0)-.5);
+      const clear=F.trace(high,target,state.phase)>.998, tucked=F.trace(low,target,state.phase)<.998;
+      if(hidden&&clear&&!tucked||!hidden&&!clear)continue;
+      const gap=distance(p,threat);
+      const value=(tucked?3:0)+(hidden?F.clamp((gap-beforeGap)*.30,-1,2):Math.min(2,beforeGap-gap)*.38)-reach*.19;
+      if(value>score){best=p;score=value;}
+    }
+    return best;
+  }
+
+  function rebalanceTarget(unit,targets,buddy=null){
     let own=null,fit=Infinity;
     for(const other of targets){
       if(other.hp<=0||!emerged(other)||distance(unit,other)>unit.reach+15)continue;
-      const value=distance(unit,other)+(visible(unit,other)?0:18)-(unit.target===other?4:0);
+      const value=distance(unit,other)+(visible(unit,other)?0:16)-(unit.target===other?4:0)-
+        (buddy&&(other.target===buddy||other===buddy.aggressor)?12:0);
       if(value<fit){fit=value;own=other;}
     }
     return own;
+  }
+  function pressure(unit,source){
+    unit.lastPressure=state.time;
+    unit.aggressor=source;
+  }
+  function trackShot(source,start,end){
+    const enemies=source.team==='enemy'?[state,...allies]:state.enemies;
+    for(const a of enemies){
+      if(a.hp<=0||!emerged(a)||a.lastPressure>state.time-.10)continue;
+      const center=a===state?eye(a):origin(a,a.h*.76);
+      if(F.shotClearance(start,end,center)>2.15||F.trace(start,center,state.phase)<.994)continue;
+      pressure(a,source);
+    }
+  }
+  function recover(unit,dt){
+    const before=unit.hp;
+    const quiet=state.time-Math.max(unit.lastHit,unit.lastPressure);
+    unit.hp=F.recoverArmor(before,unit.max??F.armor,quiet,dt);
+    unit.recovering=unit.hp>before;
   }
   function shootNPC(unit,target){
     const start=eye(unit),end=eye(target);
@@ -445,11 +465,14 @@
     unit.cd=unit.interval*(.86+random()*.32);unit.recoil=1;
     const type=unit.team, playerGap=distance(unit,state);
     const effect=unit.kind==='sniper'?'rail':unit.kind==='tech'?'pulse':type;
-    const aim=type==='ally'?(.81+random()*.18):clamp(.72-distance(unit,target)*.009-(target.speedNow??target.moving??0)*.028,.22,.68);
+    const aim=type==='ally'?.87-unit.speedNow*.045:
+      clamp(.72-distance(unit,target)*.008-(target.speedNow??target.moving??0)*.031+(unit.surpriseUntil>state.time?.11:0),.20,.72);
     const landed=random()<aim;
     const miss=landed?end:{x:end.x+(random()-.5)*4,s:end.s+(random()-.5)*2.2,y:end.y+random()*1.15};
     const stop=F.trace(start,miss,state.phase);
-    effects.trail(start,{x:mix(start.x,miss.x,stop),y:mix(start.y,miss.y,stop),s:mix(start.s,miss.s,stop)},effect);
+    const impact={x:mix(start.x,miss.x,stop),y:mix(start.y,miss.y,stop),s:mix(start.s,miss.s,stop)};
+    effects.trail(start,impact,effect);
+    trackShot(unit,start,impact);
     if(unit.kind==='sniper')effects.burst(start.x,start.y,start.s,'rail',.58);
     if(playerGap<100&&state.time-(state.npcAudioAt??-1)>.075){
       audio.shot(type,pan(unit),Math.max(.055,1-playerGap/102)*.68);state.npcAudioAt=state.time;
@@ -467,61 +490,169 @@
     const armor=F.forwardArmor(target,unit)&&state.time>=(target.disruptedUntil??0);
     hurt(target,unit.damage*(armor?.23:1),unit);
   }
+  function squadPost(a){
+    const post=F.squadPost(state.phase,a.index,Math.max(state.furthestS,state.squadAdvance));
+    if(!a.post||a.post.s!==post.s||a.post.x!==post.x){
+      a.post=post;
+      a.postGoal=F.nearestOpen(post.x,post.s,a.radius,state.phase,7)??post;
+    }
+    return a.postGoal;
+  }
+
   function allyThink(a,dt){
     if(a.hp<=0)return;
     a.cd-=dt;a.check-=dt;a.shield=Math.max(0,a.shield-dt);a.shieldCD=Math.max(0,a.shieldCD-dt);
-    if(avoid(a,dt))return;
+    a.wantsDuck=false;
+    if(avoid(a,dt)){a.status='避险';return;}
+    if(state.holdTarget===a.id&&state.hold>0&&keys.has('KeyE')&&distance(a,state)<4.45){
+      a.status='维修中';
+      npcMove(a,null,dt);
+      return;
+    }
     if(a.syncPoint){
+      a.status='同步';
       if(distance(a,a.syncPoint)>2.75)npcMove(a,a.syncPoint,dt,a.speed*1.16);
       else{npcMove(a,null,dt);if(state.boss)face(a,state.boss,dt);}
       return;
     }
+    const post=squadPost(a);
+    const others=allies.filter(unit=>unit!==a&&unit.hp>0);
+    const hurtBuddy=others.filter(unit=>distance(a,unit)<19&&
+      (unit.hp<unit.max*.50||state.time-unit.lastHit<2.4))
+      .sort((left,right)=>left.hp/left.max-right.hp/right.max)[0];
+    const downed=allies.find(unit=>unit.down>0&&unit.hp<=0&&distance(a,unit)<16);
+    const protectedUnit=downed??hurtBuddy;
     const boss=state.boss?.hp>0?state.boss:null;
     if(a.check<=0||a.target?.hp<=0){
-      a.check=.48+random()*.24;
-      a.target=rebalanceTarget(a,boss?[...state.enemies,boss]:state.enemies);
-      a.cover=null;
+      a.check=.46+random()*.21;
+      const candidates=state.enemies.filter(e=>e.hp>0&&Math.abs(e.s-post.s)<44);
+      if(boss)candidates.push(boss);
+      const target=rebalanceTarget(a,candidates,protectedUnit);
+      if(a.target!==target){a.target=target;a.cover=null;a.flank=null;}
     }
-    const enemy=a.target;
-    const close=enemy&&distance(a,enemy)<a.reach;
-    const seen=close&&visible(a,enemy);
-    const nearPlayer=distance(a,state)<(state.order==='follow'?14:22);
-    if(a.kind==='tech'&&seen&&nearPlayer&&a.abilityAt<=state.time&&['shield','mortar','drone','ram'].includes(enemy.kind)){
+    const enemy=a.target,engaged=enemy&&enemy.hp>0;
+    const seen=engaged&&distance(a,enemy)<a.reach&&visible(a,enemy);
+    const pressed=state.time-a.lastPressure<1.5;
+    if(a.kind==='tech'&&seen&&a.abilityAt<=state.time&&['shield','mortar','drone','ram'].includes(enemy.kind)){
       a.abilityAt=state.time+13.2;a.fx=state.time+1.1;
       disrupt(enemy,3.1);
       effects.trail(eye(a),eye(enemy),'pulse');
       effects.burst(enemy.x,eye(enemy).y,enemy.s,'pulse',2.2);
       if(state.time>(state.techRadioAt??0)){say('回声','干扰命中，趁对方失去锁定。',2.8);state.techRadioAt=state.time+22;}
     }
-    if(a.kind==='assault'&&a.shieldCD===0&&(state.hp<69||allies.some(unit=>unit.hp>0&&unit.hp<44&&distance(unit,a)<10))&&nearPlayer&&enemy){
-      a.shield=3.8;a.shieldCD=21;say('楔石','护盾在线，修复的人靠我。',3.3);
+    if(a.kind==='assault'&&engaged&&a.shieldCD===0&&
+      (protectedUnit&&distance(a,protectedUnit)<9||a.hp<a.max*.50&&pressed)){
+      a.shield=4.5;a.shieldCD=18;
+      say('楔石',downed?'盾已展开，我挡住这边，铲锋可以过去重启。':'盾已展开，受损机体趁现在退到掩体后。',3.4);
     }
-    if(seen&&a.cd<=0&&nearPlayer){
+    if(seen&&a.cd<=0){
       face(a,enemy,dt,10);shootNPC(a,enemy);
     }
-    if(enemy&&a.hp/a.max<.48&&nearPlayer){
-      if(!a.cover)a.cover=coverNear(a,enemy,11);
-      if(a.cover){npcMove(a,a.cover,dt,a.speed);return;}
+    if(engaged&&(pressed&&a.hp<a.max*.73||a.hp<a.max*.47)){
+      if(!a.cover&&a.coverAt<=state.time){
+        a.cover=coverNear(a,enemy,16);
+        a.coverAt=state.time+1.2;
+      }
+      if(a.cover&&!risk(a.cover,.5)){
+        a.status='找掩护';
+        if(distance(a,a.cover)>.86)npcMove(a,a.cover,dt,a.speed*1.08);
+        else{
+          npcMove(a,null,dt);
+          face(a,enemy,dt);
+          a.wantsDuck=a.cd>.32;
+          if(!seen&&state.time-a.lastPressure>2.6)a.cover=null;
+        }
+        return;
+      }
     }
-    if(state.order==='assault'&&enemy&&nearPlayer){
-      if(seen&&distance(a,enemy)<a.reach*.81){npcMove(a,null,dt);face(a,enemy,dt);return;}
-      const angles=[-.94,.63,1.19],bearing=-heading(a,enemy)+angles[a.index];
-      const p={x:enemy.x-Math.sin(bearing)*8.5,s:enemy.s-Math.cos(bearing)*8.5};
-      npcMove(a,F.nearestOpen(p.x,p.s,a.radius,state.phase)??enemy,dt);
-      return;
+    if(a.kind==='assault'&&protectedUnit&&engaged&&distance(a,protectedUnit)>7.6){
+      const angle=-heading(protectedUnit,enemy);
+      const ideal={x:protectedUnit.x+Math.sin(angle)*4.1,s:protectedUnit.s+Math.cos(angle)*4.1};
+      const lane=F.nearestOpen(ideal.x,ideal.s,a.radius,state.phase,4);
+      if(lane){
+        a.status='接应';
+        npcMove(a,lane,dt,a.speed*1.12);
+        return;
+      }
     }
-    const trails=state.order==='regroup'?[3,2,3]:[6.5,4.8,3.8];
-    const spread=state.order==='regroup'?[-3.2,2.6,4.6]:[-5.6,2.0,6.2];
-    const yaw=state.yaw;
-    const follow={x:state.x+Math.cos(yaw)*spread[a.index]+Math.sin(yaw)*trails[a.index],
-      s:state.s+Math.sin(yaw)*spread[a.index]-Math.cos(yaw)*trails[a.index]};
-    const goal=F.nearestOpen(follow.x,follow.s,a.radius,state.phase,4)??state;
-    if(distance(a,state)>(state.order==='regroup'?4.6:9.4)||!seen||distance(a,goal)>6.4)npcMove(a,goal,dt,a.speed*(distance(a,state)>17?1.20:1));
-    else{npcMove(a,null,dt);if(enemy)face(a,enemy,dt);}
+    const lead=Math.floor(state.time/4.2)%allies.length;
+    const canAdvance=!engaged||!seen||a.index===lead||distance(a,post)>16&&
+      others.every(unit=>distance(unit,post)>24);
+    if(engaged&&canAdvance&&(!seen||distance(a,post)>9)){
+      if(a.flankAt<=state.time||!a.flankAt){
+        const lane=lateralPosition(a,enemy,false);
+        a.flank=lane&&distance(lane,post)<24?lane:null;
+        a.flankAt=state.time+2.2;
+      }
+      if(a.flank&&distance(a,a.flank)>.65){
+        a.status='换位';
+        npcMove(a,a.flank,dt);
+        return;
+      }
+    }
+    if(distance(a,post)>2.4&&canAdvance){
+      a.status=engaged?'换位':'巡进';
+      npcMove(a,post,dt,a.speed*(distance(a,post)>20?1.13:1));
+    }else{
+      a.status=a.shield>0?'护盾':seen?'压制':'掩护';
+      npcMove(a,null,dt);
+      if(engaged)face(a,enemy,dt);
+      else if(protectedUnit)face(a,protectedUnit,dt,3.6);
+    }
+  }
+
+  function reconPlan(a,target,sight){
+    const threatened=state.time-a.lastPressure<1.15&&a.aggressor&&a.dodgeAt<=state.time;
+    if(threatened&&a.kind!=='shield'){
+      const point=coverNear(a,a.aggressor,11)??lateralPosition(a,a.aggressor,true)??lateralPosition(a,a.aggressor,false);
+      a.dodgeAt=state.time+4.4+random()*2;
+      if(point)return {kind:'dodge',point,until:state.time+2.35};
+    }
+    if(!sight&&target&&a.ambushAt<=state.time){
+      a.ambushAt=state.time+11+random()*5;
+      if((a.kind==='guard'||a.kind==='ram'||a.kind==='light'&&a.id%2===0)&&distance(a,target)<37){
+        const point=coverNear(a,target,13);
+        if(point)return {kind:'ambush',point,until:state.time+6.4,ready:0};
+      }
+    }
+    return null;
+  }
+
+  function enemyManeuver(a,target,dt){
+    const plan=a.plan;
+    if(!plan)return false;
+    if(state.time>plan.until||risk(plan.point)){a.plan=null;return false;}
+    if(distance(a,plan.point)>.80){
+      npcMove(a,plan.point,dt,a.speed*(plan.kind==='dodge'?1.27:1));
+      if(target&&plan.kind==='dodge')face(a,target,dt);
+      return true;
+    }
+    a.wantsDuck=true;
+    if(plan.kind==='ambush'){
+      if(!plan.ready)plan.ready=state.time+.72;
+      if(target&&state.time>=plan.ready&&distance(a,target)<(a.kind==='ram'?21:28)){
+        const lane=lateralPosition(a,target,false);
+        if(lane){
+          a.plan={kind:'spring',point:lane,until:state.time+2.8};
+          a.surpriseUntil=state.time+4.5;a.cd=Math.max(.48,a.cd*.35);
+          return true;
+        }
+        if(visible(a,target)){a.plan=null;a.surpriseUntil=state.time+3.5;}
+      }
+    }else if(plan.kind==='spring'){
+      a.plan=null;a.wantsDuck=false;
+    }else if(!plan.ready){
+      plan.until=state.time+.54;
+      plan.ready=1;
+    }
+    npcMove(a,null,dt);
+    if(target)face(a,target,dt);
+    return Boolean(a.plan);
   }
 
   function enemyThink(a,dt){
     if(a.hp<=0)return;
+    a.wantsDuck=false;
     if(a.ingress){advanceEntry(a,dt);return;}
     if(a.kind==='drone'){
       const targetHeight=(a.s>151&&a.s<222?2.45:4.1)+Math.sin(state.time*1.65+a.id)*.46;
@@ -546,13 +677,23 @@
     if(a.check<=0||a.target?.hp<=0){
       a.check=.47+random()*.26;
       a.target=rebalanceTarget(a,[state,...allies]);
-      if(a.cover&&distance(a,a.cover)<1.2)a.cover=null;
-      if(a.target&&a.speed&&a.hp<a.max*.69&&!a.cover&&visible(a,a.target))a.cover=coverNear(a,a.target,11);
     }
     const target=a.target;
-    if(!target){npcMove(a,null,dt);return;}
+    if(!target){npcMove(a,a.anchor,dt,a.speed*.9);return;}
     const dist=distance(a,target),sight=visible(a,target);
     if(a.windup>state.time){npcMove(a,null,dt);return;}
+    if(a.brainAt<=state.time&&(!a.plan||a.plan.kind==='ambush'&&state.time-a.lastPressure<1.15)){
+      a.brainAt=state.time+.28+random()*.26;
+      const plan=reconPlan(a,target,sight);
+      if(plan)a.plan=plan;
+    }
+    if(enemyManeuver(a,target,dt))return;
+    if(sight&&target===state&&a.surpriseUntil>state.time&&a.warnedUntil!==a.surpriseUntil){
+      a.warnedUntil=a.surpriseUntil;
+      a.cd=Math.max(.48,a.cd);
+      state.threat={x:a.x,s:a.s,label:'敌机伏击',until:state.time+1.7};
+      audio.warn(pan(a));
+    }
     if(a.kind==='mortar'&&dist<a.reach&&a.cd<=0){
       a.cd=a.interval;a.recoil=1;a.windup=state.time+1.3;
       markImpact(target.x,target.s,4.9,2.95,'曲射炮落点',{damage:a.damage,owner:a,committed:true});
@@ -575,12 +716,22 @@
         }
       }
     }
-    if(a.cover&&distance(a,a.cover)>.7){npcMove(a,a.cover,dt);return;}
     if(!sight||dist>(a.kind==='ram'?16:a.reach*.80)){
-      const phase=(a.id%3-1)*3.1;
+      if(a.flankAt<=state.time||!a.flankAt){
+        a.flank=lateralPosition(a,target,false);
+        a.flankAt=state.time+2.25;
+      }
+      const phase=(a.id%3-1)*4.5;
       const p={x:target.x+phase,s:target.s+(a.anchor.s>target.s?(a.kind==='ram'?4.2:8.2):-6.6)};
-      if(distance(a,a.anchor)<30)npcMove(a,F.nearestOpen(p.x,p.s,a.radius,state.phase)??target,dt);
+      if(a.flank&&distance(a,a.flank)>.78&&distance(a.flank,a.anchor)<34)npcMove(a,a.flank,dt);
+      else if(distance(a,a.anchor)<34)npcMove(a,F.nearestOpen(p.x,p.s,a.radius,state.phase)??target,dt);
       else npcMove(a,a.anchor,dt);
+    }else if(a.kind==='drone'&&a.cd>.65){
+      if(!a.flankAt||a.flankAt<=state.time){
+        a.flank=lateralPosition(a,target,false);
+        a.flankAt=state.time+3.1;
+      }
+      npcMove(a,a.flank,dt,a.speed*.82);
     }else{npcMove(a,null,dt);}
   }
 
@@ -603,7 +754,8 @@
       unit.threat={x:from.x,s:from.s,label:'受击',until:unit.time+1.4};
       unit.hurt=Math.max(unit.hurt,.60);
     }
-    if(unit.team==='ally'||unit===state)unit.lastHit=state.time;
+    unit.lastHit=state.time;
+    pressure(unit,from);
     unit.hp=Math.max(0,unit.hp-amount*(protectedBy?.66:1));
     if(unit.hp>0)return;
     if(unit===state){result(false,'驾驶机甲已瘫痪。留意沿途医疗包，维修队友前先找好掩护。');return;}
@@ -639,10 +791,10 @@
     const crouch=keys.has('KeyC');
     if(p.thrust<.085)p.winded=true;
     if(p.thrust>.34)p.winded=false;
-    const thrust=(keys.has('ShiftLeft')||keys.has('ShiftRight'))&&!p.winded&&Boolean(fb||lr)&&!aiming&&!orders;
+    const thrust=(keys.has('ShiftLeft')||keys.has('ShiftRight'))&&!p.winded&&Boolean(fb||lr)&&!aiming;
     const pace=thrust?10.55:crouch?3.55:aiming?4.55:6.6;
     p.thrust=clamp(p.thrust+(thrust?-.196:.116)*dt,0,1);
-    const move=orders?0:pace*dt/Math.max(1,Math.hypot(fb,lr));
+    const move=pace*dt/Math.max(1,Math.hypot(fb,lr));
     const dx=(Math.cos(p.yaw)*lr-Math.sin(p.yaw)*fb)*move,ds=(Math.cos(p.yaw)*fb+Math.sin(p.yaw)*lr)*move;
     const before={x:p.x,s:p.s};
     if(move&&(dx||ds)){
@@ -652,6 +804,7 @@
         if(collisionNext(p,p.x,p.s+ds))p.s+=ds;
       }
     }
+    p.furthestS=Math.max(p.furthestS,p.s);
     const stride=distance(before,p);
     p.moving=mix(p.moving,stride/dt,1-Math.exp(-dt*9));
     p.foot+=stride;p.step+=stride*2.62;
@@ -673,7 +826,7 @@
         p.ammo+=count;p.reserve-=count;audio.click();
       }
     }
-    if(firing&&!orders)shoot();
+    if(firing)shoot();
   }
 
   function raySphere(start,vector,center,radius){
@@ -711,8 +864,8 @@
     let best=F.trace(start,end,p.phase)*reach, target=null, part=-1;
     for(const unit of state.enemies){
       if(unit.hp<=0||!emerged(unit))continue;
-      const r=unit.radius*(aiming||kind==='arc'?1.11:1);
-      const a=origin(unit,unit.h*.69),b=origin(unit,unit.h*.34);
+      const r=unit.radius*(aiming||kind==='arc'?1.11:1)*(1-(unit.duck??0)*.075);
+      const a=origin(unit,unit.h*.69-(unit.duck??0)*.30),b=origin(unit,unit.h*.34);
       const dist=Math.min(raySphere(start,dir,a,r),raySphere(start,dir,b,r*.84));
       if(dist<best){best=dist;target=unit;}
     }
@@ -733,6 +886,7 @@
       if(hull<best&&target!==boss){best=hull;target=boss;part=-1;}
     }
     const impact={x:start.x+dir.x*best,y:start.y+dir.y*best,s:start.s+dir.s*best};
+    trackShot(p,start,impact);
     view.localToWorld(probe.set(.02,.024,-.88));
     const muzzle={x:probe.x,y:probe.y,s:-probe.z};
     if(F.trace(start,muzzle,p.phase)<.999)Object.assign(muzzle,start);
@@ -897,7 +1051,7 @@
     if(move==='beam'){
       const start=origin(b,2.5),end={x,s,y:floor(x,s)+2.65};
       markLane(start,end,2.9,delay,'封炉 · 扫描炮线',53,b);
-      effects.trail(muzzle,end,'pulse');
+      effects.trail(muzzle,end,'enemyBeam');
     }else if(move==='wave'){
       markImpact(b.x,b.s,32.5,delay,'封炉 · 环形震波',{shape:'wave',inner:3.9,damage:41,owner:b});
       effects.burst(b.x,muzzle.y,b.s,'boss',2.3);
@@ -959,7 +1113,7 @@
       }
       clearHazard(i,h);
       if(h.end){
-        effects.trail(h,h.end,h.shape==='beam'?'arc':'boss');
+        effects.trail(h,h.end,h.shape==='beam'?'enemyBeam':'boss');
         if(h.shape==='rush'&&h.owner.hp>0){
           const owner=h.owner,open=F.nearestOpen(h.end.x,h.end.s,owner.radius,state.phase,4);
           if(open){owner.chargeGoal=open;owner.chargeUntil=state.time+1.55;owner.chargeHit=new Set();}
@@ -1119,16 +1273,23 @@
   function update(dt){
     const p=state;
     p.time+=dt;p.clock+=dt;p.hit=Math.max(0,p.hit-dt);p.kitAnimation=Math.max(0,p.kitAnimation-dt);
+    recover(p,dt);
     playerStep(dt);
     if(mode!=='playing')return;
     missionStep(dt);
     if(mode!=='playing')return;
+    const threatened=allies.some(a=>a.hp>0&&(p.time-a.lastPressure<2.15||
+      a.target?.hp>0&&distance(a,a.target)<17&&visible(a,a.target)));
+    if(!threatened)p.squadAdvance=Math.min(p.furthestS+21,Math.max(p.squadAdvance,p.furthestS)+dt*1.65);
     for(const a of allies){
+      recover(a,dt);
       allyThink(a,dt);
+      a.duck=mix(a.duck,Number(Boolean(a.wantsDuck)),1-Math.exp(-dt*9));
       F.pose(a,dt,p.time);
     }
     for(const e of p.enemies){
       if(e.hp>0)enemyThink(e,dt);
+      e.duck=mix(e.duck,Number(Boolean(e.wantsDuck)),1-Math.exp(-dt*9));
       if(e.hp>0||p.time-e.deadAt<.8)F.pose(e,dt,p.time);
       if(mode!=='playing')return;
       if(e.hp<=0&&p.time-e.deadAt>22)e.model.root.visible=false;
@@ -1180,7 +1341,10 @@
     text(ui.heading,['北','东北','东','东南','南','西南','西','西北'][Math.round(degrees/45)%8]+' '+String(degrees).padStart(3,'0')+'°');
     const objective=goal();
     text(ui.nav,bearing(objective).arrow+' '+Math.round(distance(p,objective))+' m');
-    text(ui.armor,Math.ceil(p.hp));ui['armor-bar'].value=p.hp;
+    text(ui.armor,Math.round(p.hp));ui['armor-bar'].value=p.hp;
+    const belowCap=p.hp<F.armor*F.armorRecovery.cap;
+    ui['armor-recovery'].hidden=!belowCap;
+    if(belowCap)text(ui['armor-recovery'],p.recovering?'回充中 · 上限 70%':'脱离火力后回充');
     const primary=p.weapon==='rifle';
     ui.boost.value=p.thrust;text(ui['weapon-name'],F.weapons[p.weapon].name);
     text(ui.rounds,primary?p.ammo:p.special[p.weapon]);text(ui.reserve,primary?' / '+p.reserve:' 发');
@@ -1188,8 +1352,11 @@
     ui['weapon-slots'].hidden=!(p.special.rail||p.special.arc||!primary);
     if(!ui['weapon-slots'].hidden)text(ui['weapon-slots'],'1 步枪　2 磁轨 '+p.special.rail+'　3 电弧 '+p.special.arc);
     for(const a of allies){
-      text(a.hpLabel,a.hp<=0?(a.down>0?Math.ceil(a.down)+'s':'失联'):Math.ceil(a.hp)+' HP');
-      a.row.dataset.state=a.hp<=0?'down':'ready';
+      text(a.hpLabel,a.hp<=0?(a.down>0?Math.ceil(a.down)+'s':'失联'):Math.round(a.hp)+' HP');
+      text(a.statusLabel,a.hp<=0&&a.down>0?bearing(a).arrow+' 待救':
+        a.hp<=0?a.label:a.recovering?'回充中':a.status);
+      a.bar.value=a.hp;
+      a.row.dataset.state=a.hp<=0?'down':a.recovering?'charging':'ready';
     }
     ui.boss.hidden=!(boss?.hp>0);
     if(!ui.boss.hidden){
@@ -1224,9 +1391,8 @@
 
   function drawMarkers(){
     const p=state,candidates=[];
-    const badges={sniper:'◇',tech:'⌁',assault:'⬟'};
     for(const a of allies)if(a.hp>0||a.down>0)candidates.push({point:origin(a,a.hp>0?a.h+.91:1.4),
-      name:a.hp>0?badges[a.kind]+' '+a.name:'＋ '+a.name,kind:a.hp>0?a.kind:'down',test:a.hp>0});
+      name:a.hp>0?'◇ '+a.name:'＋ '+a.name,kind:a.hp>0?'friendly '+a.kind:'down',test:a.hp>0});
     const objective=goal();
     if(!(p.phase===4&&p.boss?.stage===1))candidates.push({point:origin(objective,p.phase===4?6.8:4.65),name:'◇ '+objective.label,kind:'goal'});
     if(p.phase===4&&p.boss?.stage===3&&!p.boss.vulnerable){
@@ -1234,16 +1400,18 @@
     }
     if(p.boss?.hp>0&&p.boss.stage===1)for(let i=0;i<2;i++){
       if(p.boss.parts[i]>0&&p.boss.activeModule===i&&p.time<p.boss.moduleUntil){
-        candidates.push({point:bossModule(p.boss,i),name:'◇ 模块',kind:'enemy',test:true});
+        candidates.push({point:bossModule(p.boss,i),name:'▼ 模块',kind:'hostile',test:true});
       }
     }
-    if(p.boss?.stage===2&&p.boss.vulnerable)candidates.push({point:bossVent(p.boss),name:'◇ 排热口',kind:'enemy',test:true});
+    if(p.boss?.stage===2&&p.boss.vulnerable)candidates.push({point:bossVent(p.boss),name:'▼ 排热口',kind:'hostile',test:true});
     for(const stock of F.supplies){
       if(!p.spent.has(stock.id)&&distance(stock,p)<24)candidates.push({point:origin(stock,1.27),
         name:stock.kind==='med'?'＋ 医疗包':'◇ '+F.weapons[stock.kind].name,kind:'stock '+stock.kind,test:true});
     }
     for(const e of p.enemies){
-      if(e.hp>0&&emerged(e)&&distance(p,e)<49)candidates.push({point:origin(e,e.h+.42),name:e.kind==='light'?'▾':'▾ '+e.name,kind:'enemy',test:true});
+      const gap=distance(p,e);
+      if(e.hp>0&&emerged(e)&&gap<56)candidates.push({point:origin(e,e.h+.43),
+        name:gap<29?'▼ '+e.name:'▼',kind:'hostile',test:true});
     }
     let index=0;
     for(const item of candidates){

@@ -43,6 +43,30 @@ test('a disabled teammate only counts toward the mission while their rescue wind
   assert.equal(F.capacity(squad),1);
 });
 
+test('armor recovers only after the quiet period, caps at 70%, and never reboots a downed mech',()=>{
+  assert.equal(F.recoverArmor(30,100,4.79,.06),30);
+  assert(Math.abs(F.recoverArmor(30,100,4.82,.06)-30.048)<.0001);
+  assert.equal(F.recoverArmor(69,100,20,1),70);
+  assert.equal(F.recoverArmor(94,100,20,1),94);
+  assert.equal(F.recoverArmor(0,100,20,1),0);
+});
+
+test('squad deployment separates roles and keeps their advance within the objective sector',()=>{
+  const posts=[0,1,2].map(i=>F.squadPost(1,i,83));
+  assert(new Set(posts.map(p=>p.x)).size===3);
+  assert(posts[0].s<posts[1].s&&posts[1].s<posts[2].s);
+  assert.deepEqual(F.squadPost(1,0,87),posts[0]);
+  assert(F.squadPost(1,0,88).s>posts[0].s);
+  assert(F.squadPost(1,2,390).s<145);
+});
+
+test('near-miss pressure uses the height and extent of the actual shot',()=>{
+  const from={x:0,y:2.8,s:0},impact={x:0,y:2.8,s:12};
+  assert.equal(F.shotClearance(from,impact,{x:1,y:2.8,s:8}),1);
+  assert(F.shotClearance(from,impact,{x:0,y:6,s:8})>2.15);
+  assert.equal(F.shotClearance(from,impact,{x:0,y:2.8,s:19}),Infinity);
+});
+
 test('every reinforcement uses an entrance beyond the playable street with a navigable exit',()=>{
   for(const [phase,groups] of F.waves.entries())for(const [,entries] of groups)for(const [x,s,kind] of entries){
     const door=F.entranceFor(phase,x,s), radius=F.enemyTypes[kind].radius;

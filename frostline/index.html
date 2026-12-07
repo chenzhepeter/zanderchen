@@ -28,7 +28,7 @@
         <div class="actions"><button id="start" disabled class="primary">驾驶机甲</button><button id="continue" hidden>继续任务</button></div>
         <p id="support">桌面键鼠 · 单人剧情 · 约 10 分钟</p>
       </div>
-      <div class="controls"><span><kbd>W A S D</kbd> 驾驶</span><span><kbd>鼠标</kbd> 瞄准与射击</span><span><kbd>Shift</kbd> 推进</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>Q</kbd> 小队指令</span></div>
+      <div class="controls"><span><kbd>W A S D</kbd> 驾驶</span><span><kbd>鼠标</kbd> 瞄准与射击</span><span><kbd>Shift</kbd> 推进</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>E</kbd> 维修与重启</span></div>
     </section>
     <section id="hud" aria-label="座舱仪表" hidden>
       <div class="objective"><div class="eyebrow"><span id="sector"></span><span id="time"></span></div><strong id="objective"></strong><p id="detail"></p><progress id="capture" max="1" hidden aria-label="目标进度"></progress></div>
@@ -41,15 +41,8 @@
       <div id="reticle" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
       <div id="prompt" hidden></div>
       <div id="radio" hidden role="status"><small id="speaker"></small><div id="line"></div></div>
-      <div class="armor"><span>机体完整度</span><div><strong id="armor">150</strong><small> / 150</small></div><progress id="armor-bar" max="150" value="150" aria-label="机体完整度"></progress><span class="energy">推进 <progress id="boost" max="1" value="1" aria-label="推进能量"></progress></span></div>
+      <div class="armor"><span>机体完整度</span><div><strong id="armor">150</strong><small> / 150</small></div><progress id="armor-bar" max="150" value="150" aria-label="机体完整度"></progress><span class="energy">推进 <progress id="boost" max="1" value="1" aria-label="推进能量"></progress></span><small id="armor-recovery" hidden></small></div>
       <div class="weapon"><span id="weapon-name">线圈步枪</span><div><strong id="rounds">24</strong><small id="reserve"></small></div><span id="weapon-state"></span><small id="weapon-slots" hidden></small></div>
-      <div class="command" id="command" hidden aria-label="小队指令">
-        <div>小队指令</div>
-        <button data-order="regroup"><kbd>1</kbd><span>撤回掩护</span></button>
-        <button data-order="assault"><kbd>2</kbd><span>自主进攻</span></button>
-        <button data-order="follow"><kbd>3</kbd><span>跟随进攻</span></button>
-        <small><kbd>Q</kbd> 关闭　·　靠近队友长按 <kbd>E</kbd> 维修 / 重启</small>
-      </div>
     </section>
     <section id="panel" class="overlay" hidden>
       <div class="panel">

@@ -8,11 +8,38 @@ globalThis.Frost = (() => {
   const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
   const rng=seed=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
   const armor=150, rescueWindow=34, magazine=24;
+  const armorRecovery={cap:.70,delay:4.8,rate:.024};
+  const teamSignal={ally:'#76e7ff',enemy:'#ff5b58'};
   const roles=[
     {id:'sniper',name:'钟摆',label:'狙击手',hp:110,reach:70,damage:43,interval:1.48,speed:6.55,color:'#7ac9fa',scale:1.13},
     {id:'tech',name:'回声',label:'电子战兵',hp:120,reach:40,damage:19,interval:.90,speed:6.8,color:'#70eed0',scale:1.03},
-    {id:'assault',name:'楔石',label:'突击兵',hp:158,reach:44,damage:25,interval:.78,speed:6.05,color:'#ffc080',scale:1.12},
+    {id:'assault',name:'楔石',label:'突击兵',hp:158,reach:44,damage:25,interval:.78,speed:6.05,color:'#9fbfff',scale:1.12},
   ];
+  const deployments=[
+    {start:0,end:60,lanes:[-14,11,-4]}, {start:48,end:141,lanes:[-18,10,-4]},
+    {start:136,end:225,lanes:[-12,12,1]}, {start:218,end:298,lanes:[17,-13,6]},
+    {start:290,end:345,lanes:[-23,12,3]}, {start:338,end:377,lanes:[-11,10,4]},
+  ];
+  function squadPost(phase,index,furthest){
+    const {start,end,lanes}=deployments[phase];
+    const front=Math.max(0,Math.floor((furthest-start)/8))*8+start;
+    const advance=[0,5,9][index];
+    return {x:lanes[index],s:clamp(front+advance,start,end)};
+  }
+  function recoverArmor(hp,max,quiet,dt){
+    const cap=max*armorRecovery.cap;
+    if(hp<=0||hp>=cap||quiet<=armorRecovery.delay)return hp;
+    const charging=Math.min(dt,quiet-armorRecovery.delay);
+    return Math.min(cap,hp+charging*max*armorRecovery.rate);
+  }
+  function shotClearance(start,end,at){
+    const dx=end.x-start.x,dy=end.y-start.y,ds=end.s-start.s;
+    const length=dx*dx+dy*dy+ds*ds;
+    if(length<.01)return Infinity;
+    const t=((at.x-start.x)*dx+(at.y-start.y)*dy+(at.s-start.s)*ds)/length;
+    if(t<.015||t>1.055)return Infinity;
+    return Math.hypot(at.x-start.x-dx*t,at.y-start.y-dy*t,at.s-start.s-ds*t);
+  }
   const enemyTypes={
     light:{name:'轻机兵',hp:84,reach:39,damage:9,interval:1.46,speed:5.3,radius:.82,scale:.70,color:'#fb7650'},
     guard:{name:'据点卫士',hp:127,reach:51,damage:12,interval:1.88,speed:4.15,radius:1.02,scale:.91,color:'#f09858'},
@@ -259,7 +286,7 @@ globalThis.Frost = (() => {
     }catch{return null;}
   }
 
-  return {clamp,mix,smooth,distance,heading,wrap,rng,armor,rescueWindow,magazine,roles,enemyTypes,points,stages,waves,
+  return {clamp,mix,smooth,distance,heading,wrap,rng,armor,rescueWindow,magazine,armorRecovery,teamSignal,squadPost,recoverArmor,shotClearance,roles,enemyTypes,points,stages,waves,
     gates,ground,floor,decks,deckRise,entrances,entranceFor,weapons,supplies,hazardSource,hazardClearance,forwardArmor,
     blocks,covers,walk,trace,nearestOpen,pathfind,capacity,readSave,storageKey,checkpoints};
 })();

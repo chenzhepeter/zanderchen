@@ -45,15 +45,15 @@
   const round=new T.TorusGeometry(1,.15,5,15);
   const jointScratch=new T.Vector3(), rodAxis=new T.Vector3(0,1,0);
   const profiles={
-    sniper:{body:1.42,pad:.29,torso:1.06,leg:.39,foot:.49,paint:'#607d8c'},
-    tech:{body:1.65,pad:.38,torso:.98,leg:.43,foot:.53,paint:'#8c9b97'},
-    assault:{body:1.91,pad:.54,torso:.94,leg:.52,foot:.64,paint:'#6e6456'},
-    shield:{body:1.90,pad:.49,torso:.98,leg:.49,foot:.60,paint:'#5d5851'},
-    ram:{body:1.80,pad:.53,torso:.77,leg:.46,foot:.57,paint:'#776359'},
-    mortar:{body:1.71,pad:.43,torso:.91,leg:.47,foot:.53,paint:'#5b6868'},
-    boss:{body:1.93,pad:.60,torso:1,leg:.56,foot:.67,paint:'#575658'},
-    light:{body:1.35,pad:.27,torso:.87,leg:.35,foot:.45,paint:'#6b6561'},
-    guard:{body:1.66,pad:.41,torso:.92,leg:.43,foot:.54,paint:'#6d6a60'},
+    sniper:{body:1.42,pad:.29,torso:1.06,leg:.39,foot:.49,paint:'#597fa2'},
+    tech:{body:1.65,pad:.38,torso:.98,leg:.43,foot:.53,paint:'#509697'},
+    assault:{body:1.91,pad:.54,torso:.94,leg:.52,foot:.64,paint:'#567598'},
+    shield:{body:1.90,pad:.49,torso:.98,leg:.49,foot:.60,paint:'#ae5348'},
+    ram:{body:1.80,pad:.53,torso:.77,leg:.46,foot:.57,paint:'#b75148'},
+    mortar:{body:1.71,pad:.43,torso:.91,leg:.47,foot:.53,paint:'#9d4950'},
+    boss:{body:1.93,pad:.60,torso:1,leg:.56,foot:.67,paint:'#874749'},
+    light:{body:1.35,pad:.27,torso:.87,leg:.35,foot:.45,paint:'#aa4b51'},
+    guard:{body:1.66,pad:.41,torso:.92,leg:.43,foot:.54,paint:'#9e5043'},
   };
 
   function lengthRod(parent,mat,radius){
@@ -72,12 +72,13 @@
   function drone(accent,scale){
     const root=new T.Group(),body=new T.Group(),rotors=[];
     root.add(body);root.scale.setScalar(scale);
-    const paint=material('#595568'), lit=material(accent,'lit');
+    const paint=material('#a34b56'), lit=material(F.teamSignal.enemy,'lit');
+    const panels=material(accent);
     armor(body,paint,0,.73,.06,1.46,.61,1.35);
     armor(body,black,0,.51,-.23,.88,.43,.63);
     const sensor=part(body,sphere,lit,0,.49,-.55,.19,.14,.16);
     for(const s of [-1,1]){
-      armor(body,rim,s*.68,.72,.21,.65,.23,1.42).rotation.y=s*.24;
+      armor(body,panels,s*.68,.72,.21,.65,.23,1.42).rotation.y=s*.24;
       for(const p of [-1,1]){
         const pod=new T.Group();pod.position.set(s*.91,.69,p*.61);body.add(pod);
         part(pod,tube,paint,0,0,0,.35,.20,.35);
@@ -88,6 +89,7 @@
         rotors.push(rotor);
       }
       block(body,lit,s*.46,.77,-.56,.17,.056,.034);
+      block(body,lit,s*.48,.77,.72,.19,.056,.05);
     }
     return {root,body,rotors,sensor,scale,flight:true};
   }
@@ -96,7 +98,9 @@
     if(kind==='drone')return drone(accent,scale);
     const root=new T.Group(),hips=new T.Group(),upper=new T.Group(),rows=[];
     const boss=kind==='boss',cfg=profiles[kind]??profiles.light;
-    const skin=material(cfg.paint),marking=material(accent),eyes=material(accent,'lit');
+    const faction=F.roles.some(role=>role.id===kind)?'ally':'enemy';
+    const signal=F.teamSignal[faction];
+    const skin=material(cfg.paint),marking=material(accent),eyes=material(signal,'lit');
     const flankMat=material('#7e8990'),hydraulic=material('#a3b0b3');
     root.scale.setScalar(scale);
     hips.position.y=1.62;root.add(hips);
@@ -119,7 +123,10 @@
     for(const sign of [-1,1]){
       const side=sign*(cfg.body*.46+.09);
       armor(upper,skin,side,.32,.09,cfg.pad,.75,.97).rotation.z=sign*.19;
-      armor(upper,marking,side,.54,-.39,cfg.pad*.72,.20,.071);
+      armor(upper,marking,side,.54,-.39,cfg.pad*.84,.25,.071);
+      block(upper,eyes,side,.38,-.423,cfg.pad*.68,.062,.044);
+      block(upper,eyes,side,.32,.55,cfg.pad*.69,.071,.05);
+      block(upper,eyes,side+sign*cfg.pad*.39,.28,.18,.051,.075,.51);
       armor(upper,flankMat,sign*cfg.body*.35,.085,.51,.32,.59,.29);
       vents(upper,black,sign*cfg.body*.35,-.10,.67,.33,5);
 
@@ -188,7 +195,7 @@
       armor(guard,black,0,.06,-.15,kind==='shield'?1.10:.61,1.05,.094);
       block(guard,eyes,0,.27,-.217,kind==='shield'?.82:.42,.055,.04);
       for(const side of [-1,1])armor(guard,skin,side*.27,-.28,-.193,.15,.43,.08);
-      const barrier=part(guard,sphere,new T.MeshBasicMaterial({color:accent,wireframe:true,transparent:true,
+      const barrier=part(guard,sphere,new T.MeshBasicMaterial({color:signal,wireframe:true,transparent:true,
         opacity:.30,depthWrite:false}),0,.16,-.35,1.08,1.00,.38);
       barrier.castShadow=false;barrier.visible=false;
       rig.guard=guard;rig.barrier=barrier;
@@ -263,8 +270,9 @@
     const swing=unit.gait*Math.PI*2,look=unit.walk;
     const fall=ruined?(unit.down>0?.86:1.26):0;
     m.root.rotation.z=F.mix(m.root.rotation.z,fall,blend);
-    m.hips.position.y=F.mix(m.hips.position.y,(ruined?1.05:1.63)+Math.cos(swing*2)*.055*look,blend);
-    m.upper.rotation.set(-.063*look+unit.recoil*.19-(unit.chargeGoal?.19:0),.08*Math.sin(swing)*look,
+    const crouch=unit.duck??0;
+    m.hips.position.y=F.mix(m.hips.position.y,(ruined?1.05:1.63-crouch*.32)+Math.cos(swing*2)*.055*look,blend);
+    m.upper.rotation.set(-.063*look-crouch*.15+unit.recoil*.19-(unit.chargeGoal?.19:0),.08*Math.sin(swing)*look,
       .051*Math.sin(swing)*look+yawChange*.55);
     const aim=unit.target&&unit.hp>0?.29:0;
     m.arm.rotation.x=F.mix(m.arm.rotation.x,aim-look*.24*Math.sin(swing),blend);
@@ -383,7 +391,7 @@
     const instances=new T.InstancedMesh(spark,new T.MeshBasicMaterial({color:0xffffff}),240);
     instances.frustumCulled=false;instances.count=0;scene.add(instances);
     const pivot=new T.Object3D(),tint=new T.Color(),up=new T.Vector3(0,0,1),vector=new T.Vector3(), rand=F.rng(340);
-    const colors={player:'#ffe0a2',ally:'#8cd9f9',enemy:'#ff865f',boss:'#ffac6f',repair:'#5dedd2',
+    const colors={player:'#ffe0a2',ally:F.teamSignal.ally,enemy:F.teamSignal.enemy,enemyBeam:'#ff585d',boss:'#ffac6f',repair:'#5dedd2',
       rail:'#75dcff',pulse:'#77ffdb',arc:'#c6adff'};
     function trail(a,b,type){
       if(traces.length>36)return;
@@ -393,7 +401,7 @@
       const m=new T.Mesh(streak,new T.MeshBasicMaterial({color,transparent:true,depthWrite:false}));
       m.position.set((a.x+b.x)*.5,(a.y+b.y)*.5,-(a.s+b.s)*.5);
       vector.set(b.x-a.x,b.y-a.y,a.s-b.s);
-      const width=type==='boss'?.087:type==='rail'?.055:type==='arc'?.059:type==='pulse'?.043:type==='repair'?.049:.028;
+      const width=type==='boss'||type==='enemyBeam'?.087:type==='rail'?.055:type==='arc'?.059:type==='pulse'?.043:type==='repair'?.049:.028;
       m.scale.set(width,width,vector.length());
       m.quaternion.setFromUnitVectors(up,vector.normalize());scene.add(m);
       traces.push({m,life:.12,total:.12});
