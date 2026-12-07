@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="寒城机甲，单人浏览器 3D FPS。带领破冰小队夺回白环城换热站。">
+  <title>寒城机甲 · 白环城复电</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="../twowaters/vendor/three.min.js"></script>
+  <script defer src="mission.js"></script>
+  <script defer src="city.js"></script>
+  <script defer src="mechs.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <main id="game">
+    <canvas id="screen" aria-label="白环城实时作战画面" tabindex="-1"></canvas>
+    <div id="damage" aria-hidden="true"></div>
+    <div id="shade" aria-hidden="true"></div>
+    <section id="title" class="title">
+      <header class="mast"><a href="../index.html">Zander Chen <span>／</span> 游戏库</a><span>破冰小队 · 2189</span></header>
+      <div class="brief">
+        <p class="eyebrow">WHITE RING / 05:26</p>
+        <h1>寒城机甲</h1>
+        <h2>白环城复电</h2>
+        <p class="synopsis">冻雨封城。沿废弃电车线进城，带三名队友夺回换热站，恢复避难区供暖。</p>
+        <div class="actions"><button id="start" disabled class="primary">驾驶机甲</button><button id="continue" hidden>继续任务</button></div>
+        <p id="support">桌面键鼠 · 单人剧情 · 约 10 分钟</p>
+      </div>
+      <div class="controls"><span><kbd>W A S D</kbd> 驾驶</span><span><kbd>鼠标</kbd> 瞄准与射击</span><span><kbd>Shift</kbd> 推进</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>Q</kbd> 小队指令</span></div>
+    </section>
+    <section id="hud" aria-label="座舱仪表" hidden>
+      <div class="objective"><div class="eyebrow"><span id="sector"></span><span id="time"></span></div><strong id="objective"></strong><p id="detail"></p><progress id="capture" max="1" hidden aria-label="目标进度"></progress></div>
+      <div class="compass" aria-hidden="true"><div class="ruler"></div><strong id="heading"></strong><span id="nav"></span></div>
+      <button id="pause-button" aria-label="暂停游戏">Ⅱ</button>
+      <div id="squad" class="squad" aria-label="队友生命"></div>
+      <div id="boss" class="boss" hidden><span>重型机甲 · 封炉</span><progress id="boss-health" max="1" aria-label="首领生命"></progress><small id="boss-phase"></small></div>
+      <div id="threat" hidden></div>
+      <div id="markers" aria-hidden="true"></div>
+      <div id="reticle" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+      <div id="prompt" hidden></div>
+      <div id="radio" hidden role="status"><small id="speaker"></small><div id="line"></div></div>
+      <div class="armor"><span>机体完整度</span><div><strong id="armor">150</strong><small> / 150</small></div><progress id="armor-bar" max="150" value="150" aria-label="机体完整度"></progress><span class="energy">推进 <progress id="boost" max="1" value="1" aria-label="推进能量"></progress></span></div>
+      <div class="weapon"><span id="weapon-name">线圈步枪</span><div><strong id="rounds">24</strong><small id="reserve"></small></div><span id="weapon-state"></span><small id="weapon-slots" hidden></small></div>
+      <div class="command" id="command" hidden aria-label="小队指令">
+        <div>小队指令</div>
+        <button data-order="regroup"><kbd>1</kbd><span>撤回掩护</span></button>
+        <button data-order="assault"><kbd>2</kbd><span>自主进攻</span></button>
+        <button data-order="follow"><kbd>3</kbd><span>跟随进攻</span></button>
+        <small><kbd>Q</kbd> 关闭　·　靠近队友长按 <kbd>E</kbd> 维修 / 重启</small>
+      </div>
+    </section>
+    <section id="panel" class="overlay" hidden>
+      <div class="panel">
+        <p id="panel-tag" class="eyebrow"></p><h2 id="panel-title"></h2><p id="panel-copy"></p>
+        <div id="settings">
+          <label>画质 <select id="quality"><option value="high">精细</option><option value="low">流畅</option></select></label>
+          <label>音量 <input id="volume" type="range" min="0" max="100" value="62"></label>
+          <label>鼠标灵敏度 <input id="sensitivity" type="range" min="35" max="180" value="100"></label>
+        </div>
+        <div class="actions"><button id="panel-main" class="primary"></button><button id="panel-menu">返回标题</button></div>
+        <div class="controls panel-controls"><span><kbd>右键</kbd> 瞄准</span><span><kbd>R</kbd> 换弹</span><span><kbd>E</kbd> 操作 / 救援</span><span><kbd>Esc</kbd> 暂停</span></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
