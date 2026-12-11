@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="在封锁的工厂中抵抗丧尸，坚守十个检查点并抵达撤离码头。">
+  <title>生化大逃杀 · 黑潮工厂</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="../twowaters/vendor/three.min.js"></script>
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <main id="game">
+    <canvas id="view" aria-label="黑潮工厂 3D 游戏画面"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
+    <div id="damage" aria-hidden="true"></div>
+
+    <section id="title" class="title">
+      <header class="mast"><a href="../index.html">← 返回游戏库</a><span><b></b> 桌面键鼠 · 单人游戏</span></header>
+      <div class="brief">
+        <p class="zone"><span>01</span> 黑潮工厂</p>
+        <h1>生化大逃杀</h1>
+        <p class="premise">尸群从北侧装卸口追来。与幸存者交替掩护，利用诱捕道拖住追兵，穿过十个检查点撤到码头。</p>
+        <div class="mission-stats"><span><strong>10</strong> 检查点</span><span><strong>24</strong> 幸存者</span><span><strong>8</strong> 初始丧尸</span></div>
+        <button id="start" class="primary" disabled>进入工厂 <span aria-hidden="true">↗</span></button>
+        <p id="support" role="status">正在建立工厂场景…</p>
+      </div>
+      <footer class="instructions"><span><kbd>W A S D</kbd> 移动</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>R</kbd> 换弹</span><span><kbd>E</kbd> 拾取 / 补给</span><span><kbd>1–3</kbd> 使用道具</span></footer>
+    </section>
+
+    <section id="hud" hidden aria-label="游戏状态">
+      <div class="objective">
+        <p class="eyebrow"><span id="cp-number"></span><span id="elapsed"></span></p>
+        <h2 id="cp-name"></h2>
+        <p id="goal"></p>
+        <progress id="hold" max="10" value="0" aria-label="检查点驻守秒数"></progress>
+      </div>
+      <div class="survey">
+        <div class="survey-header"><span>工厂平面图</span><div><button id="map-toggle" aria-label="展开或缩小地图"><kbd>M</kbd></button><button id="pause" aria-label="暂停">Ⅱ</button></div></div>
+        <canvas id="map" width="240" height="256" aria-label="显示玩家、检查点及附近角色位置"></canvas>
+        <div class="survey-footer"><span><i></i>幸存者 <b id="survivors">24</b></span><span><i></i>丧尸 <b id="infected">8</b></span></div>
+      </div>
+      <div id="target" aria-hidden="true"><i></i><span></span></div>
+      <div id="reticle" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="prompt" hidden><kbd>E</kbd> <span></span></div>
+      <p id="notice" role="status" hidden></p>
+      <div class="health">
+        <span class="eyebrow">生命</span><div><strong id="hp">125</strong><small> / 125</small></div>
+        <progress id="health-meter" max="125" value="125" aria-label="生命值"></progress>
+      </div>
+      <div class="supplies">
+        <div><kbd>1</kbd><span>手榴弹</span><strong id="grenade">1</strong></div>
+        <div><kbd>2</kbd><span>TNT</span><strong id="tnt">0</strong></div>
+        <div><kbd>3</kbd><span>延迟方块</span><strong id="delay">1</strong></div>
+      </div>
+      <div class="weapon">
+        <span class="eyebrow" id="weapon-label">制式步枪</span>
+        <div><strong id="rounds">30</strong><small id="reserve"> / 120</small></div>
+      </div>
+    </section>
+
+    <section id="overlay" class="overlay" hidden>
+      <div class="panel">
+        <p class="zone"><span>01</span> 黑潮工厂</p>
+        <h2 id="panel-title"></h2>
+        <p id="panel-detail"></p>
+        <div id="settings" class="settings">
+          <label>画质 <select id="quality"><option value="high">精细</option><option value="low">流畅</option></select></label>
+          <label>音量 <input id="volume" type="range" min="0" max="100" value="60"></label>
+          <label>鼠标灵敏度 <input id="sensitivity" type="range" min="35" max="170" value="100"></label>
+        </div>
+        <div class="panel-actions"><button id="panel-main" class="primary"></button><button id="panel-menu">返回标题</button></div>
+        <div class="panel-controls"><span><kbd>Shift</kbd> 奔跑</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>右键</kbd> 举枪瞄准</span><span><kbd>Esc</kbd> 暂停</span></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
