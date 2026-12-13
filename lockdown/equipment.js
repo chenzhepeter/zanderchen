@@ -9,6 +9,7 @@ export const GADGETS = {
 };
 const dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 const clamp = (v,a,b) => Math.min(b,Math.max(a,v));
+export const GRENADE_RADIUS = 7.25;
 
 export function nearestDoor(game, actor) {
   let nearest=null, best=3.05;
@@ -114,7 +115,7 @@ function trigger(d,a){
 
 function burst(game,d,world){
   const strength=d.key==='grenade'?67:d.key==='trip'?52:48;
-  const radius=d.key==='grenade'?5.25:d.key==='trip'?2.85:3.4;
+  const radius=d.key==='grenade'?GRENADE_RADIUS:d.key==='trip'?2.85:3.4;
   const o=[d.x,d.y+.20,d.z];
   for(const a of game.actors){
     if(a.team===d.owner.team||a.hp<=0)continue;

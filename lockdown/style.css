@@ -21,8 +21,9 @@ html,body,#game{width:100%;height:100%;margin:0;overflow:hidden}
 #vignette{background:radial-gradient(ellipse at 50% 52%,transparent 56%,#08131b45)}
 #hurt{opacity:0;background:radial-gradient(ellipse,transparent 39%,#b64a35a8 100%)}
 #mist{background:#adbcc0;opacity:0}
-#scope{background:radial-gradient(circle at center,transparent 0 28vmin,#101a20d9 28.4vmin,#0a1115 30vmin);display:grid;place-items:center}
-#scope i{width:55vmin;height:55vmin;background:linear-gradient(90deg,transparent calc(50% - .5px),#192126 50%,transparent calc(50% + .5px)),linear-gradient(transparent calc(50% - .5px),#192126 50%,transparent calc(50% + .5px));border-radius:100%}
+#scope{display:grid;place-items:center}
+#scope::before{content:"";position:absolute;inset:0;background:#45494f52;backdrop-filter:grayscale(.8) brightness(.78);mask-image:radial-gradient(circle,transparent 27.9vmin,#000 28.1vmin)}
+#scope i{position:relative;width:56vmin;height:56vmin;border:2px solid #111c23cc;box-shadow:inset 0 0 15px #0a111578,0 0 12px #10151b88;background:linear-gradient(90deg,transparent calc(50% - .8px),#152026e6 calc(50% - .8px) calc(50% + .8px),transparent calc(50% + .8px)),linear-gradient(transparent calc(50% - .8px),#152026e6 calc(50% - .8px) calc(50% + .8px),transparent calc(50% + .8px));border-radius:100%}
 #entry{
   display:flex;flex-direction:column;justify-content:space-between;
   padding:26px clamp(19px,6.2vw,105px) 25px;

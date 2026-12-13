@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOORWAYS } from '../tower.js';
 import { throughSmoke } from '../equipment.js';
-import { RESPAWN_TIME, WEAPONS, alive, createMatch, equip, rayWorld, routeBetween, selectWeapon, tick } from '../match.js';
+import { RESPAWN_TIME, WEAPONS, alive, createMatch, distance, equip, rayWorld, routeBetween, selectWeapon, setOrder, tick } from '../match.js';
 
 const dt=1/60;
 function advance(game,seconds,input){
@@ -40,6 +40,7 @@ test('team wipe does not cut off the five-second player respawn and equipment re
   Object.assign(opponent,{next:0,readyAt:0,target:attacker});
   tick(game,dt);
   assert.equal(attacker.hp,0);
+  assert.equal(attacker.killer,opponent);
   assert.equal(game.status,'playing');
   opponent.next=Infinity;
   advance(game,RESPAWN_TIME-dt);
@@ -47,6 +48,7 @@ test('team wipe does not cut off the five-second player respawn and equipment re
   tick(game,dt);
   assert.equal(attacker.hp,100);
   assert.equal(attacker.kit.smoke,2);
+  assert.equal(attacker.killer,null);
   assert.equal(attacker.deathCount,1);
   assert.ok(game.actors.some(a=>a.team==='unit'&&alive(a)));
 });
@@ -111,6 +113,21 @@ test('a grenade has a fuse and detonates once',()=>{
   assert.equal(game.events.filter(e=>e.type==='blast').length,1);
 });
 
+test('grenades reach opponents six meters away, with walls still blocking the blast',()=>{
+  const {game,attacker,opponent}=fixture();
+  Object.assign(opponent,{x:0,y:0,z:24});
+  const behindWall={...opponent,id:6,x:-14,z:18};
+  opponent.post={x:0,y:0,z:24};
+  behindWall.post={x:-14,y:0,z:18};
+  game.actors.push(behindWall);
+  const burstAt=(x,z)=>({key:'grenade',x,y:.22,z,vx:0,vy:0,vz:0,until:0,owner:attacker});
+  // The west partition is solid at z=18 between the blast and the second target.
+  game.devices.push(burstAt(0,18),burstAt(-11,18));
+  tick(game,dt);
+  assert.ok(opponent.hp<100);
+  assert.equal(behindWall.hp,100);
+});
+
 test('a doorway brace is a temporary collision and can be broken by gunfire',()=>{
   const {game,attacker}=fixture();
   game.actors=[attacker];
@@ -132,4 +149,17 @@ test('a doorway brace is a temporary collision and can be broken by gunfire',()=
   assert.ok(equip(game,'wedge'));
   advance(game,14.1);
   assert.equal(game.wedges.length,0);
+});
+
+test('a following teammate takes another doorway around an active brace',()=>{
+  const game=createMatch();
+  const p=game.player, ally=game.actors[1], door=DOORWAYS[0];
+  game.actors=[p,ally];
+  Object.assign(p,{x:door.x+1.85,y:door.y,z:door.z,yaw:-Math.PI/2});
+  Object.assign(ally,{x:door.x-2.3,y:door.y,z:door.z+.15});
+  assert.ok(equip(game,'wedge'));
+  setOrder(game,'follow');
+  advance(game,8);
+  assert.equal(game.wedges.length,1);
+  assert.ok(ally.x>door.x&&distance(ally,p)<3);
 });

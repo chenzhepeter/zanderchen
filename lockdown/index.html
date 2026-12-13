@@ -31,12 +31,12 @@
         </div>
         <p id="variant-detail"></p>
         <div id="armory" aria-label="选择主武器">
-          <button data-primary="0" aria-pressed="true">卡宾枪</button><button data-primary="2" aria-pressed="false">狙击枪</button>
+          <button data-primary="0" aria-pressed="true">冲锋枪</button><button data-primary="2" aria-pressed="false">狙击枪</button>
         </div>
         <button id="start" class="primary" disabled>进入大厦 <span aria-hidden="true">↗</span></button>
         <p id="support" role="status">正在加载大厦…</p>
       </div>
-      <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>长按 E</kbd> 拆弹</span><span><kbd>Q</kbd> 小队指令</span><span><kbd>M</kbd> 地图</span></footer>
+      <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 医疗包 / 长按拆弹</span><span><kbd>Q</kbd> 小队指令</span><span><kbd>M</kbd> 地图</span></footer>
     </section>
 
     <section id="hud" aria-label="对局信息" hidden>
@@ -55,7 +55,7 @@
       <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div id="messages" aria-live="polite"></div>
       <div id="prompt" hidden><kbd>E</kbd> <span>长按拆弹</span></div>
-      <div id="defuse" hidden><span id="defuse-label"></span><progress id="progress" max="8" value="0"></progress></div>
+      <div id="defuse" hidden><span id="defuse-label"></span><progress id="progress" max="5" value="0"></progress></div>
       <div id="commands" hidden>
         <b>小队指令</b><span><kbd>1</kbd> 分路推进</span><span><kbd>2</kbd> 向我集结</span><span><kbd>3</kbd> 就地掩护</span><span><kbd>4</kbd> 队友拆弹</span>
       </div>
@@ -78,7 +78,7 @@
           <label>鼠标灵敏度 <input id="sensitivity" type="range" min="35" max="165" value="100"></label>
         </div>
         <div class="panel-actions"><button id="panel-main" class="primary"></button><button id="panel-next" hidden>下一配置</button><button id="panel-menu">返回标题</button></div>
-        <div class="entry-controls"><span><kbd>Shift</kbd> 静步</span><span><kbd>Ctrl</kbd> 蹲伏</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>1 / 2</kbd> 切换武器</span><span><kbd>R</kbd> 换弹</span></div>
+        <div class="entry-controls"><span><kbd>Shift</kbd> 静步</span><span><kbd>Ctrl</kbd> 蹲伏</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>1 / 2</kbd> 手枪 / 主武器</span><span><kbd>R</kbd> 换弹</span></div>
       </div>
     </section>
   </main>

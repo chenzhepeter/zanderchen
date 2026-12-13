@@ -1,8 +1,8 @@
 import { BOUNDS, UPPER, ROUTES, VARIANTS, SOLIDS, SLABS, DEFUSE_TIME } from './tower.js';
-import { WEAPONS, alive, aimVector, canDefuse, clamp, createMatch, distance, equip, reload, selectWeapon, setOrder, tick } from './match.js';
+import { WEAPONS, alive, aimVector, canDefuse, clamp, createMatch, distance, equip, nearbyMedkit, rayWorld, reload, selectWeapon, setOrder, tick } from './match.js';
 import { GADGETS, nearestDoor, throughSmoke } from './equipment.js';
 import { buildTower } from './scenery.js';
-import { combatVisuals, play, startAudio, volume } from './presentation.js';
+import { combatVisuals, play, score, startAudio, volume } from './presentation.js';
 
 const T=globalThis.THREE;
 const $=name=>document.getElementById(name);
@@ -30,21 +30,39 @@ function boot(){
   renderer.toneMappingExposure=1.14;
   renderer.shadowMap.type=T.PCFShadowMap;
   const tower=buildTower(scene,renderer), combat=combatVisuals(scene,camera);
+  const optic=new T.PerspectiveCamera(16,1,camera.near,camera.far);
+  const lens=new T.WebGLRenderTarget(1,1,{type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType});
+  const lensScene=new T.Scene();
+  const lensQuad=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
+    uniforms:{image:{value:lens.texture}},depthTest:false,depthWrite:false,
+    vertexShader:'varying vec2 lensUV; void main(){ lensUV=uv; gl_Position=vec4(position.xy,0.,1.); }',
+    fragmentShader:`uniform sampler2D image; varying vec2 lensUV;
+      void main(){
+        if(distance(lensUV,vec2(.5))>.5)discard;
+        gl_FragColor=texture2D(image,lensUV);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
+  lensQuad.frustumCulled=false;lensScene.add(lensQuad);
   const canvas=$('view'), keys=new Set();
   const hudNames=['timer','allies','hostiles','site','distance','objective','crosshair','defuse','defuse-label','progress',
     'health','weapon','rounds','reserve','prompt','spectate','messages','hurt'];
   const ui=Object.fromEntries(hudNames.map(name=>[name,$(name)]));
   const promptKey=ui.prompt.querySelector('kbd'), promptLabel=ui.prompt.querySelector('span');
   const map=createMap($('map'));
-  const p3=new T.Vector3(), ray=new T.Vector3();
-  let primary=0, variant=VARIANTS[0], game=createMatch(variant.id,primary), mode='menu', observer=game.player, spectatorId=1;
-  let lock=false,fire=false,aim=false,jump=false,commands=false,mapManual=null,mapBounds=null;
+  const p3=new T.Vector3(), ray=new T.Vector3(), facing=new T.Vector3();
+  let primary=0, variant=VARIANTS[0], game=createMatch(variant.id,primary), mode='menu', observer=game.player, spectatorId=null;
+  let lock=false,fire=false,aim=false,jump=false,pickup=false,commands=false,mapManual=null,mapBounds=null,lensSize=1;
   let before=performance.now(),budget=0,hitUntil=0,shade=0,messageUntil=0,hudAt=0,mapAt=0,frameIndex=0;
 
   function resize(){
     camera.aspect=innerWidth/Math.max(1,innerHeight);camera.updateProjectionMatrix();
     renderer.setPixelRatio(settings.quality==='high'?Math.min(devicePixelRatio,1.55):Math.min(devicePixelRatio,.91));
     renderer.setSize(innerWidth,innerHeight,false);
+    lensSize=Math.min(innerWidth,innerHeight)*.56;
+    const resolution=Math.min(760,Math.max(1,Math.round(lensSize*renderer.getPixelRatio())));
+    lens.setSize(resolution,resolution);
     mapBounds=$('minimap').getBoundingClientRect();
   }
   function apply(){
@@ -63,7 +81,7 @@ function boot(){
     if(document.pointerLockElement===canvas)document.exitPointerLock();
   }
   function clear(){
-    keys.clear();fire=false;aim=false;jump=false;commands=false;$('commands').hidden=true;
+    keys.clear();fire=false;aim=false;jump=false;pickup=false;commands=false;$('commands').hidden=true;
   }
   function setVariant(id){
     variant=VARIANTS.find(v=>v.id===id)||VARIANTS[0];
@@ -79,7 +97,7 @@ function boot(){
   }
   function begin(){
     mode='playing';clear();game=createMatch(variant.id,primary);combat.reset();
-    observer=game.player;spectatorId=1;mapManual=null;
+    observer=game.player;spectatorId=null;mapManual=null;
     budget=hitUntil=shade=messageUntil=hudAt=mapAt=0;
     $('entry').hidden=true;$('overlay').hidden=true;$('hud').hidden=false;
     mapBounds=$('minimap').getBoundingClientRect();
@@ -113,13 +131,33 @@ function boot(){
   }
   function chooseView(){
     if(alive(game.player))return game.player;
-    const remaining=game.actors.filter(a=>a.id&&a.team==='unit'&&alive(a));
+    const remaining=spectators();
     return remaining.find(a=>a.id===spectatorId)||remaining[0]||game.player;
   }
-  function nextSpectator(direction=1){
+  function spectators(){
     const squad=game.actors.filter(a=>a.id&&a.team==='unit'&&alive(a));
+    return game.player.killer?[game.player.killer,...squad]:squad;
+  }
+  function nextSpectator(direction=1){
+    const squad=spectators();
     if(!squad.length)return;
     spectatorId=squad[(Math.max(0,squad.indexOf(observer))+direction+squad.length)%squad.length].id;
+    observer=chooseView();
+  }
+  function chaseCamera(a){
+    const standing=alive(a), from=[a.x,a.y+(standing?(a.crouch?1.06:1.38):.49),a.z];
+    let best=0;
+    for(const angle of [0,.76,-.76,1.5,-1.5,2.42,-2.42,Math.PI]){
+      const yaw=a.yaw+angle, rise=.24;
+      const d=[-Math.sin(yaw)*.971,rise,Math.cos(yaw)*.971];
+      const room=Math.max(0,rayWorld(game,from,d,3.45)-.24);
+      const rank=room-Math.abs(angle)*.28;
+      if(rank<=best)continue;
+      best=rank;
+      camera.position.set(from[0]+d[0]*room,from[1]+d[1]*room,from[2]+d[2]*room);
+    }
+    if(!best)camera.position.set(from[0],from[1]+.04,from[2]+.12);
+    camera.lookAt(a.x,a.y+(standing?(a.crouch?.79:1.04):.24),a.z);
   }
   function swingMap(){
     $('minimap').classList.toggle('expanded');
@@ -145,20 +183,22 @@ function boot(){
     ui.site.textContent=variant.call;
     ui.distance.textContent=variant.name+' · 2F · '+Math.ceil(distance(observer,variant.bomb))+'m';
     ui.health.textContent=Math.ceil(p.hp);
-    ui.weapon.textContent=isAlive?(p.reloadAt?'换弹中':WEAPONS[p.weapon].name):'观战';
+    ui.weapon.textContent=isAlive?(p.reloadAt?'换弹中':(p.weapon===1?'1':'2')+' · '+WEAPONS[p.weapon].name):'观战';
     ui.rounds.textContent=isAlive?p.ammo[p.weapon].rounds:'—';
     ui.reserve.textContent=isAlive?' / '+p.ammo[p.weapon].reserve:'';
     const atBomb=canDefuse(game);
+    const atKit=!atBomb&&nearbyMedkit(game);
     const atDoor=isAlive&&p.kit.wedge>0&&nearestDoor(game,p);
-    ui.prompt.hidden=(!atBomb&&!atDoor)||game.hold>0;
-    promptKey.textContent=atBomb?'E':'7';
-    promptLabel.textContent=atBomb?'长按拆弹':'加固门洞';
+    ui.prompt.hidden=(!atBomb&&!atKit&&!atDoor)||(game.defuser===0&&game.hold>0);
+    promptKey.textContent=atBomb||atKit?'E':'7';
+    promptLabel.textContent=atBomb?'长按拆弹 · '+DEFUSE_TIME+' 秒':atKit?(p.hp<100?'使用医疗包 · 最多恢复 40':'医疗包 · 生命已满'):'加固门洞';
     ui.defuse.hidden=game.hold<=0;
     ui.progress.value=game.hold;
     ui['defuse-label'].textContent=(game.defuser===0?'拆弹中':'队友拆弹中')+' · '+Math.max(0,DEFUSE_TIME-game.hold).toFixed(1)+' 秒';
     ui.spectate.hidden=isAlive;
     if(!isAlive)ui.spectate.textContent=Math.ceil(Math.max(0,p.respawnAt-game.time))+' 秒后复活'
-      +(observer!==p?' · 队友 '+observer.id+' 视角 · ← / → 切换':' · 等待小队重整');
+      +(observer===p.killer?' · 击倒者第三视角':observer!==p?' · 队友 '+observer.id+' 视角':' · 等待小队重整')
+      +(spectators().length>1?' · ← / → 切换':'');
     for(const key of Object.keys(GADGETS)){
       const count=$(key);
       count.textContent=p.kit[key];
@@ -171,11 +211,12 @@ function boot(){
   function waypoint(){
     const v=variant.bomb;
     p3.set(v.x,v.y+.9,v.z);ray.copy(p3).sub(camera.position);
-    const f=ray.x*Math.sin(observer.yaw)-ray.z*Math.cos(observer.yaw);
+    camera.getWorldDirection(facing);
+    const f=ray.dot(facing);
     p3.project(camera);
     let x=(p3.x+1)*innerWidth*.5,y=(1-p3.y)*innerHeight*.5;
     if(f<=.1||!Number.isFinite(x)){
-      x=ray.x*Math.cos(observer.yaw)+ray.z*Math.sin(observer.yaw)>0?innerWidth-55:55;
+      x=-ray.x*facing.z+ray.z*facing.x>0?innerWidth-55:55;
       y=innerHeight*.46;
     }
     x=clamp(x,72,innerWidth-72);y=clamp(y,innerHeight*.19,innerHeight*.73);
@@ -189,13 +230,15 @@ function boot(){
       if(e.type==='hurt')shade=.68;
       if(e.type==='order')message(orders[e.order]);
       if(e.type==='notice')message(e.label,1.9);
+      if(e.type==='medkit')message('医疗包 · 恢复 '+e.amount+' 点生命',2);
+      if(e.type==='landing'&&alive(game.player))message('坠落受伤 · −'+e.impact+' 点生命',2);
       if(e.type==='equipment'&&e.actor===game.player){
         message(GADGETS[e.key].name+(e.key==='wedge'?'已加固门洞':e.key==='smoke'||e.key==='grenade'?'已投出':'已布置'),1.55);
       }
       if(e.type==='select')aim=false;
-      if(e.type==='respawn'&&e.actor===game.player){clear();shade=0;message('已复活 · 弹药与道具已补充',2);}
+      if(e.type==='respawn'&&e.actor===game.player){clear();spectatorId=null;shade=0;message('已复活 · 弹药与道具已补充',2);}
       if(e.type==='down'){
-        if(e.actor===game.player){aim=false;fire=false;message('你已倒下，5 秒后复活。',3);}
+        if(e.actor===game.player){clear();message('你已倒下，5 秒后复活。',3);}
         else if(e.source===game.player)message(e.head?'命中头部 · 对手倒下':'对手倒下',1.3);
       }
       if(e.type==='won'||e.type==='lost'){drawHUD();panel(e.type);}
@@ -212,9 +255,22 @@ function boot(){
       side:Number(keys.has('KeyD'))-Number(keys.has('KeyA')),
       slow:keys.has('ShiftLeft')||keys.has('ShiftRight')||aim,
       crouch:keys.has('ControlLeft')||keys.has('ControlRight'),jump,
-      fire:fire&&!commands,interact:keys.has('KeyE'),aim,
+      fire:fire&&!commands,interact:keys.has('KeyE'),pickup,aim,
     });
-    jump=false;observer=chooseView();events();
+    jump=false;pickup=false;observer=chooseView();events();
+  }
+  function renderView(scoped){
+    renderer.render(scene,camera);
+    if(!scoped)return;
+    optic.position.copy(camera.position);optic.quaternion.copy(camera.quaternion);
+    renderer.shadowMap.autoUpdate=false;
+    renderer.setRenderTarget(lens);renderer.render(scene,optic);renderer.setRenderTarget(null);
+    renderer.shadowMap.autoUpdate=true;
+    renderer.autoClear=false;
+    renderer.setViewport((innerWidth-lensSize)*.5,(innerHeight-lensSize)*.5,lensSize,lensSize);
+    renderer.render(lensScene,camera);
+    renderer.setViewport(0,0,innerWidth,innerHeight);
+    renderer.autoClear=true;
   }
   let zoom=0;
   function frame(now){
@@ -228,6 +284,8 @@ function boot(){
       const drift=reduced?0:Math.sin(now*.00018);
       camera.position.set(7.42+drift*.5,5.75,23.8);
       camera.lookAt(-3.7+drift*.75,4.95,-12);
+    }else if(!alive(game.player)&&(observer===game.player.killer||observer===game.player)){
+      chaseCamera(observer);
     }else{
       const a=observer, v=aimVector(a);
       const bob=mode==='playing'&&!reduced&&alive(a)?Math.sin(game.time*12)*a.stride*.005:0;
@@ -236,12 +294,13 @@ function boot(){
     }
     zoom+=((aim&&alive(game.player)&&mode==='playing'?1:0)-zoom)*Math.min(1,dt*9);
     const sniper=game.player.weapon===2;
-    const fov=69-zoom*(sniper?42:7);
+    const fov=69-zoom*(sniper?0:7);
     if(Math.abs(camera.fov-fov)>.1){camera.fov=fov;camera.updateProjectionMatrix();}
     tower.update(game,camera);combat.update(game,mode==='playing'?dt:0,!menuMode,observer,aim);
     const scoped=mode==='playing'&&aim&&sniper&&alive(game.player);
     $('scope').hidden=!scoped;
     if(mode==='playing'){
+      score(game);
       camera.updateMatrixWorld();waypoint();
       shade=Math.max(0,shade-dt*1.8);ui.hurt.style.opacity=reduced?Math.min(shade,.29):shade;
       ui.crosshair.classList.toggle('hit',hitUntil>game.time);
@@ -253,7 +312,7 @@ function boot(){
       if(game.time-mapAt>.13){drawMap();mapAt=game.time;}
     }
     frameIndex++;
-    if(mode==='playing'||(menuMode&&!reduced)||frameIndex<3||frameIndex%10===0)renderer.render(scene,camera);
+    if(mode==='playing'||(menuMode&&!reduced)||frameIndex<3||frameIndex%10===0)renderView(scoped);
     requestAnimationFrame(frame);
   }
 
@@ -289,6 +348,7 @@ function boot(){
       if(e.code==='ArrowLeft')nextSpectator(-1);
     }
     if(e.code==='Space')jump=true;
+    if(e.code==='KeyE')pickup=true;
     if(e.code==='KeyQ'){commands=!commands;$('commands').hidden=!commands;}
     if(e.code==='KeyM')swingMap();
     if(e.code==='KeyF')levelMap();
@@ -296,7 +356,7 @@ function boot(){
     if(commands&&/^Digit[1-4]$/.test(e.code)){
       setOrder(game,['advance','follow','hold','defuse'][Number(e.code.at(-1))-1]);
       commands=false;$('commands').hidden=true;
-    }else if(e.code==='Digit1'||e.code==='Digit2')selectWeapon(game,e.code==='Digit1'?primary:1);
+    }else if(e.code==='Digit1'||e.code==='Digit2')selectWeapon(game,e.code==='Digit1'?1:game.player.loadout.primary);
     else if(!commands&&/^Digit[3-7]$/.test(e.code))equip(game,Object.keys(GADGETS)[Number(e.code.at(-1))-3]);
     events();drawHUD();
   });
@@ -332,7 +392,8 @@ function boot(){
     try{localStorage.setItem(settingKey,JSON.stringify(settings));}catch{ /* Optional. */ }
   });
   setVariant(variant.id);apply();$('start').disabled=false;
-  $('support').textContent='倒下后 5 秒复活。到达装置后连续拆弹 8 秒。';
+  ui.progress.max=DEFUSE_TIME;
+  $('support').textContent='倒下后 5 秒复活。到达装置后连续拆弹 '+DEFUSE_TIME+' 秒。';
   requestAnimationFrame(frame);
 }
 
@@ -368,6 +429,9 @@ function createMap(canvas){
     if(level===1){
       const site=game.variant.bomb;
       dot(site,9,'#efc88c');ctx.fillStyle='#142026';ctx.fillText(game.variant.call,x(site.x),y(site.z));
+    }
+    for(const kit of game.medkits)if(!kit.used&&(kit.y>=UPPER*.58?1:0)===level){
+      ctx.fillStyle='#a8f1d3';ctx.fillText('+',x(kit.x),y(kit.z));
     }
     for(const fog of game.smokes)if((fog.y>=UPPER*.58?1:0)===level)dot(fog,fog.radius*scale,'#a8c1ca56');
     for(const w of game.wedges)if((w.y>=UPPER*.58?1:0)===level){

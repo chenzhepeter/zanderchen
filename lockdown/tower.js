@@ -1,5 +1,5 @@
 export const ROUND_TIME = 120;
-export const DEFUSE_TIME = 8;
+export const DEFUSE_TIME = 5;
 export const UPPER = 4.2;
 export const BOUNDS = { x1: -34, x2: 34, z1: -34, z2: 30 };
 export const ENTRY = { x: 0, y: 0, z: 24 };
@@ -23,6 +23,10 @@ export const VARIANTS = [
     desc: '会议厅朝向中庭，一楼也有守方巡守。主梯封闭，可由两翼转上连桥。',
     defenders: [[19,10],[23,14],[15,17],[14,1],[20,4,0]] },
 ];
+
+export const MEDKIT_POINTS = [
+  [-21,0,8], [23,0,8], [-23,UPPER,-24], [21,UPPER,-24], [17,UPPER,15],
+].map(([x,y,z])=>({x,y,z}));
 
 export const block = (x, z, w, d, h, y = 0, kind = 'wall') => ({ x, z, w, d, h, y, kind });
 export const DOORWAYS = [];

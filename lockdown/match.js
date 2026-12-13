@@ -1,9 +1,9 @@
-import { BOUNDS, ENTRY, UPPER, ROUTES, VARIANTS, SOLIDS, SLAB_SOLIDS, ROUND_TIME, DEFUSE_TIME,
-  block, closedGate, routePoint, stairsAt, surfaces } from './tower.js';
+import { BOUNDS, ENTRY, UPPER, ROUTES, VARIANTS, SOLIDS, SLAB_SOLIDS, ROUND_TIME, DEFUSE_TIME, MEDKIT_POINTS,
+  block, closedGate, routePoint, surfaces } from './tower.js';
 import { GADGETS, nearestDoor, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
 
 export const WEAPONS = [
-  { name: '战术卡宾枪', capacity: 26, stock: 104, interval: .118, reload: 1.56, body: 34, head: 100 },
+  { name: '战术冲锋枪', capacity: 26, stock: 104, interval: .118, reload: 1.56, body: 34, head: 100 },
   { name: '备用手枪', capacity: 12, stock: 36, interval: .241, reload: 1.21, body: 28, head: 84 },
   { name: '精确狙击枪', capacity: 5, stock: 20, interval: 1.05, reload: 2.05, body: 76, head: 100 },
 ];
@@ -65,13 +65,13 @@ export function rayWorld(game,o,d,limit) {
   return result;
 }
 
-function visible(game,a,b) {
-  const o=eye(a);
-  const d=[b.x-o[0],b.y+(b.crouch?1:1.44)-o[1],b.z-o[2]];
+function clearLine(game,o,end,smoke=true) {
+  const d=end.map((v,i)=>v-o[i]);
   const len=Math.hypot(...d);
-  const end=o.map((v,i)=>v+d[i]);
-  return len<.07 || (!throughSmoke(game,o,end)&&rayWorld(game,o,d.map(v=>v/len),len)>=len-.12);
+  return len<.07 || ((!smoke||!throughSmoke(game,o,end))&&rayWorld(game,o,d.map(v=>v/len),len)>=len-.09);
 }
+
+const visible=(game,a,b)=>clearLine(game,eye(a),[b.x,b.y+(b.crouch?1:1.44),b.z]);
 
 function supported(x,z,y,step) {
   let floor=-Infinity;
@@ -84,10 +84,16 @@ function blocked(game,x,y,z,r,h) {
     || game.solids.some(b=>extent(b,x,y,z,r,h));
 }
 
-function neighborSurface(game,x,z,y,step,r,h) {
-  const floor=supported(x,z,y,step);
-  if (stairsAt(x,z) && !Number.isFinite(floor)) return null;
-  return blocked(game,x,floor,z,r,h) ? null : floor;
+function walkClear(game,from,to,r=.36) {
+  const n=Math.ceil(Math.hypot(to.x-from.x,to.z-from.z)/.24);
+  let y=from.y;
+  for(let i=1;i<=n;i++){
+    const p=i/n, x=from.x+(to.x-from.x)*p, z=from.z+(to.z-from.z)*p;
+    const rise=.21, floor=supported(x,z,y,rise);
+    if(y-floor>rise||blocked(game,x,floor,z,r,1.70))return false;
+    y=floor;
+  }
+  return Math.abs(y-to.y)<.2;
 }
 
 function gridCell(x,z) {
@@ -101,7 +107,7 @@ function makeNavigation(game) {
   for(let i=0;i<grid.length;i++) {
     const x=BOUNDS.x1+(i%W+.5)*SPACING,z=BOUNDS.z1+(Math.floor(i/W)+.5)*SPACING;
     for(const y of surfaces(x,z)) {
-      if(blocked(game,x,y,z,.37,1.68))continue;
+      if(blocked(game,x,y,z,.37,1.70))continue;
       const n={x,y,z,i,id:nodes.length,links:[]};
       grid[i].push(n);nodes.push(n);
     }
@@ -110,26 +116,29 @@ function makeNavigation(game) {
     if(n.i%W+dx<0 || n.i%W+dx>=W)continue;
     const j=n.i+dx+dz*W;
     for(const other of (grid[j]||[])) {
-      if(Math.abs(other.y-n.y)>.68)continue;
-      const y=(n.y+other.y)/2;
-      if(blocked(game,(n.x+other.x)/2,y,(n.z+other.z)/2,.39,1.68))continue;
+      if(other.id<=n.id||Math.abs(other.y-n.y)>.68||!walkClear(game,n,other))continue;
       n.links.push(other.id);
+      other.links.push(n.id);
     }
   }
   return {grid,nodes,fields:new Map()};
 }
 
-export function nearestNode(game,p) {
+function* localNodes(game,p,radius) {
   const {grid}=game.nav;
   const index=gridCell(p.x,p.z), col=index%W,row=Math.floor(index/W);
-  let best=null, score=Infinity;
-  for(let dz=-2;dz<=2;dz++) for(let dx=-2;dx<=2;dx++) {
+  for(let dz=-radius;dz<=radius;dz++) for(let dx=-radius;dx<=radius;dx++) {
     if(col+dx<0||col+dx>=W||row+dz<0||row+dz>=D)continue;
-    for(const n of grid[index+dx+W*dz]) {
-      if(Math.abs(n.y-p.y)>1.18)continue;
-      const d=distance(n,p);
-      if(d<score){score=d;best=n;}
-    }
+    yield* (grid[index+dx+W*dz]??[]);
+  }
+}
+
+export function nearestNode(game,p) {
+  let best=null, score=Infinity;
+  for(const n of localNodes(game,p,2)){
+    if(Math.abs(n.y-p.y)>1.18)continue;
+    const d=distance(n,p);
+    if(d<score){score=d;best=n;}
   }
   return best;
 }
@@ -166,18 +175,30 @@ export function routeBetween(game, from, to) {
 }
 
 function pathStep(game,actor,goal) {
-  const target=nearestNode(game,goal), current=nearestNode(game,actor);
-  if(!target||!current)return actor;
-  const cost=field(game,target);
-  if(current===target || distance(actor,goal)<1.0)return goal;
-  let chosen=current, best=cost[current.id]<0?Infinity:cost[current.id];
-  for(const i of current.links) {
-    if(cost[i]<0||cost[i]>=best)continue;
-    const n=game.nav.nodes[i];
-    const midway=neighborSurface(game,(actor.x+n.x)/2,(actor.z+n.z)/2,Math.max(actor.y,n.y),.15,.34,1.63);
-    if(midway===null || Math.abs(midway-actor.y)>.72)continue;
-    chosen=n;best=cost[i];
+  if(distance(actor,goal)<1.7&&walkClear(game,actor,goal,RADIUS)){
+    actor.navStep=null;
+    return goal;
   }
+  const target=nearestNode(game,goal);
+  if(!target)return actor;
+  const stored=actor.navStep;
+  if(stored?.graph===game.nav&&stored.goal===target&&distance(actor,stored.node)>.24)return stored.node;
+  const cost=field(game,target);
+  let current=null, closest=Infinity;
+  for(const n of localNodes(game,actor,2)){
+    const d=distance(actor,n);
+    if(cost[n.id]<0||d>=closest||Math.abs(n.y-actor.y)>.68||!walkClear(game,actor,n,RADIUS))continue;
+    current=n;closest=d;
+  }
+  if(!current)return actor;
+  let chosen=current, best=Infinity;
+  if(current!==target)for(const i of current.links){
+    const n=game.nav.nodes[i], avoid=actor.avoid;
+    if((avoid?.graph===game.nav&&avoid.node===n&&avoid.until>game.time)||cost[i]<0||cost[i]>cost[current.id]+1)continue;
+    const rank=cost[i]+.23*distance(actor,n);
+    if(rank<best&&walkClear(game,actor,n,RADIUS)){chosen=n;best=rank;}
+  }
+  actor.navStep={graph:game.nav,goal:target,node:chosen};
   return chosen;
 }
 
@@ -192,7 +213,7 @@ const ammunition = ()=>WEAPONS.map(w=>({rounds:w.capacity,reserve:w.stock}));
 function person(id,team,p,loadout) {
   return { id,team,...p,hp:100,yaw:team==='unit'?0:Math.PI,pitch:0,crouch:false,
     fallAt:Infinity,shootAt:0,next:0,hitAt:-10,thinkAt:id*.013,target:null,readyAt:Infinity,
-    stride:0,approach:0,route:null,nextStep:0,heard:null,
+    stride:0,approach:0,route:null,nextStep:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
     home:p,loadout,kit:{...loadout},weapon:loadout.primary,ammo:ammunition(),
     reloadAt:0,equipAt:0,checkKitAt:3+id*.43,actionUntil:0,action:null,
     respawnAt:Infinity,shieldUntil:0,life:0,killCount:0,deathCount:0,
@@ -205,10 +226,11 @@ export function createMatch(variantId='server',primary=0) {
   const game={variant,gate,solids:[...SOLIDS,gate],rays:[...SOLIDS,...SLAB_SOLIDS,...STEPS,gate],
     time:0,remaining:ROUND_TIME,status:'playing',endReason:'',events:[],hold:0,defuser:null,
     order:'advance',orderSpot:null,seed:913+VARIANTS.indexOf(variant)*137,lastNoise:null,beepAt:0,actors:[],
-    devices:[],smokes:[],wedges:[],nextObject:1};
+    devices:[],smokes:[],wedges:[],nextObject:1,
+    medkits:MEDKIT_POINTS.map((point,id)=>({...point,id,used:false}))};
   game.nav=makeNavigation(game);
   const player=Object.assign(person(0,'unit',ENTRY,{primary:primary===2?2:0,grenade:2,smoke:2,decoy:1,trip:1,wedge:1}),{
-    recoil:0,vx:0,vz:0,vy:0,grounded:true,body:1.7,
+    recoil:0,vx:0,vz:0,vy:0,grounded:true,body:1.7,fallFrom:0,killer:null,
   });
   game.player=player;
   const routes=ROUTES.filter(r=>r.id!==variant.closed);
@@ -262,12 +284,14 @@ function finish(game,status,reason) {
 function damage(game,a,amt,source,head) {
   if(!alive(a)||a.shieldUntil>game.time)return;
   a.hp=Math.max(0,a.hp-amt);a.hitAt=game.time;
+  if(source&&a!==game.player)a.contact={x:source.x,y:source.y,z:source.z,crouch:source.crouch,id:source.id,until:game.time+1.9};
   if(a===game.player)game.events.push({type:'hurt',source});
   if(a.hp===0){
     a.fallAt=game.time;
     a.respawnAt=game.time+RESPAWN_TIME;
     a.deathCount++;
-    source.killCount++;
+    if(source)source.killCount++;
+    if(a===game.player)a.killer=source?.team==='hostile'?source:null;
     game.events.push({type:'down',source,actor:a,head});
   }
 }
@@ -294,10 +318,11 @@ function respawn(game,a) {
     hp:100,life:a.life+1,yaw:a.team==='unit'?0:Math.atan2(game.variant.bomb.x-p.x,p.z-game.variant.bomb.z),pitch:0,
     crouch:false,fallAt:Infinity,respawnAt:Infinity,shieldUntil:game.time+1.12,reloadAt:0,
     next:game.time+.75,shootAt:0,hitAt:-10,thinkAt:game.time+.22,target:null,readyAt:Infinity,
-    stride:0,approach:0,heard:null,weapon:a.loadout.primary,ammo:ammunition(),kit:{...a.loadout},
+    stride:0,approach:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
+    weapon:a.loadout.primary,ammo:ammunition(),kit:{...a.loadout},
     equipAt:game.time+.7,checkKitAt:game.time+3+a.id*.24,action:null,actionUntil:0,
   });
-  if(a===game.player)Object.assign(a,{vx:0,vz:0,vy:0,recoil:0,grounded:true,body:1.7,nextStep:0});
+  if(a===game.player)Object.assign(a,{vx:0,vz:0,vy:0,recoil:0,grounded:true,body:1.7,nextStep:0,fallFrom:p.y,killer:null});
   game.events.push({type:'respawn',actor:a});
 }
 
@@ -396,13 +421,22 @@ function updatePlayer(game,dt,input) {
   const dz=(-Math.cos(p.yaw)*f+Math.sin(p.yaw)*s)*speed/len;
   const blend=1-Math.exp(-dt*(f||s?13.5:23));
   p.vx+=(dx-p.vx)*blend;p.vz+=(dz-p.vz)*blend;
+  if(p.grounded)p.fallFrom=p.y;
   move(game,p,p.vx*dt,p.vz*dt,dt);
   if(input.jump&&p.grounded&&!p.crouch){p.grounded=false;p.vy=5.25;}
   if(!p.grounded){
     p.vy-=17.8*dt;
-    let y=p.y+p.vy*dt;
+    const y=p.y+p.vy*dt;
     const floor=supported(p.x,p.z,p.y,.015);
-    if(y<=floor && p.vy<=0){p.y=floor;p.vy=0;p.grounded=true;}
+    if(y<=floor && p.vy<=0){
+      const impact=Math.round((p.fallFrom-floor-1.65)*15);
+      p.y=floor;p.vy=0;p.grounded=true;
+      if(impact>0){
+        damage(game,p,impact);
+        game.events.push({type:'landing',actor:p,impact});
+        if(!alive(p))return;
+      }
+    }
     else if(!blocked(game,p.x,y,p.z,RADIUS,p.body))p.y=y;
     else if(p.vy>0)p.vy=0;
   }
@@ -450,7 +484,12 @@ function botGoal(game,a) {
     const q=game.orderSpot;
     return fixPoint(game,{x:q.x+(a.id%2?-1:1)*(2+a.id*.43),y:q.y,z:q.z+(a.id<3?1.9:-1.9)});
   }
-  if(game.order==='follow'&&alive(p))return p;
+  if(game.order==='follow'&&alive(p)){
+    const spread=(a.id%2?1:-1)*1.7, back=a.id<3?2:4;
+    const spot={x:p.x+Math.cos(p.yaw)*spread-Math.sin(p.yaw)*back,y:p.y,
+      z:p.z+Math.sin(p.yaw)*spread+Math.cos(p.yaw)*back};
+    return walkClear(game,p,spot)?spot:p;
+  }
   if(a.y>=UPPER-.03)a.approach=2;
   if(a.approach<2&&a.route){
     const via=routePoint(a.route,a.approach===1);
@@ -491,7 +530,7 @@ function botFire(game,a,target,delta){
   const len=Math.hypot(...toward),marksman=a.weapon===2,sidearm=a.weapon===1;
   if(len<.08)return;
   const enemy=a.team==='hostile';
-  const spread=(marksman?.044:enemy?.070:.080)*(delta>13?1.17:.77);
+  const spread=(marksman?.044:enemy?.070:.080)*(delta>13?1.17:.77)*(a.crouch?.89:1+a.stride*.05);
   const adjusted=toward.map(v=>v/len+(random(game)-.5)*spread);
   const size=Math.hypot(...adjusted);
   const base=marksman?(enemy?46:50):sidearm?(enemy?12:14):enemy?19:21;
@@ -500,46 +539,101 @@ function botFire(game,a,target,delta){
   a.next=game.time+(marksman?1.18:sidearm?.53:enemy?.47:.43)+random(game)*.21;
 }
 
+const intel=(target,until)=>({x:target.x,y:target.y,z:target.z,crouch:target.crouch,id:target.id,until});
+
+function combatPlan(game,a,threat,partners){
+  const current=nearestNode(game,a);
+  const plan={threat,graph:game.nav,until:game.time+1.85+(a.id%4)*.22,cover:null,peek:null};
+  if(!current||Math.abs(a.y-threat.y)>1.0)return plan;
+  const steps=field(game,current);
+  const support=partners.find(b=>b.contact?.id===threat.id&&b.contact.until>game.time);
+  const flank=support&&(support.id<a.id||support.loadout.primary===2)&&a.loadout.primary!==2
+    &&(a.team==='hostile'||game.order!=='hold');
+  const front=eye(threat);
+  const range=distance(a,threat), preferred=a.loadout.primary===2?12:7.6;
+  const base=support??a;
+  const dx=base.x-threat.x,dz=base.z-threat.z, length=Math.hypot(dx,dz)||1;
+  let best=-Infinity;
+  for(const n of localNodes(game,a,5)){
+    const travel=steps[n.id];
+    if(travel<0||travel>8||Math.abs(a.y-n.y)>.42||distance(a,n)>5.8)continue;
+    const d=distance(n,threat);
+    if(d<Math.min(3.2,range*.73)||d>ATTACK_RANGE)continue;
+    const covered=!clearLine(game,front,[n.x,n.y+.98,n.z],false);
+    const direct=clearLine(game,front,[n.x,n.y+1.56,n.z]);
+    if(!covered&&!direct)continue;
+    const peek=direct?n:n.links.map(id=>game.nav.nodes[id]).find(p=>Math.abs(n.y-p.y)<.44
+      &&clearLine(game,front,[p.x,p.y+1.56,p.z]));
+    if(!peek||partners.some(b=>distance(peek,b.plan?.peek??b)<1.06))continue;
+    const angle=Math.abs(dx*(peek.z-threat.z)-dz*(peek.x-threat.x))/length;
+    const room=partners.reduce((min,b)=>Math.min(min,distance(n,b)),3.2);
+    const rank=(covered?flank?2.4:5.4:0)+Math.min(7,angle)*(flank?1.17:.52)+room*.66
+      -travel*.37-Math.abs(d-Math.max(preferred,range-4.8))*.27;
+    if(rank<=best)continue;
+    best=rank;plan.cover=covered?n:null;plan.peek=peek;
+  }
+  return plan;
+}
+
 function updateBot(game,a,dt) {
   if(!alive(a))return;
   loadMagazine(game,a);
   let target=a.target;
+  const task=game.defuser===a.id;
   if(game.time>=a.thinkAt||(target&&!alive(target))){
     const previous=target;
     target=candidates(game,a);
     a.target=target;
+    if(target)a.contact=intel(target,game.time+2.35);
     if(target&&target!==previous)a.readyAt=game.time+(a.team==='unit'?.27:.30)+random(game)*.19;
     const heard=game.lastNoise;
     if(!target&&heard&&heard.team!==a.team&&(heard.decoy||(a.team==='hostile'&&a.id%2))&&heard.until>game.time&&distance(a,heard)<23)
       a.heard={...heard,until:game.time+3.8};
     a.thinkAt=game.time+.11+(a.id%4)*.037;
   }
+  const partners=game.actors.filter(b=>b!==a&&b.id!==0&&b.team===a.team&&alive(b)&&distance(a,b)<12.5);
+  const known=a.contact?.until>game.time?a.contact:partners.find(b=>b.target&&b.contact?.until>game.time)?.contact;
+  const threat=known&&game.actors.some(b=>b.id===known.id&&alive(b))?known:null;
+  const urgent=a.team==='hostile'&&game.hold>.2;
+  if(!threat||task||urgent)a.plan=null;
+  else if(!a.plan||a.plan.threat.id!==threat.id||a.plan.graph!==game.nav||game.time>a.plan.until||distance(threat,a.plan.threat)>3.8)
+    a.plan=combatPlan(game,a,threat,partners);
+  const resting=a.plan?.cover&&(a.reloadAt>game.time||game.time-a.hitAt<.57||(game.time+a.id*.53)%3.2<1.02);
+  const position=resting?a.plan.cover:a.plan?.peek;
+  const goal=position??botGoal(game,a);
+  const atSite=task&&canDefuse(game,a), inPosition=position&&distance(a,position)<.62;
+  a.crouch=Boolean(atSite||resting&&inPosition||!task&&!position&&threat&&a.stride<1.3);
   const delta=target?distance(a,target):Infinity;
-  const task=game.defuser===a.id;
   const fighting=!task&&target&&alive(target)&&visible(game,a,target);
-  a.crouch=Boolean(task&&canDefuse(game,a)||fighting&&a.id%3===0&&delta>7.0);
-  botEquipment(game,a,fighting?target:null,delta,task);
-  if(fighting)botFire(game,a,target,delta);
-  const goal=botGoal(game,a);
+  botEquipment(game,a,fighting?target:null,delta,task||resting);
+  if(fighting&&!resting)botFire(game,a,target,delta);
   const next=pathStep(game,a,goal);
-  let x=next.x-a.x,z=next.z-a.z,k=Math.hypot(x,z);
-  if(k>.27){x/=k;z/=k;}else{x=0;z=0;}
-  if(fighting){
-    const turn=a.id%2?1:-1;
-    const side=Math.sin(game.time*1.93+a.id)*.64;
-    x=(a.z-target.z)/Math.max(delta,.2)*side*turn;
-    z=(target.x-a.x)/Math.max(delta,.2)*side*turn;
-    if(delta<4.3){x+=(a.x-target.x)*.13;z+=(a.z-target.z)*.13;}
+  let x=next.x-a.x,z=next.z-a.z;
+  const k=Math.hypot(x,z);
+  const moving=!atSite&&k>.17;
+  if(moving){
+    x/=k;z/=k;
+    for(const buddy of game.actors){
+      if(buddy===a||!alive(buddy)||!sameFloor(a,buddy))continue;
+      const gap=Math.hypot(a.x-buddy.x,a.z-buddy.z);
+      if(gap>.03&&gap<1.02){
+        const push=Math.min(.36,(1.02-gap)*.56)/gap;
+        x+=(a.x-buddy.x)*push;z+=(a.z-buddy.z)*push;
+      }
+    }
+    const speed=a.crouch?2.23:fighting&&position?3.12:a.team==='unit'?4.45:3.30;
+    const step=Math.min(k,speed*dt)/Math.max(1,Math.hypot(x,z));
+    move(game,a,x*step,z*step,dt);
+    const progress=k-Math.hypot(next.x-a.x,next.z-a.z);
+    a.stalledFor=progress<step*.19?a.stalledFor+dt:0;
+    if(a.stalledFor>.47){
+      a.avoid={graph:game.nav,node:next,until:game.time+1.6};
+      a.navStep=null;a.plan=null;a.stalledFor=0;
+    }
+  }else{
+    a.stride=0;a.stalledFor=0;
   }
-  for(const buddy of game.actors) {
-    if(buddy===a||!alive(buddy)||!sameFloor(a,buddy))continue;
-    const d=Math.hypot(a.x-buddy.x,a.z-buddy.z);
-    if(d>.04&&d<.86){const push=(.86-d)/d;x+=(a.x-buddy.x)*push;z+=(a.z-buddy.z)*push;}
-  }
-  const s=task&&canDefuse(game,a)?0:fighting?2.0:a.team==='unit'?4.45:3.05;
-  const norm=Math.max(1,Math.hypot(x,z));
-  move(game,a,x*s*dt/norm,z*s*dt/norm,dt);
-  const aim=fighting?target:k>.26?next:null;
+  const aim=fighting?target:inPosition&&threat?threat:moving?next:null;
   if(aim) {
     const yaw=Math.atan2(aim.x-a.x,a.z-aim.z), diff=yaw-a.yaw;
     a.yaw+=Math.atan2(Math.sin(diff),Math.cos(diff))*Math.min(1,dt*9);
@@ -548,7 +642,27 @@ function updateBot(game,a,dt) {
 }
 
 export function canDefuse(game,a=game.player) {
-  return alive(a)&&sameFloor(a,game.variant.bomb)&&distance(a,game.variant.bomb)<2.05;
+  const bomb=game.variant.bomb;
+  return alive(a)&&sameFloor(a,bomb)&&distance(a,bomb)<2.05&&clearLine(game,eye(a),[bomb.x,bomb.y+.55,bomb.z],false);
+}
+
+export function nearbyMedkit(game) {
+  const p=game.player;
+  if(!alive(p))return null;
+  const from=eye(p);
+  return game.medkits.find(kit=>{
+    if(kit.used||!sameFloor(p,kit)||distance(p,kit)>1.65)return false;
+    const offset=[kit.x-from[0],kit.y+.25-from[1],kit.z-from[2]], len=Math.hypot(...offset);
+    return rayWorld(game,from,offset.map(v=>v/len),len)>=len-.05;
+  })??null;
+}
+
+function collectMedkit(game) {
+  const p=game.player, kit=p.hp<100&&nearbyMedkit(game);
+  if(!kit)return;
+  const amount=Math.min(40,100-p.hp);
+  p.hp+=amount;kit.used=true;
+  game.events.push({type:'medkit',actor:p,amount});
 }
 
 function chooseDefuser(game,input) {
@@ -581,6 +695,7 @@ export function tick(game,dt,input={}) {
   for(const a of game.actors)if(!alive(a)&&a.respawnAt<=game.time+1e-6)respawn(game,a);
   updatePlayer(game,dt,input);
   updateEquipment(game,dt,equipmentWorld);
+  if((input.pickup??input.interact)&&!canDefuse(game))collectMedkit(game);
   const doing=chooseDefuser(game,input);
   const id=doing?.id??null;
   if(game.defuser!==id){game.defuser=id;game.hold=0;}

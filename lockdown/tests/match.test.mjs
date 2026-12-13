@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BOUNDS, DEFUSE_TIME, ROUND_TIME, ROUTES, UPPER, VARIANTS, routePoint } from '../tower.js';
+import { BOUNDS, DEFUSE_TIME, ROUND_TIME, ROUTES, UPPER, VARIANTS, routePoint, surfaces } from '../tower.js';
 import { WEAPONS, canDefuse, createMatch, reload, routeBetween, selectWeapon, setOrder, tick } from '../match.js';
 
 const dt = 1 / 60;
@@ -48,7 +48,8 @@ for(const variant of VARIANTS){
   });
 }
 
-test('defuse requires eight continuous seconds, in range and on the correct floor',()=>{
+test('defuse requires five continuous seconds, in range and on the correct floor',()=>{
+  assert.equal(DEFUSE_TIME,5);
   const game=createMatch();
   game.actors=[game.player];
   Object.assign(game.player,game.variant.bomb,{y:0});
@@ -63,6 +64,52 @@ test('defuse requires eight continuous seconds, in range and on the correct floo
   assert.equal(game.status,'playing');
   tick(game,dt,{interact:true});
   assert.equal(game.status,'won');
+});
+
+test('a stairwell fall hurts once, while normal jumps and stair descent are safe',()=>{
+  const game=createMatch();
+  const p=game.player;
+  game.actors=[p];
+  tick(game,dt,{jump:true});
+  elapsed(game,1);
+  assert.equal(p.hp,100);
+  Object.assign(p,{x:0,y:UPPER,z:5.35,yaw:Math.PI});
+  elapsed(game,2.5,{forward:1});
+  assert.equal(p.y,0);
+  assert.equal(p.hp,100);
+  game.events.length=0;
+  Object.assign(p,{x:3,y:surfaces(3,7)[0],z:7,yaw:Math.PI/2,vx:0,vz:0});
+  tick(game,dt,{jump:true,forward:1});
+  elapsed(game,.2,{forward:1});
+  elapsed(game,1.4);
+  assert.equal(p.y,0);
+  assert.ok(p.hp>0&&p.hp<100);
+  assert.equal(game.events.filter(e=>e.type==='landing').length,1);
+  assert.equal(p.killer,null);
+});
+
+test('room medkits are floor-specific, heal up to 40 and are consumed once',()=>{
+  const game=createMatch();
+  const p=game.player, kit=game.medkits.find(k=>k.y===UPPER);
+  game.actors=[p];
+  Object.assign(p,{x:kit.x,y:0,z:kit.z,hp:19});
+  tick(game,dt,{interact:true});
+  assert.equal(p.hp,19);
+  assert.equal(kit.used,false);
+  p.y=UPPER;
+  tick(game,dt,{interact:true});
+  assert.equal(p.hp,59);
+  assert.equal(kit.used,true);
+  tick(game,dt,{interact:true});
+  assert.equal(p.hp,59);
+  const next=game.medkits.find(k=>!k.used);
+  Object.assign(p,{x:next.x,y:next.y,z:next.z,hp:100});
+  tick(game,dt,{interact:true});
+  assert.equal(next.used,false);
+  p.hp=92;
+  tick(game,dt,{interact:true});
+  assert.equal(p.hp,100);
+  assert.equal(next.used,true);
 });
 
 test('eliminating the opposition still leaves the objective and round timer active',()=>{
@@ -97,6 +144,22 @@ test('team bots advance across the tower, exchange fire and accept a squad order
   setOrder(game,'follow');
   assert.equal(game.order,'follow');
   assert.ok(game.player.x>=BOUNDS.x1&&game.player.x<=BOUNDS.x2);
+});
+
+test('each layout lets all four allies reach the upper floor and both teams use cover',()=>{
+  for(const variant of VARIANTS){
+    const game=createMatch(variant.id), upstairs=new Set(), cover=new Set();
+    for(let i=0;i<90*30;i++){
+      tick(game,1/30);
+      for(const a of game.actors.slice(1)){
+        if(a.team==='unit'&&a.y>3.95)upstairs.add(a.id);
+        if(a.plan?.cover&&a.plan.peek)cover.add(a.team);
+      }
+      game.events.length=0;
+    }
+    assert.equal(upstairs.size,4,variant.name);
+    assert.equal(cover.size,2,variant.name);
+  }
 });
 
 test('changing weapons retains each magazine and reload uses reserve ammunition',()=>{
