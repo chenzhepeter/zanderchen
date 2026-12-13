@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="恒屿中心 5v5 单人战术拆弹游戏，六条楼层路线与三种回合配置。">
+  <title>封楼倒计时 · 恒屿中心</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="../twowaters/vendor/three.min.js"></script>
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <main id="game">
+    <canvas id="view" aria-label="恒屿中心 3D 游戏画面"></canvas>
+    <div id="vignette" aria-hidden="true"></div>
+    <div id="hurt" aria-hidden="true"></div>
+    <div id="mist" aria-hidden="true"></div>
+    <div id="scope" aria-hidden="true" hidden><i></i></div>
+
+    <section id="entry">
+      <header class="mast"><a href="../index.html">← 返回游戏库</a><span>恒屿中心 <i></i> 桌面键鼠</span></header>
+      <div class="brief">
+        <p class="eyebrow">恒屿中心 <b>／</b> 5V5 拆弹</p>
+        <h1>封楼倒计时</h1>
+        <p class="intro">120 秒。带领小队穿过中庭和两翼楼梯，守住机房、档案室或会议厅，完成拆弹。</p>
+        <div id="variants" aria-label="选择回合配置">
+          <button data-variant="server" aria-pressed="true"><kbd>A</kbd> 北翼机房</button>
+          <button data-variant="archive" aria-pressed="false"><kbd>B</kbd> 东翼档案室</button>
+          <button data-variant="meeting" aria-pressed="false"><kbd>C</kbd> 玻璃会议厅</button>
+        </div>
+        <p id="variant-detail"></p>
+        <div id="armory" aria-label="选择主武器">
+          <button data-primary="0" aria-pressed="true">卡宾枪</button><button data-primary="2" aria-pressed="false">狙击枪</button>
+        </div>
+        <button id="start" class="primary" disabled>进入大厦 <span aria-hidden="true">↗</span></button>
+        <p id="support" role="status">正在加载大厦…</p>
+      </div>
+      <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>长按 E</kbd> 拆弹</span><span><kbd>Q</kbd> 小队指令</span><span><kbd>M</kbd> 地图</span></footer>
+    </section>
+
+    <section id="hud" aria-label="对局信息" hidden>
+      <div id="minimap">
+        <div class="map-head"><span id="map-floor">1F</span><button id="map-switch" aria-label="切换地图楼层"><kbd>F</kbd></button><button id="map-toggle" aria-label="展开地图"><kbd>M</kbd></button></div>
+        <canvas id="map" width="280" height="265" aria-label="建筑平面图"></canvas>
+        <span id="map-caption"></span>
+      </div>
+      <div class="match">
+        <span class="blue" aria-label="反恐小队存活人数"><b id="allies">5</b> 反恐</span>
+        <strong id="timer">02:00</strong>
+        <span class="rust" aria-label="守方存活人数">守方 <b id="hostiles">5</b></span>
+      </div>
+      <button id="pause" aria-label="暂停游戏">Ⅱ</button>
+      <div id="objective"><b id="site"></b><span id="distance"></span></div>
+      <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="messages" aria-live="polite"></div>
+      <div id="prompt" hidden><kbd>E</kbd> <span>长按拆弹</span></div>
+      <div id="defuse" hidden><span id="defuse-label"></span><progress id="progress" max="8" value="0"></progress></div>
+      <div id="commands" hidden>
+        <b>小队指令</b><span><kbd>1</kbd> 分路推进</span><span><kbd>2</kbd> 向我集结</span><span><kbd>3</kbd> 就地掩护</span><span><kbd>4</kbd> 队友拆弹</span>
+      </div>
+      <div id="spectate" hidden></div>
+      <div id="gadgets" aria-label="随身道具">
+        <span><kbd>3</kbd> 手雷 <b id="grenade"></b></span><span><kbd>4</kbd> 烟雾弹 <b id="smoke"></b></span>
+        <span><kbd>5</kbd> 诡雷 <b id="decoy"></b></span><span><kbd>6</kbd> 绊雷 <b id="trip"></b></span><span><kbd>7</kbd> 门档 <b id="wedge"></b></span>
+      </div>
+      <div class="health"><span class="eyebrow">生命</span><strong id="health">100</strong></div>
+      <div class="ammo"><span id="weapon" class="eyebrow"></span><div><strong id="rounds">26</strong><small id="reserve"></small></div></div>
+    </section>
+
+    <section id="overlay" class="overlay" hidden>
+      <div class="panel">
+        <p class="eyebrow">恒屿中心 <b>／</b> 5V5 拆弹</p>
+        <h2 id="panel-title"></h2><p id="panel-detail"></p>
+        <div id="settings">
+          <label>画质 <select id="quality"><option value="high">精细</option><option value="low">流畅</option></select></label>
+          <label>音量 <input id="volume" type="range" min="0" max="100" value="65"></label>
+          <label>鼠标灵敏度 <input id="sensitivity" type="range" min="35" max="165" value="100"></label>
+        </div>
+        <div class="panel-actions"><button id="panel-main" class="primary"></button><button id="panel-next" hidden>下一配置</button><button id="panel-menu">返回标题</button></div>
+        <div class="entry-controls"><span><kbd>Shift</kbd> 静步</span><span><kbd>Ctrl</kbd> 蹲伏</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>1 / 2</kbd> 切换武器</span><span><kbd>R</kbd> 换弹</span></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
