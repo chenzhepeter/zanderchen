@@ -15,7 +15,17 @@ const wraps=[0x945d48,0x775645,0x876a4e].map(color=>surface(color,.88));
 const skin=[0xbe9274,0xa77b64,0xd2a286,0x9a6d57].map(color=>surface(color,.79));
 const blue=new T.MeshBasicMaterial({color:0x8be6f4});
 const copper=surface(0xa38659,.45,.65);
-const medShell=surface(0xb7ccbb,.54,.18), medGreen=new T.MeshBasicMaterial({color:0x8ff7cb});
+const medShell=surface(0xfff0df,.54,.12);
+const medRed=new T.MeshBasicMaterial({color:0xd7223a,toneMapped:false});
+const medBadge=document.createElement('canvas');
+medBadge.width=medBadge.height=48;
+const medInk=medBadge.getContext('2d');
+medInk.fillStyle='#52151e';medInk.fillRect(0,0,48,48);
+medInk.fillStyle='#fff1ed';medInk.fillRect(3,3,42,42);
+medInk.fillStyle='#d7223a';medInk.fillRect(8,20,32,8);medInk.fillRect(20,8,8,32);
+const medTexture=new T.CanvasTexture(medBadge);
+medTexture.colorSpace=T.SRGBColorSpace;
+const medMarker=new T.SpriteMaterial({map:medTexture,depthWrite:false,toneMapped:false});
 const shardShape=new T.Shape();
 shardShape.moveTo(0,.55);shardShape.lineTo(-.46,-.32);shardShape.lineTo(.17,-.55);shardShape.lineTo(.47,.24);shardShape.closePath();
 const shardGeometry=new T.ShapeGeometry(shardShape);
@@ -212,11 +222,17 @@ export function combatVisuals(scene,camera){
       const box=new T.Group();
       box.position.set(e.x,e.y,e.z);
       box.rotation.y=e.id*1.3+.3;
-      detail(box,dark,bevel,0,.11,0,.64,.22,.46,true);
-      detail(box,medShell,bevel,0,.224,0,.64,.09,.46,true);
-      detail(box,medGreen,unitBox,0,.273,0,.24,.01,.06);
-      detail(box,medGreen,unitBox,0,.273,0,.06,.01,.24);
-      detail(box,medGreen,unitBox,0,.18,.236,.23,.055,.012);
+      detail(box,medShell,bevel,0,.12,0,.70,.24,.50,true);
+      detail(box,medShell,bevel,0,.25,0,.72,.09,.52,true);
+      detail(box,medRed,unitBox,0,.313,0,.32,.012,.075);
+      detail(box,medRed,unitBox,0,.313,0,.075,.012,.32);
+      for(const z of [-.269,.269]){
+        detail(box,medRed,unitBox,0,.154,z,.20,.046,.012);
+        detail(box,medRed,unitBox,0,.154,z,.046,.15,.012);
+      }
+      const marker=new T.Sprite(medMarker);
+      marker.position.y=.66;marker.scale.set(.44,.44,1);
+      box.add(marker);
       addObject(key,box);
     }
     for(const e of game.devices){
@@ -406,7 +422,8 @@ export function score(game){
   const now=ctx.currentTime;
   if(nextBeat<now-.09)nextBeat=now+.02;
   if(nextBeat>=now+.12)return;
-  const danger=Math.max(0,1-(game.time-lastCombat)/4,1-game.remaining/24,game.hold/DEFUSE_TIME);
+  const danger=Math.max(0,1-(game.time-lastCombat)/4,1-game.remaining/24,
+    ...game.sites.filter(site=>!site.secured).map(site=>site.hold/DEFUSE_TIME));
   music.gain.setTargetAtTime(.42+danger*.19,now,.45);
   while(nextBeat<now+.12){
     const step=beat%16, root=bassNotes[Math.floor(beat/16)%bassNotes.length];
@@ -429,7 +446,7 @@ export function score(game){
 }
 
 export function play(game,event,observer){
-  const source=event.actor||(Number.isFinite(event.x)?event:game.variant.bomb);
+  const source=event.actor||event.site||(Number.isFinite(event.x)?event:observer);
   const d=Math.hypot(source.x-observer.x,source.y-observer.y,source.z-observer.z);
   const side=((source.x-observer.x)*Math.cos(observer.yaw)+(source.z-observer.z)*Math.sin(observer.yaw))/Math.max(d,1);
   const pan=Math.max(-.9,Math.min(.9,side*.89));
@@ -450,7 +467,7 @@ export function play(game,event,observer){
       if(self)knock(5900,.072,.079,.16,{type:'highpass',when:when+.060});
     }
   }else if(event.type==='step'&&game.time>=nextSound){
-    nextSound=game.time+.19;knock(600,.11,event.soft?.043:.085,pan);
+    nextSound=game.time+.19;knock(event.sprint?710:600,.11,event.sprint?.131:event.soft?.043:.085,pan);
   }else if(event.type==='beep')tone(game.remaining<15?890:720,.13,.08/(1+d*.17),pan);
   else if(event.type==='hurt')knock(690,.17,.22);
   else if(event.type==='reload'&&d<15)knock(3400,.14,.10/(1+d*.26),pan);
@@ -481,7 +498,13 @@ export function play(game,event,observer){
   else if(event.type==='respawn'&&event.actor===game.player)tone(450,.27,.095);
   else if(event.type==='medkit')tone(440,.28,.082,0,{end:660,type:'triangle'});
   else if(event.type==='landing'){knock(375,.29,.28);tone(92,.17,.16,0,{end:47});}
-  else if(event.type==='defuseStart')tone(640,.22,.09);
+  else if(event.type==='defuseStart'){
+    const alert=game.player.team==='hostile';
+    tone(alert?940:640,.24,alert?.20:.09,pan);
+    if(alert&&ctx)tone(760,.24,.16,pan,{when:ctx.currentTime+.20});
+  }
+  else if(event.type==='defuseInterrupted'&&event.actor===game.player)tone(330,.18,.08,0,{end:220});
+  else if(event.type==='siteSecured')tone(564,.30,.12,pan,{end:730});
   else if(event.type==='won')tone(529,.48,.09);
   else if(event.type==='lost')tone(127,.7,.10);
 }

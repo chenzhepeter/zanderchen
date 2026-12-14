@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="恒屿中心 5v5 单人战术拆弹游戏，六条楼层路线与三种回合配置。">
+  <meta name="description" content="恒屿中心 5v5 单人战术拆弹游戏。两层装置、六条楼层路线与分层复活点。">
   <title>封楼倒计时 · 恒屿中心</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
@@ -23,17 +23,17 @@
       <div class="brief">
         <p class="eyebrow">恒屿中心 <b>／</b> 5V5 拆弹</p>
         <h1>封楼倒计时</h1>
-        <p class="intro">120 秒。带领小队穿过中庭和两翼楼梯，守住机房、档案室或会议厅，完成拆弹。</p>
-        <div id="variants" aria-label="选择回合配置">
-          <button data-variant="server" aria-pressed="true"><kbd>A</kbd> 北翼机房</button>
-          <button data-variant="archive" aria-pressed="false"><kbd>B</kbd> 东翼档案室</button>
-          <button data-variant="meeting" aria-pressed="false"><kbd>C</kbd> 玻璃会议厅</button>
+        <p class="intro">150 秒一局。一楼和二楼各有一处装置，六条楼梯和坡道全部开放。每局结束后交换阵营。</p>
+        <p id="entry-objectives"></p>
+        <p id="entry-spawn-label">默认复活点</p>
+        <div id="entry-spawn-choices" role="group" aria-labelledby="entry-spawn-label">
+          <button type="button" data-spawn="0" aria-pressed="true"><span>一楼</span></button>
+          <button type="button" data-spawn="1" aria-pressed="false"><span>二楼</span></button>
         </div>
-        <p id="variant-detail"></p>
-        <button id="start" class="primary" disabled>进入大厦 <span aria-hidden="true">↗</span></button>
+        <button id="start" class="primary" disabled><span id="start-label">进入大厦</span> <span aria-hidden="true">↗</span></button>
         <p id="support" role="status">正在加载大厦…</p>
       </div>
-      <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 医疗包 / 长按拆弹</span><span><kbd>Q</kbd> 小队指令</span><span><kbd>M</kbd> 地图</span><span><kbd>Tab</kbd> 战绩</span></footer>
+      <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>Shift</kbd> 加速跑</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 医疗包 / 长按拆弹</span><span><kbd>Q</kbd> 小队指令</span><span><kbd>M</kbd> 地图</span><span><kbd>Tab</kbd> 战绩</span></footer>
     </section>
 
     <section id="hud" aria-label="对局信息" hidden>
@@ -43,20 +43,24 @@
         <span id="map-caption"></span>
       </div>
       <div class="match">
-        <span class="blue" aria-label="反恐小队存活人数"><b id="allies">5</b> 反恐</span>
-        <strong id="timer">02:00</strong>
+        <span class="blue" aria-label="进攻方存活人数"><b id="allies">5</b> 进攻</span>
+        <strong id="timer">02:30</strong>
         <span class="rust" aria-label="守方存活人数">守方 <b id="hostiles">5</b></span>
       </div>
+      <div id="round-role" aria-live="polite"></div>
+      <div id="site-states" aria-label="两处拆弹点状态"><span></span><span></span></div>
       <button id="pause" aria-label="暂停游戏">Ⅱ</button>
-      <div id="objective"><b id="site"></b><span id="distance"></span></div>
+      <span id="mouse-hint" hidden>点击画面锁定鼠标</span>
+      <div class="objective"><b></b><span></span></div>
+      <div class="objective"><b></b><span></span></div>
       <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="hit-feedback" hidden></div>
       <div id="messages" aria-live="polite"></div>
-      <div id="prompt" hidden><kbd>E</kbd> <span>长按拆弹</span></div>
+      <div id="prompt" hidden><i id="prompt-medical" class="medical-cross" aria-hidden="true" hidden></i><kbd>E</kbd> <span>长按拆弹</span></div>
       <div id="defuse" hidden><span id="defuse-label"></span><progress id="progress" max="5" value="0"></progress></div>
       <div id="commands" hidden>
-        <b>小队指令</b><span><kbd>1</kbd> 分路推进</span><span><kbd>2</kbd> 向我集结</span><span><kbd>3</kbd> 就地掩护</span><span><kbd>4</kbd> 队友拆弹</span>
+        <b>小队指令</b><span><kbd>1</kbd> <span id="advance-order">分路推进</span></span><span><kbd>2</kbd> 向我集结</span><span><kbd>3</kbd> 就地掩护</span><span><kbd>4</kbd> <span id="objective-order">队友拆弹</span></span>
       </div>
-      <div id="spectate" hidden></div>
       <div id="gadgets" aria-label="随身道具">
         <span><kbd>G</kbd> 手雷 <b id="grenade"></b></span><span><kbd>4</kbd> 烟雾弹 <b id="smoke"></b></span>
         <span><kbd>5</kbd> 诡雷 <b id="decoy"></b></span><span><kbd>6</kbd> 绊雷 <b id="trip"></b></span><span><kbd>7</kbd> 门档 <b id="wedge"></b></span>
@@ -65,8 +69,25 @@
       <div class="ammo"><span id="weapon" class="eyebrow"></span><div><strong id="rounds">26</strong><small id="reserve"></small></div></div>
     </section>
 
+    <section id="respawn" aria-labelledby="respawn-title" hidden>
+      <div class="respawn-panel">
+        <header class="respawn-heading"><div><h2 id="respawn-title">选择复活点</h2><p id="spectate"></p></div>
+          <strong id="respawn-count" aria-label="复活倒计时"></strong></header>
+        <div class="respawn-maps">
+          <figure><figcaption>一楼</figcaption><canvas id="spawn-map-1" width="310" height="282" aria-label="一楼队员、装置与复活点"></canvas></figure>
+          <figure><figcaption>二楼</figcaption><canvas id="spawn-map-2" width="310" height="282" aria-label="二楼队员、装置与复活点"></canvas></figure>
+        </div>
+        <div class="map-legend"><span class="blue">蓝色 · 进攻</span><span class="rust">橙色 · 防守</span><span>× 上次倒地点</span><span><i class="medical-cross" aria-hidden="true"></i> 医疗包</span></div>
+        <div id="spawn-choices" aria-label="两个复活点">
+          <button data-spawn="0" aria-pressed="true"><kbd>1</kbd> <span></span></button>
+          <button data-spawn="1" aria-pressed="false"><kbd>2</kbd> <span></span></button>
+        </div>
+        <p class="spawn-note">点击地图上的编号，或按 1 选一楼、2 选二楼。</p>
+      </div>
+    </section>
+
     <section id="scoreboard" aria-labelledby="score-title" hidden>
-      <div class="score-heading"><h2 id="score-title">战绩榜</h2><span><kbd>Tab</kbd> 松开关闭</span></div>
+      <div class="score-heading"><h2 id="score-title">战绩榜</h2><span id="score-hint"><kbd>Tab</kbd> 松开关闭</span></div>
       <div class="score-teams">
         <table>
           <caption class="blue">进攻方</caption>
@@ -81,7 +102,7 @@
       </div>
     </section>
 
-    <section id="overlay" class="overlay" hidden>
+    <section id="overlay" class="overlay" aria-labelledby="panel-title" hidden>
       <div class="panel">
         <p class="eyebrow">恒屿中心 <b>／</b> 5V5 拆弹</p>
         <h2 id="panel-title"></h2><p id="panel-detail"></p>
@@ -90,8 +111,9 @@
           <label>音量 <input id="volume" type="range" min="0" max="100" value="65"></label>
           <label>鼠标灵敏度 <input id="sensitivity" type="range" min="35" max="165" value="100"></label>
         </div>
+        <div id="result-scores"></div>
         <div class="panel-actions"><button id="panel-main" class="primary"></button><button id="panel-next" hidden>下一配置</button><button id="panel-menu">返回标题</button></div>
-        <div class="entry-controls"><span><kbd>Shift</kbd> 静步</span><span><kbd>Ctrl</kbd> 蹲伏</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>1 / 2 / 3</kbd> 手枪 / 冲锋枪 / 狙击枪</span><span><kbd>G</kbd> 手雷</span><span><kbd>R</kbd> 换弹</span></div>
+        <div class="entry-controls" id="pause-controls"><span><kbd>Shift</kbd> 加速跑</span><span><kbd>Ctrl</kbd> 蹲伏</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>1 / 2 / 3</kbd> 手枪 / 冲锋枪 / 狙击枪</span><span><kbd>G</kbd> 手雷</span><span><kbd>R</kbd> 换弹</span></div>
       </div>
     </section>
   </main>

@@ -1,8 +1,15 @@
-export const ROUND_TIME = 120;
+export const ROUND_TIME = 150;
 export const DEFUSE_TIME = 5;
 export const UPPER = 4.2;
 export const BOUNDS = { x1: -34, x2: 34, z1: -34, z2: 30 };
-export const ENTRY = { x: 0, y: 0, z: 24 };
+export const ATTACK_SPAWNS = [
+  {name:'西南入口',x:-20,y:0,z:24},
+  {name:'西北连廊',x:-23.2,y:UPPER,z:-23.2},
+];
+export const GUARD_SPAWNS = [
+  {name:'东南大厅',x:8,y:0,z:25.8},
+  {name:'东北连廊',x:8,y:UPPER,z:-31.5},
+];
 export const ROUTES = [
   { id: 'atrium', name: '中庭主梯', x1: -3.4, x2: 3.4, z1: 6, z2: 18, tag: '01' },
   { id: 'west', name: '西办公梯', x1: -31, x2: -26, z1: 4, z2: 16, tag: '02' },
@@ -13,19 +20,23 @@ export const ROUTES = [
 ];
 
 export const VARIANTS = [
-  { id: 'server', name: '北翼机房', call: 'A', bomb: { x: -23, y: UPPER, z: -27 }, closed: 'archive',
-    desc: '机柜挡住长视线，西侧和后勤线比较直接。档案防火梯本轮封闭。',
-    defenders: [[-23,-23],[-17,-26],[-19,-16],[-7,-25],[-13,-7]] },
-  { id: 'archive', name: '东翼档案室', call: 'B', bomb: { x: 21, y: UPPER, z: -27 }, closed: 'freight',
-    desc: '绕货架时留意近距离交火。厂务坡道和东翼楼梯都能接近。后勤线封闭。',
-    defenders: [[20,-23],[25,-29],[16,-17],[10,-28],[15,-6]] },
-  { id: 'meeting', name: '玻璃会议厅', call: 'C', bomb: { x: 18, y: UPPER, z: 12 }, closed: 'atrium',
-    desc: '会议厅朝向中庭，一楼也有守方巡守。主梯封闭，可由两翼转上连桥。',
-    defenders: [[19,10],[23,14],[15,17],[14,1],[20,4,0]] },
+  {id:'server',name:'货运库与会议厅',sites:[
+    {call:'A',name:'东北货运库',x:21,y:0,z:-25.5},
+    {call:'B',name:'玻璃会议厅',x:18,y:UPPER,z:12},
+  ],defenders:[[20,-29],[19,10],[25,-25],[23,14],[17,-20]]},
+  {id:'archive',name:'库房与南走廊',sites:[
+    {call:'A',name:'东北库房',x:24.8,y:0,z:-20.5},
+    {call:'B',name:'东南走廊',x:23.6,y:UPPER,z:22.7},
+  ],defenders:[[24,-23],[20,21],[22.5,-18],[26,24],[18.5,-20]]},
+  {id:'meeting',name:'收发区与休息区',sites:[
+    {call:'A',name:'东翼收发区',x:21.6,y:0,z:-14.5},
+    {call:'B',name:'东南休息区',x:29.3,y:UPPER,z:25.6},
+  ],defenders:[[23,-17],[26.2,22],[19.4,-11.5],[31,24],[23,-20]]},
 ];
 
 export const MEDKIT_POINTS = [
-  [-21,0,8], [23,0,8], [-23,UPPER,-24], [21,UPPER,-24], [17,UPPER,15],
+  [-21,0,8], [23,0,8], [-24.8,0,-10.1], [3.7,0,-14.6], [22,0,-30.8],
+  [-23,UPPER,-24], [21,UPPER,-24], [17,UPPER,15], [-21,UPPER,22], [-4,UPPER,-10.25], [31.5,UPPER,20.5],
 ].map(([x,y,z])=>({x,y,z}));
 
 export const block = (x, z, w, d, h, y = 0, kind = 'wall') => ({ x, z, w, d, h, y, kind });
@@ -101,12 +112,12 @@ export const PROPS = [
   block(21,-22,3,3.5,1.55,0,'shelf'), block(17,-14,1.2,3.1,1.7,0,'shelf'),
   block(2,-28,3.8,1.3,1.7,0,'crate'), block(7,-30,3.1,2,1.45,0,'crate'),
   block(-30,-29,1.4,5.7,2.55,UPPER,'server'), block(-26.5,-29,1.35,5.6,2.55,UPPER,'server'),
-  block(-19.7,-29,1.4,5.7,2.55,UPPER,'server'), block(-29,-22,2.6,1.5,0.85,UPPER,'case'),
+  block(-19.7,-29,1.4,5.7,2.55,UPPER,'server'), block(-24.5,-22,2.6,1.5,0.85,UPPER,'case'),
   block(-21,-13,4.2,2.0,1.25,UPPER,'desk'), block(-18,4,4,2.4,1.28,UPPER,'desk'),
   block(-23.5,9,2.15,4.2,1.28,UPPER,'desk'), block(-17.5,13,2.1,3.4,1.22,UPPER,'desk'),
   block(16.7,-28,1.2,5.6,2.05,UPPER,'shelf'), block(23.6,-29,1.2,4.8,2.05,UPPER,'shelf'),
   block(29.8,-29,1.25,5,2.05,UPPER,'shelf'), block(19.5,-13,3,2,1.26,UPPER,'desk'),
-  block(22,12,3.6,4.1,0.94,UPPER,'table'), block(29,14.9,2.0,0.95,0.9,UPPER,'sofa'),
+  block(22,12,3.6,4.1,0.94,UPPER,'table'), block(24.2,15.6,2.0,0.95,0.9,UPPER,'sofa'),
   block(18,24,4.6,1.35,0.81,UPPER,'sofa'), block(-19,24,3.5,1.35,0.87,UPPER,'sofa'),
   block(0,24,4.0,2.1,0.74,UPPER,'planter'), block(-6.7,-27,2.6,1.7,0.8,UPPER,'planter'),
 ];
@@ -154,11 +165,6 @@ export function surfaces(x,z) {
     return [y];
   }
   return holes.some(r=>inRect(x,z,r)) ? [0] : [0,UPPER];
-}
-
-export function closedGate(variant) {
-  const r = ROUTES.find(route=>route.id===variant.closed);
-  return block((r.x1+r.x2)/2,r.z2-1.38,r.x2-r.x1+.85,.42,3.15,0,'shutter');
 }
 
 export const routePoint = (r, top) => ({x:(r.x1+r.x2)/2,y:top?UPPER:0,z:top?r.z1-.65:r.z2+1.35});

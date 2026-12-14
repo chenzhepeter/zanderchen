@@ -257,9 +257,12 @@ export function buildTower(scene,renderer){
   }
 
   sign('恒屿中心','疏散大厅  /  HENGYU CENTER',0,6.55,18.55,0,9);
-  sign('机房','A  /  NETWORK ROOM',-20.9,6.55,-18.69,0,4.6);
-  sign('档案室','B  /  ARCHIVE',22.0,6.55,-18.69,0,4.6);
-  sign('玻璃会议厅','C  /  CONFERENCE',18.5,6.6,18.3,0,4.7);
+  sign('东北货运库','LOADING BAY',21,2.8,-33.59,0,4.6);
+  sign('东翼展厅','EAST GALLERY',19.5,2.92,19.17,0,4.6);
+  sign('西翼办公室','WEST OFFICE',-19.5,2.92,19.17,0,4.6);
+  sign('机房','NETWORK ROOM',-20.9,6.55,-18.69,0,4.6);
+  sign('档案室','ARCHIVE',22.0,6.55,-18.69,0,4.6);
+  sign('玻璃会议厅','CONFERENCE',18.5,6.6,18.3,0,4.7);
   sign('北连桥','LEVEL 02  /  NORTH LINK',0,6.6,-11.64,0,4.8);
 
   for(let i=0;i<30;i++){
@@ -274,29 +277,31 @@ export function buildTower(scene,renderer){
     const l=new T.PointLight(0xffffff,0,13,1.65);
     scene.add(l);return l;
   });
-  const blocker=new T.Group();scene.add(blocker);
-  for(let i=0;i<11;i++)detail(blocker,i===9?m.brass:m.anodized,unitBox,0,(i+.5)/11,0,1,.079,.95,true);
-  const shutterLabel=detail(blocker,label('封闭','ROUTE CLOSED','#f07b64'),new T.PlaneGeometry(1,1),0,.63,.49,.64,.19,1);
-  shutterLabel.renderOrder=2;
-  const bomb=new T.Group();scene.add(bomb);
-  detail(bomb,m.trim,unitBox,0,.185,0,.82,.37,.55,true);
-  detail(bomb,m.anodized,unitBox,0,.377,0,.89,.075,.61,true);
-  const alarm=detail(bomb,m.red,unitBox,.19,.424,-.02,.16,.04,.13);
-  detail(bomb,m.led,unitBox,-.16,.422,-.01,.25,.027,.12);
-  const indicator=new T.PointLight(0xf85035,0,5,1.8);bomb.add(indicator);indicator.position.set(0,.58,0);
-  const site=detail(bomb,new T.MeshBasicMaterial({color:0xffaa6c,side:T.DoubleSide,transparent:true,opacity:.60,depthWrite:false}),
-    new T.RingGeometry(1.63,1.70,72),0,.016,0,1,1,1);
-  site.rotation.x=-Math.PI/2;
+  const devices=Array.from({length:2},()=>{
+    const bomb=new T.Group();scene.add(bomb);
+    detail(bomb,m.trim,unitBox,0,.185,0,.82,.37,.55,true);
+    detail(bomb,m.anodized,unitBox,0,.377,0,.89,.075,.61,true);
+    const alarm=detail(bomb,m.red,unitBox,.19,.424,-.02,.16,.04,.13);
+    const display=detail(bomb,m.led,unitBox,-.16,.422,-.01,.25,.027,.12);
+    const indicator=new T.PointLight(0xf85035,0,5,1.8);bomb.add(indicator);indicator.position.set(0,.58,0);
+    const ring=detail(bomb,new T.MeshBasicMaterial({color:0xffaa6c,side:T.DoubleSide,transparent:true,opacity:.60,depthWrite:false}),
+      new T.RingGeometry(1.63,1.70,72),0,.016,0,1,1,1);
+    ring.rotation.x=-Math.PI/2;
+    return {bomb,alarm,display,indicator,ring};
+  });
   let last=null;
   return {
     update(game,camera){
       for(const [pane,mesh] of windows)mesh.visible=!game.brokenGlass.has(pane);
-      const g=game.gate;
-      blocker.position.set(g.x,0,g.z);blocker.scale.set(g.w,g.h,g.d);
-      const b=game.variant.bomb;
-      bomb.position.set(b.x,b.y,b.z);
-      alarm.visible=game.status!=='won'&&Math.sin(game.time*(game.remaining<15?16:7))>-.30;
-      indicator.intensity=alarm.visible?10:0;
+      for(const [i,device] of devices.entries()){
+        const site=game.sites[i];
+        const {bomb,alarm,display,indicator,ring}=device;
+        bomb.position.set(site.x,site.y,site.z);
+        alarm.visible=!site.secured&&Math.sin(game.time*(game.remaining<15?16:7)+i)>-.30;
+        indicator.intensity=alarm.visible?9:0;
+        ring.material.color.setHex(site.secured?0x79dfb3:0xffaa6c);
+        display.material=site.secured?m.green:m.led;
+      }
       if(!last||last.distanceToSquared(camera.position)>6.3){
         last=camera.position.clone();
         const score=f=>(f.x-last.x)**2+(f.z-last.z)**2+(f.y-last.y)**2*2;

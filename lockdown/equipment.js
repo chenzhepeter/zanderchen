@@ -121,7 +121,7 @@ function burst(game,d,world){
     if(a.team===d.owner.team||a.hp<=0)continue;
     const delta=[a.x-o[0],a.y+.62-o[1],a.z-o[2]],len=Math.hypot(...delta);
     if(len>=radius||len<.005||world.ray(game,o,delta.map(v=>v/len),len)<len-.22)continue;
-    world.damage(game,a,Math.round(strength*(1-.76*len/radius)),d.owner,false);
+    world.damage(game,a,Math.round(strength*(1-.76*len/radius)),d.owner);
   }
   game.events.push({type:'blast',key:d.key,x:d.x,y:d.y,z:d.z});
 }

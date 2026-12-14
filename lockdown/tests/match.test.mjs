@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOUNDS, DEFUSE_TIME, ROUND_TIME, ROUTES, UPPER, VARIANTS, routePoint, surfaces } from '../tower.js';
-import { WEAPONS, canDefuse, createMatch, reload, routeBetween, selectWeapon, setOrder, tick } from '../match.js';
+import { RESPAWN_TIME, WEAPONS, canDefuse, createMatch, distance, equip, reload, routeBetween, selectWeapon, setOrder, sideForRound, tick } from '../match.js';
 
 const dt = 1 / 60;
 function elapsed(game, seconds, input) {
   for (let i = 0; i < Math.round(seconds / dt); i++) tick(game, dt, input);
+}
+function place(actor,{x,y,z}) {
+  Object.assign(actor,{x,y,z,vx:0,vz:0});
 }
 function walk(game,target) {
   const p=game.player;
@@ -23,25 +26,30 @@ function walk(game,target) {
 }
 
 for(const variant of VARIANTS){
-  test(variant.name+' has five playable approaches and one physically sealed stair',()=>{
+  test(variant.name+' has two floors of objectives and six open stairs in both directions',()=>{
     for(const stairs of ROUTES){
       const game=createMatch(variant.id);
       assert.equal(game.actors.length,10);
       assert.equal(game.actors.filter(a=>a.team==='unit').length,5);
       assert.equal(game.actors.filter(a=>a.team==='hostile').length,5);
+      assert.deepEqual(game.sites.map(site=>site.y),[0,UPPER]);
       game.actors=[game.player];
-      walk(game,routePoint(stairs,false));
-      if(stairs.id===variant.closed) {
-        game.player.yaw=0;
-        elapsed(game,2,{forward:1});
-        assert.ok(game.player.y<.65&&game.player.z>stairs.z2-1.6);
-        continue;
+      const foot=routePoint(stairs,false),landing=routePoint(stairs,true);
+      walk(game,foot);
+      elapsed(game,.25);
+      game.player.yaw=0;
+      const duration=(foot.z-landing.z)/5.75+.1;
+      elapsed(game,duration,{forward:1});
+      assert.equal(game.player.y,UPPER,stairs.id);
+      elapsed(game,.2);
+      game.player.yaw=Math.PI;
+      elapsed(game,duration+.12,{forward:1});
+      assert.equal(game.player.y,0,stairs.id);
+      for(const site of game.sites){
+        walk(game,site);
+        assert.ok(canDefuse(game,game.player,site));
+        elapsed(game,DEFUSE_TIME+.3,{interact:true});
       }
-      walk(game,routePoint(stairs,true));
-      assert.ok(game.player.y>UPPER-.3);
-      walk(game,variant.bomb);
-      assert.ok(canDefuse(game));
-      elapsed(game,DEFUSE_TIME+.08,{interact:true});
       assert.equal(game.status,'won');
       assert.ok(game.time<ROUND_TIME);
     }
@@ -51,19 +59,76 @@ for(const variant of VARIANTS){
 test('defuse requires five continuous seconds, in range and on the correct floor',()=>{
   assert.equal(DEFUSE_TIME,5);
   const game=createMatch();
+  const [first,second]=game.sites;
   game.actors=[game.player];
-  Object.assign(game.player,game.variant.bomb,{y:0});
+  place(game.player,{...first,y:UPPER});
   elapsed(game,DEFUSE_TIME,{interact:true});
-  assert.equal(game.hold,0);
-  Object.assign(game.player,game.variant.bomb);
+  assert.equal(first.hold,0);
+  place(game.player,first);
   elapsed(game,3,{interact:true});
-  assert.ok(game.hold>2.9);
+  assert.ok(first.hold>2.9);
   tick(game,dt);
-  assert.equal(game.hold,0);
+  assert.equal(first.hold,0);
+  assert.equal(game.events.at(-1).reason,'松开了 E');
   elapsed(game,DEFUSE_TIME-dt,{interact:true});
   assert.equal(game.status,'playing');
   tick(game,dt,{interact:true});
+  assert.ok(first.secured);
+  assert.equal(second.hold,0);
+  assert.equal(game.status,'playing');
+  place(game.player,second);
+  elapsed(game,DEFUSE_TIME,{interact:true});
   assert.equal(game.status,'won');
+});
+
+test('standing still lets the player shoot and throw a grenade during one continuous defuse',()=>{
+  const game=createMatch();
+  const p=game.player,site=game.sites[0];
+  game.actors=[p];
+  place(p,site);
+  elapsed(game,1,{interact:true,fire:true});
+  assert.ok(p.ammo[p.weapon].rounds<WEAPONS[p.weapon].capacity);
+  p.yaw=Math.PI;
+  assert.ok(equip(game,'grenade'));
+  elapsed(game,DEFUSE_TIME-1,{interact:true,fire:true});
+  assert.equal(p.kit.grenade,1);
+  assert.ok(game.events.some(e=>e.type==='shot'));
+  assert.ok(game.events.some(e=>e.type==='blast'&&e.key==='grenade'));
+  assert.ok(!game.events.some(e=>e.type==='defuseInterrupted'));
+  assert.ok(site.secured);
+});
+
+test('walking or jumping interrupts defuse even within the interaction radius',()=>{
+  for(const motion of [{forward:1},{jump:true}]){
+    const game=createMatch();
+    const p=game.player,site=game.sites[0];
+    game.actors=[p];
+    place(p,site);
+    elapsed(game,1,{interact:true});
+    tick(game,dt,{interact:true,...motion});
+    assert.ok(canDefuse(game,p,site));
+    assert.equal(site.hold,0);
+    assert.equal(game.events.at(-1).reason,'移动了');
+    elapsed(game,1.2,{interact:true});
+    assert.ok(site.hold>0);
+  }
+});
+
+test('damage and leaving the device report why defuse progress was interrupted',()=>{
+  const game=createMatch();
+  const p=game.player,site=game.sites[0];
+  game.actors=[p];
+  place(p,site);
+  elapsed(game,1,{interact:true});
+  p.hitAt=game.time;
+  tick(game,dt,{interact:true});
+  assert.equal(game.events.at(-1).reason,'受到攻击');
+  assert.equal(site.hold,0);
+  elapsed(game,.8,{interact:true});
+  p.z+=3.1;
+  tick(game,dt,{interact:true});
+  assert.equal(game.events.at(-1).reason,'离开拆弹范围');
+  assert.equal(site.hold,0);
 });
 
 test('a stairwell fall hurts once, while normal jumps and stair descent are safe',()=>{
@@ -126,13 +191,94 @@ test('eliminating the opposition still leaves the objective and round timer acti
 
 test('a teammate can complete the objective after the player falls',()=>{
   const game=createMatch('meeting');
-  const teammate=game.actors[1];
-  game.actors=[game.player,teammate];
+  const teammates=game.actors.slice(1,3);
+  game.actors=[game.player,...teammates];
   game.player.hp=0;
-  Object.assign(teammate,game.variant.bomb);
+  for(const [i,a] of teammates.entries())place(a,game.sites[i]);
   elapsed(game,DEFUSE_TIME+.05);
   assert.equal(game.status,'won');
-  assert.equal(game.defuser,teammate.id);
+  assert.deepEqual(game.events.filter(e=>e.type==='siteSecured').map(e=>e.actor),teammates);
+});
+
+test('successive rounds swap the player faction while keeping five people per team',()=>{
+  const sides=Array.from({length:4},(_,i)=>sideForRound(i+1));
+  assert.deepEqual(sides,['unit','hostile','unit','hostile']);
+  for(const variant of VARIANTS){
+    for(const round of [1,2,3]){
+      const game=createMatch(variant.id,round);
+      assert.equal(game.round,round);
+      assert.equal(game.player.team,sides[round-1]);
+      assert.equal(game.actors[0],game.player);
+      assert.equal(new Set(game.actors.map(a=>a.id)).size,10);
+      for(const team of sides.slice(0,2)){
+        const squad=game.actors.filter(a=>a.team===team);
+        assert.deepEqual(squad.map(a=>a.slot).sort(),[0,1,2,3,4]);
+      }
+      assert.ok(game.sites.every(site=>routeBetween(game,game.player,site).length));
+    }
+  }
+});
+
+test('a player defending the bomb wins the countdown and cannot defuse it',()=>{
+  const game=createMatch('archive',2);
+  game.actors=[game.player];
+  place(game.player,game.sites[0]);
+  assert.equal(canDefuse(game),false);
+  elapsed(game,DEFUSE_TIME+.1,{interact:true});
+  assert.ok(game.sites.every(site=>site.hold===0));
+  assert.equal(game.status,'playing');
+  setOrder(game,'defuse');
+  assert.equal(game.order,'advance');
+  setOrder(game,'protect');
+  assert.equal(game.order,'protect');
+  game.time=ROUND_TIME-dt;
+  tick(game,dt);
+  assert.equal(game.status,'won');
+  assert.equal(game.winner,'hostile');
+});
+
+test('AI attackers can complete a defuse when the player is on defense',()=>{
+  const game=createMatch('meeting',2);
+  const attackers=game.actors.filter(a=>a.team==='unit').slice(0,2);
+  game.actors=[game.player,...attackers];
+  for(const [i,a] of attackers.entries())place(a,game.sites[i]);
+  elapsed(game,DEFUSE_TIME-dt);
+  assert.equal(game.status,'playing');
+  assert.deepEqual(game.sites.map(site=>site.defuser),attackers.map(a=>a.id));
+  tick(game,dt);
+  assert.equal(game.status,'lost');
+  assert.equal(game.winner,'unit');
+});
+
+test('a defending player records an attacking killer and follows the defending respawn timer',()=>{
+  const game=createMatch('server',2);
+  const player=game.player, attacker=game.actors.find(a=>a.team==='unit');
+  game.actors=[player,attacker];
+  Object.assign(player,{x:0,y:0,z:24,hp:1});
+  Object.assign(attacker,{x:0,y:0,z:21.1,target:player,thinkAt:Infinity,readyAt:0});
+  tick(game,dt);
+  assert.equal(player.hp,0);
+  assert.equal(player.killer,attacker);
+  assert.equal(player.respawnAt,game.time+RESPAWN_TIME.hostile);
+  attacker.next=Infinity;
+  elapsed(game,RESPAWN_TIME.hostile-dt);
+  assert.equal(player.hp,0);
+  tick(game,dt);
+  assert.equal(player.hp,100);
+  assert.equal(player.killer,null);
+});
+
+test('sprinting moves faster, makes louder footsteps, and respects crouching',()=>{
+  const walk=createMatch(),run=createMatch(),crouch=createMatch();
+  for(const game of [walk,run,crouch])game.actors=[game.player];
+  elapsed(walk,.64,{forward:1});
+  elapsed(run,.64,{forward:1,sprint:true});
+  elapsed(crouch,.64,{forward:1,sprint:true,crouch:true});
+  assert.ok(run.player.z<walk.player.z-1);
+  assert.ok(crouch.player.z>walk.player.z);
+  assert.ok(run.events.some(e=>e.type==='step'&&e.sprint&&!e.soft));
+  assert.ok(crouch.events.some(e=>e.type==='step'&&!e.sprint&&e.soft));
+  assert.equal(run.lastNoise.sprint,true);
 });
 
 test('team bots advance across the tower, exchange fire and accept a squad order',()=>{
@@ -146,18 +292,27 @@ test('team bots advance across the tower, exchange fire and accept a squad order
   assert.ok(game.player.x>=BOUNDS.x1&&game.player.x<=BOUNDS.x2);
 });
 
-test('each layout lets all four allies reach the upper floor and both teams use cover',()=>{
+test('each layout splits teammates between the two targets and both teams use cover',()=>{
   for(const variant of VARIANTS){
-    const game=createMatch(variant.id), upstairs=new Set(), cover=new Set();
+    const approach=createMatch(variant.id),reached=new Set();
+    approach.actors=approach.actors.filter(a=>a.team==='unit');
+    for(let i=0;i<45*30&&reached.size<2;i++){
+      tick(approach,1/30);
+      for(const a of approach.actors.slice(1)){
+        const site=approach.sites.find(s=>s.call===a.siteCall);
+        if(a.y===site.y&&distance(a,site)<6)reached.add(site.call);
+      }
+      approach.events.length=0;
+    }
+    assert.equal(reached.size,2,variant.name);
+    const game=createMatch(variant.id),cover=new Set();
     for(let i=0;i<90*30;i++){
       tick(game,1/30);
       for(const a of game.actors.slice(1)){
-        if(a.team==='unit'&&a.y>3.95)upstairs.add(a.id);
         if(a.plan?.cover&&a.plan.peek)cover.add(a.team);
       }
       game.events.length=0;
     }
-    assert.equal(upstairs.size,4,variant.name);
     assert.equal(cover.size,2,variant.name);
   }
 });
