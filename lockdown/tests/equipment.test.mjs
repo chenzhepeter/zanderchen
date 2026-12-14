@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DOORWAYS } from '../tower.js';
+import { DOORWAYS, SOLIDS, UPPER, VARIANTS } from '../tower.js';
 import { throughSmoke } from '../equipment.js';
-import { RESPAWN_TIME, WEAPONS, alive, createMatch, distance, equip, rayWorld, routeBetween, selectWeapon, setOrder, tick } from '../match.js';
+import { GUARD_SPAWN_DISTANCE, RESPAWN_TIME, WEAPONS, alive, createMatch, distance, equip, rayWorld, routeBetween, selectWeapon, setOrder, tick } from '../match.js';
 
 const dt=1/60;
 function advance(game,seconds,input){
   for(let i=0;i<Math.round(seconds/dt);i++)tick(game,dt,input);
 }
-function fixture(primary=0){
-  const game=createMatch('server',primary);
+function fixture(){
+  const game=createMatch();
   const attacker=game.player, opponent=game.actors[5];
   Object.assign(opponent,{x:0,y:0,z:21.1,next:Infinity,thinkAt:Infinity,checkKitAt:Infinity,target:null});
   opponent.post={x:opponent.x,y:opponent.y,z:opponent.z};
@@ -17,20 +17,36 @@ function fixture(primary=0){
   return {game,attacker,opponent};
 }
 
-test('a defeated guard revives exactly five seconds later, outside the immediate bomb site',()=>{
-  const {game,attacker,opponent}=fixture(2);
+test('a defeated guard revives after eight seconds, at least twelve meters from the bomb',()=>{
+  const {game,attacker,opponent}=fixture();
   opponent.hp=1;
   tick(game,dt,{fire:true,aim:true});
   assert.equal(opponent.hp,0);
-  assert.equal(opponent.respawnAt,game.time+RESPAWN_TIME);
+  assert.equal(opponent.respawnAt,game.time+8);
   assert.equal(attacker.killCount,1);
-  advance(game,RESPAWN_TIME-dt);
+  assert.equal(attacker.damageDealt,1);
+  advance(game,RESPAWN_TIME.hostile-dt);
   assert.equal(opponent.hp,0);
   tick(game,dt);
   assert.equal(opponent.hp,100);
   assert.equal(opponent.life,1);
-  assert.ok(Math.hypot(opponent.x-game.variant.bomb.x,opponent.z-game.variant.bomb.z)>7);
+  assert.ok(Math.hypot(opponent.x-game.variant.bomb.x,opponent.z-game.variant.bomb.z)>=GUARD_SPAWN_DISTANCE);
   assert.ok(opponent.shieldUntil>game.time);
+});
+
+test('all defensive layouts can respawn five guards away from each other and the bomb',()=>{
+  for(const variant of VARIANTS){
+    const game=createMatch(variant.id);
+    const guards=game.actors.filter(a=>a.team==='hostile');
+    for(const a of guards)Object.assign(a,{hp:0,respawnAt:0});
+    tick(game,dt);
+    for(const a of guards){
+      assert.equal(a.life,1,variant.id);
+      assert.ok(Math.hypot(a.x-variant.bomb.x,a.z-variant.bomb.z)>=GUARD_SPAWN_DISTANCE,variant.id);
+      assert.ok(guards.every(b=>b===a||distance(a,b)>1.1),variant.id);
+      assert.ok(routeBetween(game,a,variant.bomb).length,variant.id);
+    }
+  }
 });
 
 test('team wipe does not cut off the five-second player respawn and equipment refresh',()=>{
@@ -43,7 +59,8 @@ test('team wipe does not cut off the five-second player respawn and equipment re
   assert.equal(attacker.killer,opponent);
   assert.equal(game.status,'playing');
   opponent.next=Infinity;
-  advance(game,RESPAWN_TIME-dt);
+  assert.equal(attacker.respawnAt,game.time+5);
+  advance(game,RESPAWN_TIME.unit-dt);
   assert.equal(attacker.hp,0);
   tick(game,dt);
   assert.equal(attacker.hp,100);
@@ -53,17 +70,17 @@ test('team wipe does not cut off the five-second player respawn and equipment re
   assert.ok(game.actors.some(a=>a.team==='unit'&&alive(a)));
 });
 
-test('each bot has its own equipment and a selected sniper keeps its sidearm',()=>{
-  const game=createMatch('archive',2);
+test('the player starts with a submachine gun and can select all three weapons',()=>{
+  const game=createMatch('archive');
   const p=game.player;
-  assert.equal(p.weapon,2);
+  assert.equal(p.weapon,0);
   assert.equal(p.ammo[2].rounds,WEAPONS[2].capacity);
-  selectWeapon(game,0);
+  selectWeapon(game,2);
   assert.equal(p.weapon,2);
   selectWeapon(game,1);
   assert.equal(p.weapon,1);
-  selectWeapon(game,2);
-  assert.equal(p.weapon,2);
+  selectWeapon(game,0);
+  assert.equal(p.weapon,0);
   const soldiers=game.actors.slice(1);
   assert.ok(soldiers.some(a=>a.weapon===2));
   assert.ok(soldiers.some(a=>a.weapon===0));
@@ -71,6 +88,36 @@ test('each bot has its own equipment and a selected sniper keeps its sidearm',()
   const [a,b]=soldiers;
   a.kit.smoke=0;
   assert.ok(b.kit.smoke>0);
+});
+
+test('a live round penetrates and shatters an indoor pane only once',()=>{
+  const {game,attacker,opponent}=fixture();
+  const pane=SOLIDS.find(b=>b.kind==='glass'&&b.x===13&&b.z>15&&b.z<17);
+  Object.assign(attacker,{x:11.7,y:UPPER,z:pane.z,yaw:Math.PI/2,pitch:-.12});
+  Object.assign(opponent,{x:15.3,y:UPPER,z:pane.z});
+  opponent.post={x:opponent.x,y:opponent.y,z:opponent.z};
+  tick(game,dt,{fire:true});
+  const impacts=game.events.filter(e=>e.type==='glassBreak');
+  assert.equal(impacts.length,1);
+  assert.equal(impacts[0].pane,pane);
+  assert.ok(game.brokenGlass.has(pane));
+  assert.ok(!game.solids.includes(pane));
+  assert.ok(opponent.hp<100);
+  assert.equal(attacker.damageDealt,100-opponent.hp);
+  advance(game,.25,{fire:true});
+  assert.equal(game.events.filter(e=>e.type==='glassBreak').length,1);
+  assert.ok(!createMatch().brokenGlass.has(pane));
+});
+
+test('a solid frame stops a round before it can shatter the neighboring pane',()=>{
+  const {game,attacker,opponent}=fixture();
+  const frame=SOLIDS.find(b=>b.kind==='frame'&&b.x===13&&b.z>15&&b.z<19&&b.h>3);
+  Object.assign(attacker,{x:11.7,y:UPPER,z:frame.z,yaw:Math.PI/2,pitch:-.12});
+  Object.assign(opponent,{x:16,y:UPPER,z:frame.z});
+  opponent.post={x:opponent.x,y:opponent.y,z:opponent.z};
+  tick(game,dt,{fire:true});
+  assert.equal(opponent.hp,100);
+  assert.equal(game.brokenGlass.size,0);
 });
 
 test('smoke expands to block sight and clears after its lifetime',()=>{

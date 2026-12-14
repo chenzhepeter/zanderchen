@@ -1,5 +1,5 @@
 import { BOUNDS, UPPER, ROUTES, VARIANTS, SOLIDS, SLABS, DEFUSE_TIME } from './tower.js';
-import { WEAPONS, alive, aimVector, canDefuse, clamp, createMatch, distance, equip, nearbyMedkit, rayWorld, reload, selectWeapon, setOrder, tick } from './match.js';
+import { RESPAWN_TIME, WEAPONS, alive, aimVector, canDefuse, clamp, createMatch, distance, equip, nearbyMedkit, rayWorld, reload, selectWeapon, setOrder, tick } from './match.js';
 import { GADGETS, nearestDoor, throughSmoke } from './equipment.js';
 import { buildTower } from './scenery.js';
 import { combatVisuals, play, score, startAudio, volume } from './presentation.js';
@@ -10,6 +10,8 @@ const settingKey='lockdown-settings-v1';
 const defaults={quality:'high',volume:65,sensitivity:100};
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const orders={advance:'小队分路推进',follow:'小队向你集结',hold:'小队就地掩护',defuse:'最近的队友前往拆弹'};
+const weaponKeys=new Map(WEAPONS.map((w,i)=>['Digit'+w.key,i]));
+const gadgetKeys=new Map(Object.entries(GADGETS).map(([id,item])=>[(id==='grenade'?'Key':'Digit')+item.key,id]));
 let settings={...defaults};
 try {
   const saved=JSON.parse(localStorage.getItem(settingKey));
@@ -45,14 +47,14 @@ function boot(){
       }`,
   }));
   lensQuad.frustumCulled=false;lensScene.add(lensQuad);
-  const canvas=$('view'), keys=new Set();
+  const canvas=$('view'), keys=new Set(), scoreboard=$('scoreboard');
   const hudNames=['timer','allies','hostiles','site','distance','objective','crosshair','defuse','defuse-label','progress',
     'health','weapon','rounds','reserve','prompt','spectate','messages','hurt'];
   const ui=Object.fromEntries(hudNames.map(name=>[name,$(name)]));
   const promptKey=ui.prompt.querySelector('kbd'), promptLabel=ui.prompt.querySelector('span');
   const map=createMap($('map'));
   const p3=new T.Vector3(), ray=new T.Vector3(), facing=new T.Vector3();
-  let primary=0, variant=VARIANTS[0], game=createMatch(variant.id,primary), mode='menu', observer=game.player, spectatorId=null;
+  let variant=VARIANTS[0], game=createMatch(variant.id), mode='menu', observer=game.player, spectatorId=null;
   let lock=false,fire=false,aim=false,jump=false,pickup=false,commands=false,mapManual=null,mapBounds=null,lensSize=1;
   let before=performance.now(),budget=0,hitUntil=0,shade=0,messageUntil=0,hudAt=0,mapAt=0,frameIndex=0;
 
@@ -88,7 +90,7 @@ function boot(){
     $('variant-detail').textContent=variant.desc;
     for(const b of $('variants').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.variant===variant.id));
     if(mode==='menu'){
-      game=createMatch(variant.id,primary);
+      game=createMatch(variant.id);
       observer=game.player;combat.reset();
     }
   }
@@ -96,7 +98,7 @@ function boot(){
     ui.messages.textContent=value;messageUntil=game.time+duration;
   }
   function begin(){
-    mode='playing';clear();game=createMatch(variant.id,primary);combat.reset();
+    mode='playing';clear();scoreboard.hidden=true;game=createMatch(variant.id);combat.reset();
     observer=game.player;spectatorId=null;mapManual=null;
     budget=hitUntil=shade=messageUntil=hudAt=mapAt=0;
     $('entry').hidden=true;$('overlay').hidden=true;$('hud').hidden=false;
@@ -108,12 +110,14 @@ function boot(){
   }
   function menu(){
     mode='menu';clear();releaseAim();volume(0);shade=0;ui.hurt.style.opacity=0;
+    scoreboard.hidden=true;
     $('mist').style.opacity=0;$('scope').hidden=true;
     $('overlay').hidden=true;$('hud').hidden=true;$('entry').hidden=false;
     setVariant(variant.id);$('start').focus();
   }
   function panel(type){
     mode=type;clear();releaseAim();volume(0);
+    scoreboard.hidden=true;
     $('overlay').hidden=false;$('settings').hidden=type!=='paused';$('panel-next').hidden=type==='paused';
     if(type==='paused'){
       $('panel-title').textContent='行动暂停';
@@ -174,6 +178,27 @@ function boot(){
     $('map-caption').textContent=ROUTES.find(r=>r.id===variant.closed).name+'封闭';
     map.draw(game,observer,floor);
   }
+  function drawScores(){
+    for(const team of ['unit','hostile']){
+      const rows=game.actors.filter(a=>a.team===team).sort((a,b)=>b.killCount-a.killCount||a.deathCount-b.deathCount||b.damageDealt-a.damageDealt||a.id-b.id);
+      const body=$(team+'-scores');
+      body.replaceChildren(...rows.map(a=>{
+        const row=document.createElement('tr'), name=document.createElement('th');
+        const active=alive(a);
+        row.toggleAttribute('data-player',a===game.player);
+        row.toggleAttribute('data-dead',!active);
+        name.scope='row';
+        name.textContent=a===game.player?'你':(team==='unit'?'进攻 ':'守方 ')+(team==='unit'?a.id:a.id-4);
+        row.append(name);
+        const ratio=(a.killCount/Math.max(1,a.deathCount)).toFixed(2);
+        const status=active?'存活':'复活 '+Math.max(0,Math.ceil(a.respawnAt-game.time))+' 秒';
+        for(const v of [a.killCount,a.deathCount,ratio,a.damageDealt,status]){
+          const cell=document.createElement('td');cell.textContent=v;row.append(cell);
+        }
+        return row;
+      }));
+    }
+  }
   function drawHUD(){
     const p=game.player,isAlive=alive(p),remain=Math.ceil(game.remaining);
     ui.timer.textContent=Math.floor(remain/60).toString().padStart(2,'0')+':'+String(remain%60).padStart(2,'0');
@@ -183,7 +208,8 @@ function boot(){
     ui.site.textContent=variant.call;
     ui.distance.textContent=variant.name+' · 2F · '+Math.ceil(distance(observer,variant.bomb))+'m';
     ui.health.textContent=Math.ceil(p.hp);
-    ui.weapon.textContent=isAlive?(p.reloadAt?'换弹中':(p.weapon===1?'1':'2')+' · '+WEAPONS[p.weapon].name):'观战';
+    const weapon=WEAPONS[p.weapon];
+    ui.weapon.textContent=isAlive?(p.reloadAt?'换弹中':weapon.key+' · '+weapon.name):'观战';
     ui.rounds.textContent=isAlive?p.ammo[p.weapon].rounds:'—';
     ui.reserve.textContent=isAlive?' / '+p.ammo[p.weapon].reserve:'';
     const atBomb=canDefuse(game);
@@ -207,6 +233,7 @@ function boot(){
     $('gadgets').hidden=!isAlive;
     ui.messages.hidden=messageUntil<=game.time;
     ui.crosshair.hidden=!isAlive;
+    if(!scoreboard.hidden)drawScores();
   }
   function waypoint(){
     const v=variant.bomb;
@@ -238,7 +265,7 @@ function boot(){
       if(e.type==='select')aim=false;
       if(e.type==='respawn'&&e.actor===game.player){clear();spectatorId=null;shade=0;message('已复活 · 弹药与道具已补充',2);}
       if(e.type==='down'){
-        if(e.actor===game.player){clear();message('你已倒下，5 秒后复活。',3);}
+        if(e.actor===game.player){clear();message('你已倒下，'+RESPAWN_TIME.unit+' 秒后复活。',3);}
         else if(e.source===game.player)message(e.head?'命中头部 · 对手倒下':'对手倒下',1.3);
       }
       if(e.type==='won'||e.type==='lost'){drawHUD();panel(e.type);}
@@ -317,11 +344,6 @@ function boot(){
   }
 
   for(const b of $('variants').querySelectorAll('button'))b.addEventListener('click',()=>setVariant(b.dataset.variant));
-  for(const b of $('armory').querySelectorAll('button'))b.addEventListener('click',()=>{
-    primary=Number(b.dataset.primary);
-    for(const choice of $('armory').querySelectorAll('button'))choice.setAttribute('aria-pressed',String(choice===b));
-    setVariant(variant.id);
-  });
   $('start').addEventListener('click',begin);
   $('pause').addEventListener('click',()=>panel('paused'));
   $('map-toggle').addEventListener('click',swingMap);
@@ -340,6 +362,12 @@ function boot(){
   document.addEventListener('keydown',e=>{
     if(e.code==='Escape'&&mode==='playing'){panel('paused');return;}
     if(mode!=='playing'||e.metaKey)return;
+    if(e.code==='Tab'){
+      if(e.altKey||e.ctrlKey)return;
+      e.preventDefault();
+      if(!e.repeat){scoreboard.hidden=false;drawScores();}
+      return;
+    }
     if(['Space','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault();
     keys.add(e.code);
     if(e.repeat)return;
@@ -356,11 +384,14 @@ function boot(){
     if(commands&&/^Digit[1-4]$/.test(e.code)){
       setOrder(game,['advance','follow','hold','defuse'][Number(e.code.at(-1))-1]);
       commands=false;$('commands').hidden=true;
-    }else if(e.code==='Digit1'||e.code==='Digit2')selectWeapon(game,e.code==='Digit1'?1:game.player.loadout.primary);
-    else if(!commands&&/^Digit[3-7]$/.test(e.code))equip(game,Object.keys(GADGETS)[Number(e.code.at(-1))-3]);
+    }else if(weaponKeys.has(e.code))selectWeapon(game,weaponKeys.get(e.code));
+    else if(gadgetKeys.has(e.code))equip(game,gadgetKeys.get(e.code));
     events();drawHUD();
   });
-  document.addEventListener('keyup',e=>keys.delete(e.code));
+  document.addEventListener('keyup',e=>{
+    keys.delete(e.code);
+    if(e.code==='Tab')scoreboard.hidden=true;
+  });
   canvas.addEventListener('mousedown',e=>{
     if(mode!=='playing'||!alive(game.player))return;
     if(e.button===0){if(!lock&&!e.altKey)lockAim();fire=true;}
@@ -393,7 +424,7 @@ function boot(){
   });
   setVariant(variant.id);apply();$('start').disabled=false;
   ui.progress.max=DEFUSE_TIME;
-  $('support').textContent='倒下后 5 秒复活。到达装置后连续拆弹 '+DEFUSE_TIME+' 秒。';
+  $('support').textContent='进攻方 '+RESPAWN_TIME.unit+' 秒复活，防守方 '+RESPAWN_TIME.hostile+' 秒复活。长按 E 拆弹 '+DEFUSE_TIME+' 秒。';
   requestAnimationFrame(frame);
 }
 

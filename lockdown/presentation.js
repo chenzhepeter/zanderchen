@@ -16,6 +16,9 @@ const skin=[0xbe9274,0xa77b64,0xd2a286,0x9a6d57].map(color=>surface(color,.79));
 const blue=new T.MeshBasicMaterial({color:0x8be6f4});
 const copper=surface(0xa38659,.45,.65);
 const medShell=surface(0xb7ccbb,.54,.18), medGreen=new T.MeshBasicMaterial({color:0x8ff7cb});
+const shardShape=new T.Shape();
+shardShape.moveTo(0,.55);shardShape.lineTo(-.46,-.32);shardShape.lineTo(.17,-.55);shardShape.lineTo(.47,.24);shardShape.closePath();
+const shardGeometry=new T.ShapeGeometry(shardShape);
 const utilityColors=Object.fromEntries(Object.entries(GADGETS).map(([k,g])=>[k,new T.MeshBasicMaterial({color:g.color})]));
 const spawnRing=new T.RingGeometry(.39,.43,32);
 const guardRing=new T.MeshBasicMaterial({color:0xf4976e,side:T.DoubleSide,transparent:true,opacity:.73,depthWrite:false});
@@ -170,16 +173,36 @@ function braceMesh(e){
 }
 
 export function combatVisuals(scene,camera){
-  const figures=new Map(), rigs=WEAPONS.map((_,i)=>heldGun(camera,i)), fx=[], objects=new Map();
+  const figures=new Map(), rigs=WEAPONS.map((_,i)=>heldGun(camera,i)), fx=[], glassFx=[], objects=new Map();
   const amberTrace=new T.LineBasicMaterial({color:0xffd1a4,transparent:true,opacity:.63});
   const flash=new T.Sprite(new T.SpriteMaterial({map:flareTexture(),color:0xffbd72,depthWrite:false,
     blending:T.AdditiveBlending,transparent:true}));
   flash.visible=false;scene.add(flash);
   const lamp=new T.PointLight(0xffbe78,0,7.5,1.75);scene.add(lamp);
   const cloud=cloudTexture();
+  const shardTransform=new T.Object3D();
   let until=0,recoil=0,phase=0;
 
   function addObject(key,node,dispose){scene.add(node);objects.set(key,{node,dispose});return node;}
+  function burstGlass(game,e){
+    const mat=new T.MeshBasicMaterial({color:0xc2e9f8,side:T.DoubleSide,transparent:true,opacity:.9,depthWrite:false});
+    const shards=new T.InstancedMesh(shardGeometry,mat,30), pane=e.pane, alongX=pane.w>pane.d;
+    const signed=()=>Math.random()*2-1;
+    const particles=Array.from({length:shards.count},(_,i)=>{
+      const scatter=i>9;
+      const x=scatter?pane.x+(alongX?signed()*pane.w*.47:0):e.x+signed()*.12;
+      const y=scatter?pane.y+Math.random()*pane.h:e.y+signed()*.16;
+      const z=scatter?pane.z+(alongX?0:signed()*pane.d*.47):e.z+signed()*.12;
+      const push=(scatter?1.2:3.1)+Math.random()*1.7;
+      return {x,y,z,vx:e.direction[0]*push+signed()*1.3,vy:Math.random()*2.5+.4,vz:e.direction[2]*push+signed()*1.3,
+        spin:signed()*10,tilt:Math.random()*Math.PI,size:(scatter?.072:.026)+Math.random()*(scatter?.13:.055)};
+    });
+    shards.name='glass-shards';shards.frustumCulled=false;
+    scene.add(shards);glassFx.push({shards,particles,born:game.time});
+  }
+  function removeGlassEffect(effect){
+    scene.remove(effect.shards);effect.shards.material.dispose();effect.shards.dispose();
+  }
   function fieldEffects(game){
     const shown=new Set();
     for(const e of game.medkits){
@@ -235,10 +258,12 @@ export function combatVisuals(scene,camera){
     reset(){
       for(const v of figures.values())scene.remove(v.root);figures.clear();
       for(const f of fx){scene.remove(f.line);f.geo.dispose();}fx.length=0;
+      for(const f of glassFx)removeGlassEffect(f);glassFx.length=0;
       for(const o of objects.values()){scene.remove(o.node);o.dispose?.();}objects.clear();
       recoil=0;until=0;
     },
     event(game,e){
+      if(e.type==='glassBreak'){burstGlass(game,e);return;}
       if(e.type==='blast'||e.type==='braceBroken'){
         const large=e.type==='blast', grenade=e.key==='grenade';
         flash.position.set(e.x,e.y+.4,e.z);flash.scale.setScalar(grenade?6.6:large?4.5:1.4);
@@ -264,6 +289,18 @@ export function combatVisuals(scene,camera){
     },
     update(game,dt,active,observer,aim){
       fieldEffects(game);
+      for(let i=glassFx.length-1;i>=0;i--){
+        const effect=glassFx[i],t=game.time-effect.born;
+        if(t>=.92){removeGlassEffect(effect);glassFx.splice(i,1);continue;}
+        effect.shards.material.opacity=.94*Math.min(1,(.92-t)*2.5);
+        for(const [j,p] of effect.particles.entries()){
+          shardTransform.position.set(p.x+p.vx*t,p.y+p.vy*t-4.9*t*t,p.z+p.vz*t);
+          shardTransform.rotation.set(p.tilt+p.spin*t,p.spin*t*.73,p.tilt-p.spin*t*.28);
+          shardTransform.scale.setScalar(p.size);shardTransform.updateMatrix();
+          effect.shards.setMatrixAt(j,shardTransform.matrix);
+        }
+        effect.shards.instanceMatrix.needsUpdate=true;
+      }
       for(const a of game.actors){
         if(a===game.player&&alive(a)){
           const previous=figures.get(a.id);
@@ -431,6 +468,15 @@ export function play(game,event,observer){
   }
   else if(event.type==='fog'&&d<17)knock(2500,.45,.10/(1+d*.17),pan);
   else if(event.type==='decoy'&&d<20)tone(710,.17,.075/(1+d*.18),pan);
+  else if(event.type==='glassBreak'&&d<35){
+    const level=1/(1+d*.09), when=ctx?.currentTime;
+    knock(5650,.20,.34*level,pan,{type:'bandpass'});
+    tone(2750,.16,.095*level,pan,{end:1900});
+    if(when!==undefined){
+      knock(7100,.27,.16*level,pan,{type:'highpass',when:when+.042});
+      tone(4140,.14,.05*level,pan,{end:3000,when:when+.054});
+    }
+  }
   else if(event.type==='braceBroken'&&d<22)knock(2150,.36,.24/(1+d*.2),pan);
   else if(event.type==='respawn'&&event.actor===game.player)tone(450,.27,.095);
   else if(event.type==='medkit')tone(440,.28,.082,0,{end:660,type:'triangle'});

@@ -30,13 +30,10 @@
           <button data-variant="meeting" aria-pressed="false"><kbd>C</kbd> 玻璃会议厅</button>
         </div>
         <p id="variant-detail"></p>
-        <div id="armory" aria-label="选择主武器">
-          <button data-primary="0" aria-pressed="true">冲锋枪</button><button data-primary="2" aria-pressed="false">狙击枪</button>
-        </div>
         <button id="start" class="primary" disabled>进入大厦 <span aria-hidden="true">↗</span></button>
         <p id="support" role="status">正在加载大厦…</p>
       </div>
-      <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 医疗包 / 长按拆弹</span><span><kbd>Q</kbd> 小队指令</span><span><kbd>M</kbd> 地图</span></footer>
+      <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 医疗包 / 长按拆弹</span><span><kbd>Q</kbd> 小队指令</span><span><kbd>M</kbd> 地图</span><span><kbd>Tab</kbd> 战绩</span></footer>
     </section>
 
     <section id="hud" aria-label="对局信息" hidden>
@@ -61,11 +58,27 @@
       </div>
       <div id="spectate" hidden></div>
       <div id="gadgets" aria-label="随身道具">
-        <span><kbd>3</kbd> 手雷 <b id="grenade"></b></span><span><kbd>4</kbd> 烟雾弹 <b id="smoke"></b></span>
+        <span><kbd>G</kbd> 手雷 <b id="grenade"></b></span><span><kbd>4</kbd> 烟雾弹 <b id="smoke"></b></span>
         <span><kbd>5</kbd> 诡雷 <b id="decoy"></b></span><span><kbd>6</kbd> 绊雷 <b id="trip"></b></span><span><kbd>7</kbd> 门档 <b id="wedge"></b></span>
       </div>
       <div class="health"><span class="eyebrow">生命</span><strong id="health">100</strong></div>
       <div class="ammo"><span id="weapon" class="eyebrow"></span><div><strong id="rounds">26</strong><small id="reserve"></small></div></div>
+    </section>
+
+    <section id="scoreboard" aria-labelledby="score-title" hidden>
+      <div class="score-heading"><h2 id="score-title">战绩榜</h2><span><kbd>Tab</kbd> 松开关闭</span></div>
+      <div class="score-teams">
+        <table>
+          <caption class="blue">进攻方</caption>
+          <thead><tr><th scope="col">队员</th><th scope="col">击倒</th><th scope="col">阵亡</th><th scope="col">K/D</th><th scope="col">伤害</th><th scope="col">状态</th></tr></thead>
+          <tbody id="unit-scores"></tbody>
+        </table>
+        <table>
+          <caption class="rust">防守方</caption>
+          <thead><tr><th scope="col">队员</th><th scope="col">击倒</th><th scope="col">阵亡</th><th scope="col">K/D</th><th scope="col">伤害</th><th scope="col">状态</th></tr></thead>
+          <tbody id="hostile-scores"></tbody>
+        </table>
+      </div>
     </section>
 
     <section id="overlay" class="overlay" hidden>
@@ -78,7 +91,7 @@
           <label>鼠标灵敏度 <input id="sensitivity" type="range" min="35" max="165" value="100"></label>
         </div>
         <div class="panel-actions"><button id="panel-main" class="primary"></button><button id="panel-next" hidden>下一配置</button><button id="panel-menu">返回标题</button></div>
-        <div class="entry-controls"><span><kbd>Shift</kbd> 静步</span><span><kbd>Ctrl</kbd> 蹲伏</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>1 / 2</kbd> 手枪 / 主武器</span><span><kbd>R</kbd> 换弹</span></div>
+        <div class="entry-controls"><span><kbd>Shift</kbd> 静步</span><span><kbd>Ctrl</kbd> 蹲伏</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>1 / 2 / 3</kbd> 手枪 / 冲锋枪 / 狙击枪</span><span><kbd>G</kbd> 手雷</span><span><kbd>R</kbd> 换弹</span></div>
       </div>
     </section>
   </main>

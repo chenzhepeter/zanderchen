@@ -3,11 +3,12 @@ import { BOUNDS, ENTRY, UPPER, ROUTES, VARIANTS, SOLIDS, SLAB_SOLIDS, ROUND_TIME
 import { GADGETS, nearestDoor, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
 
 export const WEAPONS = [
-  { name: '战术冲锋枪', capacity: 26, stock: 104, interval: .118, reload: 1.56, body: 34, head: 100 },
-  { name: '备用手枪', capacity: 12, stock: 36, interval: .241, reload: 1.21, body: 28, head: 84 },
-  { name: '精确狙击枪', capacity: 5, stock: 20, interval: 1.05, reload: 2.05, body: 76, head: 100 },
+  { key:'2', name: '战术冲锋枪', capacity: 26, stock: 104, interval: .118, reload: 1.56, body: 34, head: 100 },
+  { key:'1', name: '备用手枪', capacity: 12, stock: 36, interval: .241, reload: 1.21, body: 28, head: 84 },
+  { key:'3', name: '精确狙击枪', capacity: 5, stock: 20, interval: 1.05, reload: 2.05, body: 76, head: 100 },
 ];
-export const RESPAWN_TIME = 5;
+export const RESPAWN_TIME = {unit:5,hostile:8};
+export const GUARD_SPAWN_DISTANCE = 12;
 const FRONT_KITS = [
   {primary:0,grenade:2,smoke:1,decoy:0,trip:0,wedge:0},
   {primary:2,grenade:1,smoke:1,decoy:0,trip:0,wedge:0},
@@ -24,7 +25,7 @@ const GUARD_KITS = [
 const GUARD_REENTRY = {
   server:[[-24,-14],[-16,-17],[-8,-27],[-19,-8.5],[-22,-3]],
   archive:[[20,-14],[19,-9],[7,-28],[14.6,-13],[29,-16]],
-  meeting:[[17,23],[27,24],[10.9,4],[19,-4],[26,2]],
+  meeting:[[18,26],[27,24],[5,3.8],[19,-4],[28,1.3]],
 };
 const RADIUS = .33;
 const ATTACK_RANGE = 26;
@@ -59,16 +60,19 @@ function rayBox(o,d,b) {
   return enter;
 }
 
-export function rayWorld(game,o,d,limit) {
+export function rayWorld(game,o,d,limit,throughGlass=false) {
   let result=limit;
-  for(const b of game.rays) result=Math.min(result,rayBox(o,d,b));
+  for(const b of game.rays){
+    if(throughGlass&&b.kind==='glass')continue;
+    result=Math.min(result,rayBox(o,d,b));
+  }
   return result;
 }
 
-function clearLine(game,o,end,smoke=true) {
+function clearLine(game,o,end,{smoke=true,throughGlass=true}={}) {
   const d=end.map((v,i)=>v-o[i]);
   const len=Math.hypot(...d);
-  return len<.07 || ((!smoke||!throughSmoke(game,o,end))&&rayWorld(game,o,d.map(v=>v/len),len)>=len-.09);
+  return len<.07 || ((!smoke||!throughSmoke(game,o,end))&&rayWorld(game,o,d.map(v=>v/len),len,throughGlass)>=len-.09);
 }
 
 const visible=(game,a,b)=>clearLine(game,eye(a),[b.x,b.y+(b.crouch?1:1.44),b.z]);
@@ -216,20 +220,20 @@ function person(id,team,p,loadout) {
     stride:0,approach:0,route:null,nextStep:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
     home:p,loadout,kit:{...loadout},weapon:loadout.primary,ammo:ammunition(),
     reloadAt:0,equipAt:0,checkKitAt:3+id*.43,actionUntil:0,action:null,
-    respawnAt:Infinity,shieldUntil:0,life:0,killCount:0,deathCount:0,
+    respawnAt:Infinity,shieldUntil:0,life:0,killCount:0,deathCount:0,damageDealt:0,
   };
 }
 
-export function createMatch(variantId='server',primary=0) {
+export function createMatch(variantId='server') {
   const variant=VARIANTS.find(v=>v.id===variantId)||VARIANTS[0];
   const gate=closedGate(variant);
   const game={variant,gate,solids:[...SOLIDS,gate],rays:[...SOLIDS,...SLAB_SOLIDS,...STEPS,gate],
     time:0,remaining:ROUND_TIME,status:'playing',endReason:'',events:[],hold:0,defuser:null,
     order:'advance',orderSpot:null,seed:913+VARIANTS.indexOf(variant)*137,lastNoise:null,beepAt:0,actors:[],
-    devices:[],smokes:[],wedges:[],nextObject:1,
+    devices:[],smokes:[],wedges:[],brokenGlass:new Set(),nextObject:1,
     medkits:MEDKIT_POINTS.map((point,id)=>({...point,id,used:false}))};
   game.nav=makeNavigation(game);
-  const player=Object.assign(person(0,'unit',ENTRY,{primary:primary===2?2:0,grenade:2,smoke:2,decoy:1,trip:1,wedge:1}),{
+  const player=Object.assign(person(0,'unit',ENTRY,{primary:0,grenade:2,smoke:2,decoy:1,trip:1,wedge:1}),{
     recoil:0,vx:0,vz:0,vy:0,grounded:true,body:1.7,fallFrom:0,killer:null,
   });
   game.player=player;
@@ -283,12 +287,14 @@ function finish(game,status,reason) {
 
 function damage(game,a,amt,source,head) {
   if(!alive(a)||a.shieldUntil>game.time)return;
-  a.hp=Math.max(0,a.hp-amt);a.hitAt=game.time;
+  const dealt=Math.min(a.hp,amt);
+  a.hp-=dealt;a.hitAt=game.time;
+  if(source&&source.team!==a.team)source.damageDealt+=dealt;
   if(source&&a!==game.player)a.contact={x:source.x,y:source.y,z:source.z,crouch:source.crouch,id:source.id,until:game.time+1.9};
   if(a===game.player)game.events.push({type:'hurt',source});
   if(a.hp===0){
     a.fallAt=game.time;
-    a.respawnAt=game.time+RESPAWN_TIME;
+    a.respawnAt=game.time+RESPAWN_TIME[a.team];
     a.deathCount++;
     if(source)source.killCount++;
     if(a===game.player)a.killer=source?.team==='hostile'?source:null;
@@ -298,22 +304,38 @@ function damage(game,a,amt,source,head) {
 
 function reentry(game,a) {
   if(a.team==='unit')return fixPoint(game,a.home);
+  const bomb=game.variant.bomb,target=nearestNode(game,bomb);
+  if(!target)return null;
+  const costs=field(game,target);
+  const neighbors=game.actors.filter(alive);
   const choices=GUARD_REENTRY[game.variant.id];
-  let best=a.home,score=-Infinity;
+  let best=null,score=-Infinity;
+  function consider(point,index,node){
+    const fromBomb=Math.hypot(point.x-bomb.x,point.z-bomb.z);
+    if(fromBomb<GUARD_SPAWN_DISTANCE||Math.abs(point.y-UPPER)>.03)return;
+    if(!node){
+      if(supported(point.x,point.z,UPPER,.015)<UPPER-.03||blocked(game,point.x,UPPER,point.z,.42,1.7))return;
+      node=nearestNode(game,point);
+    }
+    if(!node||costs[node.id]<0||neighbors.some(other=>distance(other,point)<1.35))return;
+    let enemyDist=26;
+    for(const foe of neighbors)if(foe.team!==a.team)enemyDist=Math.min(enemyDist,distance(foe,point));
+    const rank=Math.min(enemyDist,18)-index*.4-Math.abs(fromBomb-16)*.19;
+    if(rank>score){best=point;score=rank;}
+  }
   for(let i=0;i<choices.length;i++){
     const [x,z]=choices[(i+a.id+a.life)%choices.length];
-    const point={x,y:UPPER,z};
-    if(supported(x,z,UPPER,.015)<UPPER-.03||blocked(game,x,UPPER,z,.42,1.7))continue;
-    let enemyDist=28;
-    for(const foe of game.actors) if(foe.team!==a.team&&alive(foe)) enemyDist=Math.min(enemyDist,distance(foe,point));
-    const rank=Math.min(enemyDist,13)-i*.4;
-    if(rank>score){best=point;score=rank;}
+    consider({x,y:UPPER,z},i);
+  }
+  if(!best){
+    for(const n of game.nav.nodes)consider({x:n.x,y:n.y,z:n.z},0,n);
   }
   return best;
 }
 
 function respawn(game,a) {
   const p=reentry(game,a);
+  if(!p)return;
   Object.assign(a,p,{
     hp:100,life:a.life+1,yaw:a.team==='unit'?0:Math.atan2(game.variant.bomb.x-p.x,p.z-game.variant.bomb.z),pitch:0,
     crouch:false,fallAt:Infinity,respawnAt:Infinity,shieldUntil:game.time+1.12,reloadAt:0,
@@ -327,7 +349,7 @@ function respawn(game,a) {
 }
 
 function rebuild(game){
-  game.solids=[...SOLIDS,game.gate,...game.wedges];
+  game.solids=[...SOLIDS.filter(b=>!game.brokenGlass.has(b)),game.gate,...game.wedges];
   game.rays=[...game.solids,...SLAB_SOLIDS,...STEPS];
   game.nav=makeNavigation(game);
 }
@@ -344,7 +366,6 @@ export function equip(game,key){
 export function selectWeapon(game,index) {
   if(game.status!=='playing'||!alive(game.player)||!WEAPONS[index])return;
   const p=game.player;
-  if(index!==p.loadout.primary&&index!==1)return;
   if(index===p.weapon)return;
   p.weapon=index;p.reloadAt=0;p.next=game.time+.21;p.recoil=0;
   game.events.push({type:'select'});
@@ -366,7 +387,7 @@ function loadMagazine(game,a){
 
 function shot(game,a,d,base,critical) {
   const from=eye(a);
-  let n=rayWorld(game,from,d,63), target=null, head=false;
+  let n=rayWorld(game,from,d,63,true), target=null, head=false;
   for(const b of game.actors) {
     if(!alive(b)||a.team===b.team)continue;
     const high=b.crouch?1.15:1.65;
@@ -374,6 +395,19 @@ function shot(game,a,d,base,critical) {
     const torso=rayBox(from,d,block(b.x,b.z,.66,.58,high-.21,b.y+.13));
     if(Math.min(h,torso)>=n)continue;
     n=Math.min(h,torso);target=b;head=h<=torso;
+  }
+  const impacts=[];
+  for(const pane of game.solids){
+    if(pane.kind!=='glass')continue;
+    const at=rayBox(from,d,pane);
+    if(at<n)impacts.push({pane,at});
+  }
+  if(impacts.length){
+    for(const {pane,at} of impacts.sort((a,b)=>a.at-b.at)){
+      game.brokenGlass.add(pane);
+      game.events.push({type:'glassBreak',pane,direction:d,x:from[0]+d[0]*at,y:from[1]+d[1]*at,z:from[2]+d[2]*at});
+    }
+    rebuild(game);
   }
   if(target)damage(game,target,head?critical:base,a,head);
   else for(const brace of game.wedges) {
@@ -559,7 +593,7 @@ function combatPlan(game,a,threat,partners){
     if(travel<0||travel>8||Math.abs(a.y-n.y)>.42||distance(a,n)>5.8)continue;
     const d=distance(n,threat);
     if(d<Math.min(3.2,range*.73)||d>ATTACK_RANGE)continue;
-    const covered=!clearLine(game,front,[n.x,n.y+.98,n.z],false);
+    const covered=!clearLine(game,front,[n.x,n.y+.98,n.z],{smoke:false});
     const direct=clearLine(game,front,[n.x,n.y+1.56,n.z]);
     if(!covered&&!direct)continue;
     const peek=direct?n:n.links.map(id=>game.nav.nodes[id]).find(p=>Math.abs(n.y-p.y)<.44
@@ -643,7 +677,8 @@ function updateBot(game,a,dt) {
 
 export function canDefuse(game,a=game.player) {
   const bomb=game.variant.bomb;
-  return alive(a)&&sameFloor(a,bomb)&&distance(a,bomb)<2.05&&clearLine(game,eye(a),[bomb.x,bomb.y+.55,bomb.z],false);
+  return alive(a)&&sameFloor(a,bomb)&&distance(a,bomb)<2.05
+    &&clearLine(game,eye(a),[bomb.x,bomb.y+.55,bomb.z],{smoke:false,throughGlass:false});
 }
 
 export function nearbyMedkit(game) {

@@ -1,7 +1,7 @@
 import { DOORWAYS } from './tower.js';
 
 export const GADGETS = {
-  grenade: { key: '3', name: '手雷', color: 0xeac387 },
+  grenade: { key: 'G', name: '手雷', color: 0xeac387 },
   smoke: { key: '4', name: '烟雾弹', color: 0xa9ced7 },
   decoy: { key: '5', name: '诡雷', color: 0xf2a778 },
   trip: { key: '6', name: '绊雷', color: 0xe97769 },

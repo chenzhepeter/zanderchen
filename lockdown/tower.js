@@ -40,8 +40,23 @@ function partition(axis, fixed, min, max, openings, y, kind = 'wall') {
   const add = (start, end, low, h) => {
     if (end - start < 0.05) return;
     const length = end - start, mid = (start + end) / 2;
-    const args = axis === 'x' ? [fixed, mid, 0.28, length] : [mid, fixed, length, 0.28];
-    walls.push(block(...args, h, low, kind));
+    const section = (pos,len,thickness,height,bottom,material) => {
+      const dims=axis==='x'?[fixed,pos,thickness,len]:[pos,fixed,len,thickness];
+      walls.push(block(...dims,height,bottom,material));
+    };
+    if(kind!=='glass'){
+      section(mid,length,.28,h,low,kind);
+      return;
+    }
+    const cells=Math.ceil(length/2.2), span=length/cells, frame=.08;
+    section(mid,length,.14,frame,low,'frame');
+    section(mid,length,.14,frame,low+h-frame,'frame');
+    for(let i=0;i<cells;i++){
+      const offset=start+i*span;
+      section(offset+span*.5,span-frame,.055,h-frame*2,low+frame,'glass');
+      section(offset,frame,.14,h,low,'frame');
+    }
+    section(end,frame,.14,h,low,'frame');
   };
   for (const [start, end] of openings) {
     add(last, start, y, 3.85);

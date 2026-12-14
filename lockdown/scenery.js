@@ -87,7 +87,7 @@ export function buildTower(scene,renderer){
   Object.assign(sun.shadow.camera,{left:-27,right:27,top:27,bottom:-27,near:.5,far:72});
   sun.shadow.normalBias=.026;sun.shadow.bias=-.00016;
   scene.add(sun,sun.target);
-  const group=new Map(), fixtures=[];
+  const group=new Map(), fixtures=[], windows=new Map();
   const box=(mat,x,y,z,w,h,d)=>{
     if(!group.has(mat))group.set(mat,[]);
     group.get(mat).push([x,y,z,w,h,d]);
@@ -230,10 +230,9 @@ export function buildTower(scene,renderer){
       const long=w>d,l=long?w:d;
       for(let t=-l/2+.1;t<l/2;t+=2.0)box(m.anodized,x+(long?t:0),y+h/2,z+(long?0:t),.065,h,.065);
     }else if(kind==='glass'){
-      box(m.glass,x,y+h/2,z,w,h,d);
-      for(const yy of [y+.08,y+h-.06])box(m.anodized,x,yy,z,w+.05,.1,d+.05);
-      const long=w>d,l=long?w:d;
-      for(let t=-l/2+.05;t<l/2;t+=1.8)box(m.anodized,x+(long?t:0),y+h/2,z+(long?0:t),.078,h,.078);
+      windows.set(b,detail(scene,m.glass,unitBox,x,y+h/2,z,w,h,d));
+    }else if(kind==='frame'){
+      box(m.anodized,x,y+h/2,z,w,h,d);
     }else if(kind==='wall'){
       if(Math.abs(x)===34||z===30||z===-34)continue;
       box(h>3?m.oak:m.concrete,x,y+h/2,z,w,h,d);
@@ -291,6 +290,7 @@ export function buildTower(scene,renderer){
   let last=null;
   return {
     update(game,camera){
+      for(const [pane,mesh] of windows)mesh.visible=!game.brokenGlass.has(pane);
       const g=game.gate;
       blocker.position.set(g.x,0,g.z);blocker.scale.set(g.w,g.h,g.d);
       const b=game.variant.bomb;
