@@ -19,13 +19,19 @@
     <div id="scope" aria-hidden="true" hidden><i></i></div>
 
     <section id="entry">
-      <header class="mast"><a href="../index.html">← 返回游戏库</a><span>恒屿中心 <i></i> 桌面键鼠</span></header>
+      <header class="mast">
+        <a href="../index.html">← 返回游戏库</a>
+        <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
+          <b>V2.3.1</b> 更新记录
+          <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
+        </button>
+      </header>
       <div class="brief">
-        <p class="eyebrow">恒屿中心 <b>／</b> 5V5 拆弹</p>
+        <p class="eyebrow">恒屿中心 <b>／</b> 5V5 拆弹 <b>／</b> 桌面键鼠</p>
         <h1>封楼倒计时</h1>
-        <p class="intro">150 秒一局。一楼和二楼各有一处装置，六条楼梯和坡道全部开放。每局结束后交换阵营。</p>
+        <p class="intro">3 分钟内拆除两处装置，或守住其中一处。<br>六条路线连通两层，回合结束后交换阵营。</p>
         <p id="entry-objectives"></p>
-        <p id="entry-spawn-label">默认复活点</p>
+        <p id="entry-spawn-label">阵亡后默认复活点</p>
         <div id="entry-spawn-choices" role="group" aria-labelledby="entry-spawn-label">
           <button type="button" data-spawn="0" aria-pressed="true"><span>一楼</span></button>
           <button type="button" data-spawn="1" aria-pressed="false"><span>二楼</span></button>
@@ -36,19 +42,73 @@
       <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>Shift</kbd> 加速跑</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 医疗包 / 长按拆弹</span><span><kbd>Q</kbd> 小队指令</span><span><kbd>M</kbd> 地图</span><span><kbd>Tab</kbd> 战绩</span></footer>
     </section>
 
+    <dialog id="versions" aria-labelledby="versions-title">
+      <header>
+        <div><p class="eyebrow">封楼倒计时 <b>／</b> 恒屿中心</p><h2 id="versions-title">更新记录</h2></div>
+        <form method="dialog"><button aria-label="关闭更新记录" autofocus>×</button></form>
+      </header>
+      <div class="version-log">
+        <p class="release-date"><time datetime="2026-12-15">2026.12.15</time> · 联合更新</p>
+        <section>
+          <h3><b>V2.3.1</b> 门柱显示与回合时长 <small>当前版本</small></h3>
+          <ul>
+            <li>降低门柱面板亮度，减少移动时的闪烁。最后 30 秒，门框灯带平滑变为琥珀色。</li>
+            <li>放大左上角的实时帧率数字。每局时限从 2 分 30 秒延长至 3 分钟。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.3</b> 角色动作与空间音效</h3>
+          <ul>
+            <li>两队换上不同服装。跑动、蹲起和上楼时，角色的身体和脚步会随地形调整。</li>
+            <li>重做第一人称手部动作，冲刺、停步、落地和瞄准之间过渡更自然。</li>
+            <li>附近队员的脚步声随方位、距离、楼层和地面材质变化。小地图旁新增实时帧率。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.2</b> 大厦光影与环境</h3>
+          <ul>
+            <li>为中庭、办公区和连桥增加间接光与接触阴影，细化石材、木饰面和地毯。</li>
+            <li>增加大厦内外的环境细节和倒计时应急照明。烟幕消散与视线遮挡同步。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.1</b> 操作与性能</h3>
+          <ul>
+            <li>玻璃破碎和门档变化只更新附近路线。合并重复模型，减少每帧绘制次数。</li>
+            <li>修复玩家复活打断队友拆弹、鼠标快速点击丢失和重新锁定时误触的问题。</li>
+          </ul>
+        </section>
+        <details>
+          <summary>更早的更新</summary>
+          <p><time datetime="2026-12-14">2026.12.14</time> 双层装置、攻守轮换、分层复活、医疗包、战绩榜和可破碎玻璃。</p>
+          <p><time datetime="2026-12-13">2026.12.13</time> 恒屿中心开放，加入 5v5 拆弹、队友指令、观战和多路线寻路。</p>
+        </details>
+      </div>
+    </dialog>
+
     <section id="hud" aria-label="对局信息" hidden>
       <div id="minimap">
-        <div class="map-head"><span id="map-floor">1F</span><button id="map-switch" aria-label="切换地图楼层"><kbd>F</kbd></button><button id="map-toggle" aria-label="展开地图"><kbd>M</kbd></button></div>
+        <div class="map-head">
+          <span class="framerate"><b id="fps">—</b> FPS</span>
+          <span id="map-floor">1F</span>
+          <button id="map-switch" aria-label="切换地图楼层"><kbd>F</kbd></button>
+          <button id="map-toggle" aria-label="展开地图"><kbd>M</kbd></button>
+        </div>
         <canvas id="map" width="280" height="265" aria-label="建筑平面图"></canvas>
         <span id="map-caption"></span>
       </div>
-      <div class="match">
-        <span class="blue" aria-label="进攻方存活人数"><b id="allies">5</b> 进攻</span>
-        <strong id="timer">02:30</strong>
-        <span class="rust" aria-label="守方存活人数">守方 <b id="hostiles">5</b></span>
+      <div class="match-strip">
+        <div class="match">
+          <span class="blue" aria-label="进攻方存活人数"><b id="allies">5</b> 进攻</span>
+          <strong id="timer">03:00</strong>
+          <span class="rust" aria-label="守方存活人数">守方 <b id="hostiles">5</b></span>
+        </div>
+        <div id="site-states" aria-label="两处拆弹点状态">
+          <span><b></b> <em></em></span>
+          <span><b></b> <em></em></span>
+        </div>
       </div>
       <div id="round-role" aria-live="polite"></div>
-      <div id="site-states" aria-label="两处拆弹点状态"><span></span><span></span></div>
       <button id="pause" aria-label="暂停游戏">Ⅱ</button>
       <span id="mouse-hint" hidden>点击画面锁定鼠标</span>
       <div class="objective"><b></b><span></span></div>

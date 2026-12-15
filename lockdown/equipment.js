@@ -43,7 +43,7 @@ export function useEquipment(game,a,key,view,world){
     if(inUse>=2)return reject('本队仍有两处门档在生效');
     const brace={...d,owner:a,hp:62,until:game.time+14,serial:game.nextObject++};
     game.wedges.push(brace);
-    world.rebuild(game);
+    world.rebuild(game,[brace]);
   } else if(placeable){
     if(game.devices.filter(d=>d.key===key&&d.owner.team===a.team).length>=3)return reject('本队的同类装置已达上限');
     const x=a.x+ux*1.18,z=a.z+uz*1.18;
@@ -77,16 +77,31 @@ export function useEquipment(game,a,key,view,world){
   return true;
 }
 
-export function throughSmoke(game, from, to) {
+export function smokeGrowth(game,fog){
+  return clamp((game.time-fog.born)*2.7,.28,1);
+}
+
+export function smokeDensity(game,fog){
+  return clamp((fog.until-game.time)*.7,0,1);
+}
+
+export function smokeOpacity(game,from,to) {
+  let opacity=0;
   for(const fog of game.smokes){
     const m=[from[0]-fog.x,(from[1]-fog.y-1.08)*1.72,from[2]-fog.z];
     const d=[to[0]-from[0],(to[1]-from[1])*1.72,to[2]-from[2]];
     const denom=d[0]**2+d[1]**2+d[2]**2;
     const t=denom?clamp(-(m[0]*d[0]+m[1]*d[1]+m[2]*d[2])/denom,0,1):0;
-    const r=fog.radius*clamp((game.time-fog.born)*2.7,.28,1);
-    if(Math.hypot(m[0]+d[0]*t,m[1]+d[1]*t,m[2]+d[2]*t)<r)return true;
+    const r=fog.radius*smokeGrowth(game,fog);
+    if(Math.hypot(m[0]+d[0]*t,m[1]+d[1]*t,m[2]+d[2]*t)>=r)continue;
+    opacity=Math.max(opacity,smokeDensity(game,fog));
+    if(opacity===1)break;
   }
-  return false;
+  return opacity;
+}
+
+export function throughSmoke(game,from,to) {
+  return smokeOpacity(game,from,to)>=.5;
 }
 
 function arc(game,d,dt,world) {
@@ -155,7 +170,8 @@ export function updateEquipment(game,dt,world){
   game.devices=live;
   const active=game.wedges.filter(d=>d.until>game.time&&d.hp>0);
   if(active.length!==game.wedges.length){
+    const removed=game.wedges.filter(w=>!active.includes(w));
     game.wedges=active;
-    world.rebuild(game);
+    world.rebuild(game,removed);
   }
 }

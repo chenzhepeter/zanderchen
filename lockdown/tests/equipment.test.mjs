@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOORWAYS, SOLIDS, UPPER, VARIANTS } from '../tower.js';
-import { throughSmoke } from '../equipment.js';
+import { smokeDensity, smokeGrowth, smokeOpacity, throughSmoke } from '../equipment.js';
 import { GUARD_SPAWN_DISTANCE, RESPAWN_TIME, WEAPONS, alive, createMatch, distance, equip, rayWorld, routeBetween, selectSpawn, selectWeapon, setOrder, tick } from '../match.js';
 
 const dt=1/60;
@@ -207,17 +207,43 @@ test('a live round penetrates and shatters an indoor pane only once',()=>{
   Object.assign(attacker,{x:11.7,y:UPPER,z:pane.z,yaw:Math.PI/2,pitch:-.12});
   Object.assign(opponent,{x:15.3,y:UPPER,z:pane.z});
   opponent.post={x:opponent.x,y:opponent.y,z:opponent.z};
+  const nav=game.nav;
+  routeBetween(game,attacker,opponent);
+  assert.ok(nav.fields.size);
   tick(game,dt,{fire:true});
   const impacts=game.events.filter(e=>e.type==='glassBreak');
   assert.equal(impacts.length,1);
   assert.equal(impacts[0].pane,pane);
   assert.ok(game.brokenGlass.has(pane));
   assert.ok(!game.solids.includes(pane));
+  assert.notEqual(game.nav,nav);
+  // A reacting NPC may have already requested fresh fields in this tick.
+  for(const [id,cost] of nav.fields)assert.notEqual(game.nav.fields.get(id),cost);
+  assert.equal(game.nav.nodes[0],nav.nodes[0]);
+  const shot=game.events.find(e=>e.type==='shot');
+  assert.equal(shot.surface,null);
+  assert.equal(shot.normal,null);
   assert.ok(opponent.hp<100);
   assert.equal(attacker.damageDealt,100-opponent.hp);
   advance(game,.25,{fire:true});
   assert.equal(game.events.filter(e=>e.type==='glassBreak').length,1);
   assert.ok(!createMatch().brokenGlass.has(pane));
+});
+
+test('world impacts include the visible endpoint, surface and outward normal',()=>{
+  for(const [yaw,pitch,surface,normal] of [
+    [Math.PI,0,'wall',[0,0,-1]],
+    [0,-1.25,'floor',[0,1,0]],
+  ]){
+    const {game,attacker}=fixture();
+    game.actors=[attacker];
+    Object.assign(attacker,{yaw,pitch});
+    tick(game,dt,{fire:true});
+    const shot=game.events.find(e=>e.type==='shot');
+    assert.equal(shot.surface,surface);
+    assert.deepEqual(shot.normal,normal);
+    if(surface==='floor')assert.ok(Math.abs(shot.to[1])<1e-6);
+  }
 });
 
 test('a solid frame stops a round before it can shatter the neighboring pane',()=>{
@@ -242,6 +268,23 @@ test('smoke expands to block sight and clears after its lifetime',()=>{
   assert.ok(!throughSmoke(game,[x-5,y+5.7,z],[x+5,y+5.7,z]));
   advance(game,12);
   assert.equal(game.smokes.length,0);
+});
+
+test('smoke sight checks use the same growth and fade as overlapping visual clouds',()=>{
+  const fog={x:0,y:0,z:0,born:0,until:10,radius:3.75};
+  const game={time:0,smokes:[fog]};
+  const from=[-5,1,2],to=[5,1,2];
+  assert.equal(smokeGrowth(game,fog),.28);
+  assert.equal(smokeOpacity(game,from,to),0);
+  game.time=1;
+  assert.equal(smokeGrowth(game,fog),1);
+  assert.equal(throughSmoke(game,from,to),true);
+  game.time=9.5;
+  assert.equal(smokeOpacity(game,from,to),smokeDensity(game,fog));
+  assert.equal(throughSmoke(game,from,to),false);
+  game.smokes.push({...fog,born:8,until:18});
+  assert.equal(smokeOpacity(game,from,to),1);
+  assert.equal(throughSmoke(game,from,to),true);
 });
 
 for(const item of ['decoy','trip']){
@@ -294,19 +337,31 @@ test('a doorway brace is a temporary collision and can be broken by gunfire',()=
   const from=[attacker.x,attacker.y+1.64,attacker.z],direction=[-1,0,0];
   const farSide={x:d.x-2.1,y:d.y,z:d.z};
   const open=routeBetween(game,attacker,farSide);
+  const initial=game.nav;
+  assert.ok(initial.fields.size);
   assert.ok(rayWorld(game,from,direction,4)>3.8);
   assert.ok(equip(game,'wedge'));
+  assert.equal(game.nav.fields.size,0);
+  assert.equal(game.nav.grid[0],initial.grid[0]);
+  const other=createMatch();
+  assert.equal(other.nav.fields.size,0);
+  assert.deepEqual(routeBetween(other,attacker,farSide),open);
   assert.equal(game.wedges.length,1);
   assert.ok(rayWorld(game,from,direction,4)<2);
   const alternate=routeBetween(game,attacker,farSide);
   assert.ok(alternate.length>open.length);
   advance(game,1.02,{fire:true});
   assert.equal(game.wedges.length,0);
+  assert.equal(game.nav.fields.size,0);
+  assert.deepEqual(routeBetween(game,attacker,farSide),open);
   assert.ok(rayWorld(game,from,direction,4)>3.8);
   attacker.kit.wedge=1;
   assert.ok(equip(game,'wedge'));
+  assert.deepEqual(routeBetween(game,attacker,farSide),alternate);
   advance(game,14.1);
   assert.equal(game.wedges.length,0);
+  assert.equal(game.nav.fields.size,0);
+  assert.deepEqual(routeBetween(game,attacker,farSide),open);
 });
 
 test('a following teammate takes another doorway around an active brace',()=>{

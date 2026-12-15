@@ -1,8 +1,11 @@
 import { BOUNDS, UPPER, ROUTES, VARIANTS, SOLIDS, SLABS, DEFUSE_TIME } from './tower.js';
 import { RESPAWN_TIME, WEAPONS, alive, aimVector, clamp, createMatch, distance, equip, nearbyMedkit, nearbySite, rayWorld, reload, selectSpawn, selectWeapon, setOrder, sideForRound, tick } from './match.js';
-import { GADGETS, nearestDoor, throughSmoke } from './equipment.js';
+import { GADGETS, nearestDoor, smokeOpacity } from './equipment.js';
 import { buildTower } from './scenery.js';
-import { combatVisuals, play, score, startAudio, volume } from './presentation.js';
+import { skylight } from './skylight.js';
+import { combatVisuals } from './presentation.js';
+import { play, score, startAudio, volume } from './audio.js';
+import { firstPersonView, frameCounter, primaryButton } from './view-state.js';
 
 const T=globalThis.THREE;
 const $=name=>document.getElementById(name);
@@ -33,6 +36,18 @@ function saveSettings(){
   try{localStorage.setItem(settingKey,JSON.stringify({...settings,spawnPreference}));}catch{ /* Browser storage is optional. */ }
 }
 
+const versions=$('versions');
+function showVersions(){
+  versions.showModal();
+  versions.scrollTop=0;
+}
+$('version-button').addEventListener('click',showVersions);
+versions.addEventListener('close',()=>{
+  if(location.hash==='#versions')history.replaceState(history.state,'',location.pathname+location.search);
+  $('version-button').focus();
+});
+if(location.hash==='#versions')showVersions();
+
 let renderer;
 try {renderer=new T.WebGLRenderer({canvas:$('view'),antialias:settings.quality==='high',powerPreference:'high-performance'});}
 catch{$('support').textContent='需要支持 WebGL 2 的桌面浏览器。';}
@@ -45,7 +60,7 @@ function boot(){
   renderer.toneMappingExposure=1.14;
   renderer.shadowMap.type=T.PCFShadowMap;
   renderer.shadowMap.autoUpdate=false;
-  const tower=buildTower(scene,renderer), combat=combatVisuals(scene,camera);
+  const tower=buildTower(scene,renderer), sunlight=skylight(scene), combat=combatVisuals(scene,camera);
   const optic=new T.PerspectiveCamera(16,1,camera.near,camera.far);
   const lens=new T.WebGLRenderTarget(1,1,{type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType});
   const lensScene=new T.Scene();
@@ -75,12 +90,15 @@ function boot(){
   const markers=Array.from(document.querySelectorAll('.objective'),element=>({element,tag:element.querySelector('b'),label:element.querySelector('span')}));
   const p3=new T.Vector3(), ray=new T.Vector3(), facing=new T.Vector3();
   let nextRound=1, variant=VARIANTS[0], game=createMatch(variant.id,nextRound,spawnPreference.unit), mode='menu', observer=game.player, spectatorId=null;
-  let lock=false,lockPending=false,fire=false,aim=false,jump=false,pickup=false,commands=false,mapManual=null,mapBounds=null,lensSize=1;
-  let freeMouse=null;
+  const primary=primaryButton(),view=firstPersonView(reduced),fps=frameCounter();
+  const fpsLabel=$('fps');
+  let lock=false,lockPending=false,lockUnavailable=!canvas.requestPointerLock,aim=false,jump=false,pickup=false,commands=false,mapManual=null,mapBounds=null,lensSize=1;
+  let freeMouse=null,needsPaint=true,lastPaint=-Infinity;
   let renderScale=1,frameTotal=0,frameSamples=0,shadowAt=-Infinity,shadowFrame=-2;
   let before=performance.now(),budget=0,hitUntil=0,hitTextUntil=0,shade=0,messageUntil=0,hudAt=0,mapAt=0,frameIndex=0;
 
   function resize(){
+    needsPaint=true;
     camera.aspect=innerWidth/Math.max(1,innerHeight);camera.updateProjectionMatrix();
     const pixelRatio=Math.min(devicePixelRatio,settings.quality==='high'?1.55:.91)*renderScale;
     renderer.setDrawingBufferSize(innerWidth,innerHeight,pixelRatio);
@@ -114,7 +132,7 @@ function boot(){
         if(error.name!=='NotSupportedError'&&error.name!=='TypeError')throw error;
         if(mode==='playing'&&alive(game.player))await canvas.requestPointerLock();
       }
-    }catch{ /* The canvas still tracks the mouse while unlocked. */ }
+    }catch{lockUnavailable=true;}
     finally {lockPending=false;}
   }
   function releaseAim(){
@@ -122,7 +140,11 @@ function boot(){
     if(document.pointerLockElement===canvas)document.exitPointerLock();
   }
   function clear(){
-    keys.clear();freeMouse=null;fire=false;aim=false;jump=false;pickup=false;commands=false;$('commands').hidden=true;
+    keys.clear();freeMouse=null;primary.reset();aim=false;jump=false;pickup=false;commands=false;$('commands').hidden=true;
+  }
+  function resetClock(){
+    before=performance.now();budget=frameTotal=frameSamples=0;
+    fps.reset();fpsLabel.textContent='—';
   }
   function hideScores(){
     scoreboard.hidden=true;
@@ -132,8 +154,9 @@ function boot(){
     $('overlay').classList.remove('result');
   }
   function prepareRound(){
+    needsPaint=true;
     game=createMatch(variant.id,nextRound,spawnPreference[sideForRound(nextRound)]);
-    observer=game.player;combat.reset();
+    observer=game.player;combat.reset();view.reset();
     renderer.shadowMap.needsUpdate=true;
   }
   function drawEntry(){
@@ -148,14 +171,16 @@ function boot(){
   function begin(){
     mode='playing';clear();hideScores();prepareRound();
     spectatorId=null;mapManual=null;
-    budget=hitUntil=hitTextUntil=shade=messageUntil=hudAt=mapAt=0;
-    frameTotal=frameSamples=0;
+    hitUntil=hitTextUntil=shade=messageUntil=hudAt=mapAt=0;
+    resetClock();
     $('entry').hidden=true;$('overlay').hidden=true;$('hud').hidden=false;
+    $('minimap').classList.remove('expanded');
     mapBounds=$('minimap').getBoundingClientRect();
     startAudio(settings.volume/100);lockAim();
     const attack=game.player.team==='unit';
     $('round-role').textContent='第 '+game.round+' 局 · '+sideName[game.player.team];
     $('round-role').className=attack?'blue':'rust';
+    for(const [i,site] of game.sites.entries())siteStates[i].firstElementChild.textContent=site.call+' · '+floorLabel(site);
     $('advance-order').textContent=attack?'分路推进':'回原位警戒';
     $('objective-order').textContent=attack?'队友拆弹':'回防装置';
     message(attack?'在时限内拆除一楼和二楼的装置。':'分兵保卫一楼和二楼的装置。',4.4);
@@ -169,7 +194,7 @@ function boot(){
     prepareRound();drawEntry();$('start').focus();
   }
   function panel(type){
-    mode=type;clear();releaseAim();volume(0);
+    mode=type;clear();releaseAim();volume(0);needsPaint=true;
     const ended=type!=='paused';
     $('respawn').hidden=true;
     $('overlay').hidden=false;$('settings').hidden=ended;$('panel-next').hidden=!ended;
@@ -195,7 +220,7 @@ function boot(){
     $('panel-main').focus();
   }
   function resume(){
-    mode='playing';clear();$('overlay').hidden=true;startAudio(settings.volume/100);
+    mode='playing';clear();resetClock();$('overlay').hidden=true;startAudio(settings.volume/100);
     if(alive(game.player))lockAim();
     drawHUD();drawMap();
   }
@@ -301,8 +326,9 @@ function boot(){
     ui.hostiles.textContent=game.actors.filter(a=>a.team==='hostile'&&alive(a)).length;
     for(const [i,site] of game.sites.entries()){
       const state=siteStates[i], threatened=p.team==='hostile'&&!site.secured&&site.hold>0;
-      state.textContent=site.call+' · '+floorLabel(site)+' · '+(site.secured?'已拆除':site.hold>0?(threatened?'敌方拆弹 ':'拆弹中 ')
-        +Math.max(0,DEFUSE_TIME-site.hold).toFixed(1)+'秒':'待拆除');
+      const status=site.secured?'已拆除':site.hold>0?(threatened?'敌方拆弹 ':'拆弹中 ')
+        +Math.max(0,DEFUSE_TIME-site.hold).toFixed(1)+'秒':'待拆除';
+      if(state.lastElementChild.textContent!==status)state.lastElementChild.textContent=status;
       state.classList.toggle('secured',site.secured);
       state.classList.toggle('urgent',threatened);
     }
@@ -321,6 +347,8 @@ function boot(){
     promptLabel.textContent=atBomb?atBomb.call+' 点 · 原地长按 '+DEFUSE_TIME+' 秒'
       :atKit?(p.hp<100?'医疗包 · 恢复 '+Math.min(40,100-p.hp)+' 点生命':'医疗包 · 生命已满'):'加固门洞';
     ui['mouse-hint'].hidden=!isAlive||lock;
+    const hint=lockUnavailable?'窗口模式 · 在画面内移动鼠标转向':'点击画面锁定鼠标';
+    if(ui['mouse-hint'].textContent!==hint)ui['mouse-hint'].textContent=hint;
     const active=game.sites.filter(site=>!site.secured&&site.hold>0);
     const progressSite=active.find(site=>site.defuser===p.id)||active[0];
     ui.defuse.hidden=!progressSite;
@@ -359,7 +387,10 @@ function boot(){
       if(mapBounds&&x<mapBounds.right+58&&y<mapBounds.bottom+16)x=mapBounds.right+58;
       if(prior&&Math.abs(x-prior.x)<114&&Math.abs(y-prior.y)<48)y=prior.y<innerHeight*.58?prior.y+49:prior.y-49;
       element.style.left=x+'px';element.style.top=y+'px';
-      tag.textContent=v.call;label.textContent=floorLabel(v)+' '+v.name+' · '+Math.ceil(distance(observer,v))+'m';
+      const meters=Math.ceil(distance(observer,v));
+      if(tag.textContent!==v.call)tag.textContent=v.call;
+      const caption=floorLabel(v)+(meters<=16?' '+v.name:'')+' · '+meters+'m';
+      if(label.textContent!==caption)label.textContent=caption;
       prior={x,y};
     }
   }
@@ -383,9 +414,9 @@ function boot(){
       }
       if(e.type==='select')aim=false;
       if(e.type==='respawn'&&e.actor===game.player){
-        clear();spectatorId=null;shade=0;$('respawn').hidden=true;
+        clear();view.reset();spectatorId=null;shade=0;$('respawn').hidden=true;
         const spawn=game.spawnOptions[game.player.team][e.index];
-        message(floorLabel(spawn)+' '+spawn.name+'已复活 · 点击画面锁定鼠标',2.6);
+        message(floorLabel(spawn)+' '+spawn.name+'已复活'+(lockUnavailable?'':' · 点击画面锁定鼠标'),2.6);
       }
       if(e.type==='down'){
         if(e.actor===game.player){clear();releaseAim();drawRespawn();drawMap();}
@@ -407,7 +438,7 @@ function boot(){
     if(sprint)aim=false;
     tick(game,dt,{
       forward,side,slow:aim,sprint,crouch,jump,
-      fire:fire&&!commands,interact:keys.has('KeyE'),pickup,aim,
+      fire:primary.consume()&&!commands,interact:keys.has('KeyE'),pickup,aim,
     });
     jump=false;pickup=false;observer=chooseView();events();
   }
@@ -422,10 +453,19 @@ function boot(){
     renderer.setViewport(0,0,innerWidth,innerHeight);
     renderer.autoClear=true;
   }
-  let zoom=0;
   function frame(now){
-    const elapsed=now-before,dt=Math.min(.23,elapsed*.001);before=now;
+    requestAnimationFrame(frame);
+    const menuMode=mode==='menu';
+    // The title only drifts slowly. While paused or reading the change log,
+    // repaint occasionally to pick up any images that have just loaded.
+    if(mode!=='playing'&&!needsPaint&&frameIndex>2){
+      const interval=menuMode&&!reduced&&!versions.open?1000/24:250;
+      if(now-lastPaint<interval)return;
+    }
+    const elapsed=Math.max(0,now-before),dt=Math.min(.23,elapsed*.001);before=now;
     if(mode==='playing'){
+      const rate=fps.sample(now);
+      if(rate!==null)fpsLabel.textContent=String(rate);
       budget+=dt;
       while(budget>=1/60&&mode==='playing'){simulate(1/60);budget-=1/60;}
       tuneResolution(elapsed);
@@ -433,28 +473,28 @@ function boot(){
         renderer.shadowMap.needsUpdate=true;shadowAt=now;shadowFrame=frameIndex;
       }
     }
-    const menuMode=mode==='menu';
     if(menuMode){
       const drift=reduced?0:Math.sin(now*.00018);
-      camera.position.set(7.42+drift*.5,5.75,23.8);
-      camera.lookAt(-3.7+drift*.75,4.95,-12);
+      camera.position.set(7.42+drift*.5,6.32,18.06);
+      camera.lookAt(-3.7+drift*.75,4.28,-12);
     }else if(!alive(game.player)&&(observer===game.player.killer||observer===game.player)){
       chaseCamera(observer);
     }else{
       const a=observer, v=aimVector(a);
-      const bob=mode==='playing'&&!reduced&&alive(a)?Math.sin(game.time*(a.sprinting?17:12))*a.stride*.005:0;
-      camera.position.set(a.x,a.y+(a.crouch?1.15:1.64)+bob,a.z);
+      view.update(a,mode==='playing'?dt:0,aim&&a===game.player);
+      camera.position.set(a.x,a.y+view.lift,a.z);
       camera.lookAt(camera.position.x+v[0],camera.position.y+v[1],camera.position.z+v[2]);
     }
-    zoom+=((aim&&alive(game.player)&&mode==='playing'?1:0)-zoom)*Math.min(1,dt*9);
     const sniper=game.player.weapon===2;
+    const zoom=alive(game.player)?view.zoom:0;
     const fov=69-zoom*(sniper?0:7);
     if(Math.abs(camera.fov-fov)>.1){camera.fov=fov;camera.updateProjectionMatrix();}
-    tower.update(game,camera);combat.update(game,mode==='playing'?dt:0,!menuMode,observer,aim);
+    tower.update(game,camera);combat.update(game,mode==='playing'?dt:0,!menuMode,observer,aim,zoom,view.landing,reduced);
     const scoped=mode==='playing'&&aim&&sniper&&alive(game.player);
+    sunlight(camera,settings.quality==='high',!reduced,menuMode?now*.001:game.time);
     $('scope').hidden=!scoped;
     if(mode==='playing'){
-      score(game);
+      score(game,observer);
       camera.updateMatrixWorld();waypoint();
       shade=Math.max(0,shade-dt*1.8);ui.hurt.style.opacity=reduced?Math.min(shade,.29):shade;
       ui.crosshair.classList.toggle('hit',hitUntil>game.time);
@@ -462,13 +502,12 @@ function boot(){
       ui.crosshair.style.opacity=scoped?(hitUntil>game.time?1:0):1;
       ui.crosshair.style.setProperty('--spread',String(19+game.player.stride*1.8+game.player.recoil*3.4)+'px');
       const at=camera.position.toArray();
-      $('mist').style.opacity=throughSmoke(game,at,at)?.78:0;
+      $('mist').style.opacity=smokeOpacity(game,at,at)*.78;
       if(game.time-hudAt>.072){drawHUD();hudAt=game.time;}
       if(game.time-mapAt>.13){drawMap();mapAt=game.time;}
     }
     frameIndex++;
-    if(mode==='playing'||(menuMode&&!reduced)||frameIndex<3||frameIndex%10===0)renderView(scoped);
-    requestAnimationFrame(frame);
+    renderView(scoped);needsPaint=false;lastPaint=now;
   }
 
   for(const [i,b] of entrySpawnButtons.entries())b.addEventListener('click',()=>{
@@ -491,11 +530,12 @@ function boot(){
     variant=VARIANTS[(VARIANTS.indexOf(variant)+1)%VARIANTS.length];
     begin();
   });
+  document.addEventListener('pointerlockerror',()=>{if(!lock)lockUnavailable=true;});
   document.addEventListener('pointerlockchange',()=>{
     const locked=document.pointerLockElement===canvas;
     if(locked&&(mode!=='playing'||!alive(game.player))){releaseAim();return;}
     if(lock&&!locked&&mode==='playing')panel('paused');
-    lock=locked;freeMouse=null;
+    lock=locked;freeMouse=null;if(locked)lockUnavailable=false;
     ui['mouse-hint'].hidden=mode!=='playing'||!alive(game.player)||lock;
   });
   window.addEventListener('blur',()=>{if(mode==='playing')panel('paused');});
@@ -539,7 +579,10 @@ function boot(){
   });
   canvas.addEventListener('mousedown',e=>{
     if(mode!=='playing'||!alive(game.player)||game.player.sprinting&&e.button===2)return;
-    if(e.button===0){if(!lock&&!e.altKey)lockAim();fire=true;}
+    if(e.button===0){
+      if(!lock&&!e.altKey&&!lockUnavailable){lockAim();return;}
+      if(!commands)primary.press();
+    }
     if(e.button===2){
       e.preventDefault();
       aim=game.player.weapon===2?!aim:true;
@@ -547,19 +590,19 @@ function boot(){
     }
   });
   function releaseButton(e){
-    if(e.button===0)fire=false;
+    if(e.button===0)primary.release();
     if(e.button===2&&game.player.weapon!==2)aim=false;
   }
   document.addEventListener('pointerup',releaseButton,true);
   document.addEventListener('mouseup',releaseButton,true);
-  document.addEventListener('pointercancel',()=>{fire=false;aim=false;},true);
+  document.addEventListener('pointercancel',()=>{primary.reset();aim=false;},true);
   document.addEventListener('contextmenu',e=>{if(mode==='playing')e.preventDefault();},true);
   document.addEventListener('mousemove',e=>{
     const p=game.player;
     if(mode!=='playing'||!alive(p)||(!lock&&e.target!==canvas&&!e.altKey)){
       freeMouse=null;return;
     }
-    if(!(e.buttons&1))fire=false;
+    if(!(e.buttons&1))primary.release();
     if(p.weapon!==2&&!(e.buttons&2))aim=false;
     const s=.00202*settings.sensitivity/100*(aim?.7:1);
     const dx=lock?(e.movementX||0):freeMouse?e.clientX-freeMouse.x:0;

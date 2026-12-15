@@ -190,6 +190,10 @@ body {
 .card-link:hover {
   text-decoration: underline;
 }
+.card-link + .card-link {
+  margin-inline-start: 1rem;
+  white-space: nowrap;
+}
 
 .card-link--soon {
   opacity: 0.55;

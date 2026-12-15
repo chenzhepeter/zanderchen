@@ -30,6 +30,8 @@ const W = Math.ceil((BOUNDS.x2-BOUNDS.x1)/SPACING);
 const D = Math.ceil((BOUNDS.z2-BOUNDS.z1)/SPACING);
 const DELTAS = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
 const RISE = .29;
+const GLASS = SOLIDS.filter(b=>b.kind==='glass');
+const NAV_RADIUS = .37;
 const STEPS = ROUTES.flatMap(r=>Array.from({length:16},(_,i)=>{
   const depth=(r.z2-r.z1)/16;
   return block((r.x1+r.x2)/2,r.z2-(i+.5)*depth,r.x2-r.x1,depth,UPPER*(i+1)/16,0,'step');
@@ -69,11 +71,15 @@ function rayBox(o,d,b) {
   return enter;
 }
 
-export function rayWorld(game,o,d,limit,throughGlass=false) {
+export function rayWorld(game,o,d,limit,throughGlass=false,impact=null) {
   let result=limit;
+  if(impact)impact.block=null;
   for(const b of game.rays){
     if(throughGlass&&b.kind==='glass')continue;
-    result=Math.min(result,rayBox(o,d,b));
+    const at=rayBox(o,d,b);
+    if(at>=result)continue;
+    result=at;
+    if(impact)impact.block=b;
   }
   return result;
 }
@@ -81,7 +87,19 @@ export function rayWorld(game,o,d,limit,throughGlass=false) {
 function clearLine(game,o,end,{smoke=true,throughGlass=true}={}) {
   const d=end.map((v,i)=>v-o[i]);
   const len=Math.hypot(...d);
-  return len<.07 || ((!smoke||!throughSmoke(game,o,end))&&rayWorld(game,o,d.map(v=>v/len),len,throughGlass)>=len-.09);
+  if(len<.07)return true;
+  if(smoke&&throughSmoke(game,o,end))return false;
+  // A sight test only needs the first obstruction. Reject solids outside
+  // the segment's bounds before computing the exact ray intersection.
+  const x=o[0]+d[0]*.5,y=o[1]+d[1]*.5,z=o[2]+d[2]*.5;
+  const w=Math.abs(d[0])*.5+.0001,h=Math.abs(d[1])*.5+.0001,l=Math.abs(d[2])*.5+.0001;
+  const dir=d.map(v=>v/len);
+  for(const b of game.rays){
+    if(Math.abs(b.x-x)>w+b.w*.5||Math.abs(b.z-z)>l+b.d*.5||Math.abs(b.y+b.h*.5-y)>h+b.h*.5)continue;
+    if(throughGlass&&b.kind==='glass')continue;
+    if(rayBox(o,dir,b)<len-.09)return false;
+  }
+  return true;
 }
 
 const visible=(game,a,b)=>clearLine(game,eye(a),[b.x,b.y+(b.crouch?1:1.44),b.z]);
@@ -120,7 +138,7 @@ function makeNavigation(game) {
   for(let i=0;i<grid.length;i++) {
     const x=BOUNDS.x1+(i%W+.5)*SPACING,z=BOUNDS.z1+(Math.floor(i/W)+.5)*SPACING;
     for(const y of surfaces(x,z)) {
-      if(blocked(game,x,y,z,.37,1.70))continue;
+      if(blocked(game,x,y,z,NAV_RADIUS,1.70))continue;
       const n={x,y,z,i,id:nodes.length,links:[]};
       grid[i].push(n);nodes.push(n);
     }
@@ -134,7 +152,53 @@ function makeNavigation(game) {
       other.links.push(n.id);
     }
   }
-  return {grid,nodes,fields:new Map()};
+  return {grid,nodes};
+}
+
+// Stable IDs include every potentially walkable node. Closed nodes stay out of
+// the spatial index and have no links. Unmodified cells are shared across rounds.
+let openNavigation, initialNavigation;
+function newNavigation() {
+  if(!initialNavigation){
+    openNavigation=makeNavigation({solids:SOLIDS.filter(b=>b.kind!=='glass')});
+    initialNavigation=patchNavigation(openNavigation,GLASS,GLASS);
+  }
+  return {...initialNavigation,fields:new Map()};
+}
+
+function patchNavigation(current,changed,obstacles) {
+  const dirty=new Set();
+  // A pane may intersect a link without covering either endpoint. Include
+  // one grid step on both sides so both directions are recalculated.
+  const padding=SPACING+NAV_RADIUS;
+  for(const b of changed){
+    const low=gridCell(b.x-b.w/2-padding,b.z-b.d/2-padding);
+    const high=gridCell(b.x+b.w/2+padding,b.z+b.d/2+padding);
+    for(let row=Math.floor(low/W);row<=Math.floor(high/W);row++){
+      for(let col=low%W;col<=high%W;col++)dirty.add(row*W+col);
+    }
+  }
+  const grid=current.grid.slice(),nodes=current.nodes.slice();
+  const dynamic={solids:obstacles};
+  const covered=n=>blocked(dynamic,n.x,n.y,n.z,NAV_RADIUS,1.70);
+  for(const i of dirty){
+    const cell=[];
+    for(const n of openNavigation.grid[i]){
+      if(covered(n)){
+        nodes[n.id]={...n,links:[]};
+        continue;
+      }
+      const links=n.links.filter(id=>{
+        const other=openNavigation.nodes[id];
+        if(covered(other))return false;
+        return n.id<id?walkClear(dynamic,n,other):walkClear(dynamic,other,n);
+      });
+      nodes[n.id]=links.length===n.links.length?n:{...n,links};
+      cell.push(nodes[n.id]);
+    }
+    grid[i]=cell;
+  }
+  return {grid,nodes};
 }
 
 function* localNodes(game,p,radius) {
@@ -226,7 +290,7 @@ const ammunition = ()=>WEAPONS.map(w=>({rounds:w.capacity,reserve:w.stock}));
 function person(id,team,slot,p,loadout) {
   return { id,team,slot,...p,hp:100,yaw:team==='unit'?0:Math.PI,pitch:0,crouch:false,
     fallAt:Infinity,shootAt:0,next:0,hitAt:-10,thinkAt:id*.013,target:null,readyAt:Infinity,
-    stride:0,approach:0,route:null,nextStep:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
+    stride:0,gaitPhase:0,approach:0,route:null,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
     loadout,kit:{...loadout},weapon:loadout.primary,ammo:ammunition(),
     reloadAt:0,equipAt:0,checkKitAt:3+id*.43,actionUntil:0,action:null,
     respawnAt:Infinity,shieldUntil:0,life:0,killCount:0,deathCount:0,damageDealt:0,
@@ -244,7 +308,7 @@ export function createMatch(variantId='server',round=1,spawnChoice=0) {
     order:'advance',orderSpot:null,seed:913+layout*137,lastNoise:null,beepAt:0,actors:[],
     devices:[],smokes:[],wedges:[],brokenGlass:new Set(),nextObject:1,
     medkits:MEDKIT_POINTS.map((point,id)=>({...point,id,used:false}))};
-  game.nav=makeNavigation(game);
+  game.nav=newNavigation();
   const playerLoadout={primary:0,grenade:2,smoke:2,decoy:1,trip:1,wedge:1};
   const entry=ATTACK_SPAWNS[0];
   const row=[[0,0],[-2.9,-3.2],[3.1,-3.4],[-7.4,.2],[7.3,.3]];
@@ -298,6 +362,21 @@ function move(game,a,dx,dz,dt) {
     if(player && below>.35)a.grounded=false;
   }
   a.stride=Math.hypot(a.x-startX,a.z-startZ)/dt;
+}
+
+// Phase follows distance actually travelled, so feet and audio stop together
+// at a wall. Each half-cycle ends with one footfall.
+function advanceGait(game,a,dt,soft) {
+  const sprint=Boolean(a.sprinting),player=a===game.player;
+  const stepLength=a.crouch?.9:soft?1.12:sprint?1.74:player?1.62:1.36;
+  const before=a.gaitPhase;
+  a.gaitPhase+=Math.PI*a.stride*dt/stepLength;
+  if(Math.floor(before/Math.PI)===Math.floor(a.gaitPhase/Math.PI))return;
+  // While spectating, audio.js filters relative to the chosen observer.
+  if(!player&&alive(game.player)&&distance(a,game.player)>18)return;
+  const {x,y,z}=a;
+  if(player&&!soft)game.lastNoise={x,y,z,team:a.team,until:game.time+(sprint?1.28:.85),sprint};
+  game.events.push({type:'step',actor:a,x,y,z,soft,sprint});
 }
 
 export function aimVector(a) {
@@ -394,19 +473,22 @@ function respawn(game,a) {
     hp:100,life:a.life+1,yaw:Math.atan2(site.x-p.x,p.z-site.z),pitch:0,
     crouch:false,fallAt:Infinity,respawnAt:Infinity,shieldUntil:game.time+1.12,reloadAt:0,
     next:game.time+.75,shootAt:0,hitAt:-10,thinkAt:game.time+.22,target:null,readyAt:Infinity,
-    stride:0,approach:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
+    stride:0,gaitPhase:0,approach:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
     weapon:a.loadout.primary,ammo:ammunition(),kit:{...a.loadout},
     equipAt:game.time+.7,checkKitAt:game.time+3+a.id*.24,action:null,actionUntil:0,
   });
-  if(a===game.player)Object.assign(a,{vx:0,vz:0,vy:0,recoil:0,grounded:true,body:1.7,nextStep:0,fallFrom:p.y,killer:null,sprinting:false});
+  if(a===game.player)Object.assign(a,{vx:0,vz:0,vy:0,recoil:0,grounded:true,body:1.7,fallFrom:p.y,killer:null,sprinting:false});
   if(a.team==='unit'){a.route=null;if(a!==game.player)a.siteCall=site.call;}
   game.events.push({type:'respawn',actor:a,index:p.index});
 }
 
-function rebuild(game){
+function rebuild(game,changed){
   game.solids=[...SOLIDS.filter(b=>!game.brokenGlass.has(b)),...game.wedges];
   game.rays=[...game.solids,...SLAB_SOLIDS,...STEPS];
-  game.nav=makeNavigation(game);
+  const obstacles=[...GLASS.filter(b=>!game.brokenGlass.has(b)),...game.wedges];
+  // Route plans and cached steps key off graph identity. No prior distance
+  // field is safe after adding or removing a shortcut, even far from the edit.
+  game.nav={...patchNavigation(game.nav,changed,obstacles),fields:new Map()};
 }
 
 const equipmentWorld={supported,blocked,ray:rayWorld,rebuild,damage};
@@ -440,9 +522,17 @@ function loadMagazine(game,a){
   m.rounds+=n;m.reserve-=n;a.reloadAt=0;
 }
 
+function faceNormal(b,[x,y,z]) {
+  const dx=x-b.x,dy=y-b.y-b.h/2,dz=z-b.z;
+  const ex=Math.abs(Math.abs(dx)-b.w/2),ey=Math.abs(Math.abs(dy)-b.h/2),ez=Math.abs(Math.abs(dz)-b.d/2);
+  if(ex<=ey&&ex<=ez)return [Math.sign(dx),0,0];
+  if(ey<=ez)return [0,Math.sign(dy),0];
+  return [0,0,Math.sign(dz)];
+}
+
 function shot(game,a,d,base,critical) {
-  const from=eye(a);
-  let n=rayWorld(game,from,d,63,true),target=null,region=null;
+  const from=eye(a),impact={};
+  let n=rayWorld(game,from,d,63,true,impact),target=null,region=null;
   for(const b of game.actors) {
     if(!alive(b)||a.team===b.team)continue;
     const cos=Math.cos(b.yaw),sin=Math.sin(b.yaw),dx=from[0]-b.x,dz=from[2]-b.z;
@@ -465,7 +555,7 @@ function shot(game,a,d,base,critical) {
       game.brokenGlass.add(pane);
       game.events.push({type:'glassBreak',pane,direction:d,x:from[0]+d[0]*at,y:from[1]+d[1]*at,z:from[2]+d[2]*at});
     }
-    rebuild(game);
+    rebuild(game,impacts.map(hit=>hit.pane));
   }
   let dealt=0;
   if(target)dealt=damage(game,target,region==='head'?critical:Math.round(base*BODY_DAMAGE[region]),a,region);
@@ -473,7 +563,7 @@ function shot(game,a,d,base,critical) {
     if(rayBox(from,d,brace)>n+.015)continue;
     brace.hp-=base;
     if(brace.hp<=0){
-      game.wedges=game.wedges.filter(d=>d!==brace);rebuild(game);
+      game.wedges=game.wedges.filter(d=>d!==brace);rebuild(game,[brace]);
       game.events.push({type:'braceBroken',x:brace.x,y:brace.y,z:brace.z});
     }
     break;
@@ -481,7 +571,13 @@ function shot(game,a,d,base,critical) {
   a.shootAt=game.time+.095;
   a.shieldUntil=0;
   game.lastNoise={x:a.x,y:a.y,z:a.z,team:a.team,until:game.time+2.35};
-  game.events.push({type:'shot',actor:a,weapon:a.weapon,from,to:from.map((v,i)=>v+d[i]*n),
+  // Ground level has no slab in game.rays. Clip only the visual endpoint.
+  const ground=!target&&d[1]<0&&-from[1]/d[1]<n;
+  if(ground)n=-from[1]/d[1];
+  const to=from.map((v,i)=>v+d[i]*n);
+  const surface=target?null:ground?'floor':impact.block?.kind??null;
+  const normal=ground?[0,1,0]:surface?faceNormal(impact.block,to):null;
+  game.events.push({type:'shot',actor:a,weapon:a.weapon,from,to,surface,normal,
     hit:dealt>0,region,damage:dealt});
 }
 
@@ -538,12 +634,7 @@ function updatePlayer(game,dt,input) {
   }
   loadMagazine(game,p);
   p.recoil=Math.max(0,p.recoil-dt*(game.time-p.shootAt>.12?6.3:2.2));
-  if(p.stride>1.0&&p.grounded&&p.nextStep<=game.time){
-    const soft=p.crouch||(input.slow&&!p.sprinting);
-    p.nextStep=game.time+(p.sprinting?.23:soft?.44:.32);
-    if(!soft)game.lastNoise={x:p.x,y:p.y,z:p.z,team:p.team,until:game.time+(p.sprinting?1.28:.85),sprint:p.sprinting};
-    game.events.push({type:'step',actor:p,soft,sprint:p.sprinting});
-  }
+  if(p.grounded)advanceGait(game,p,dt,p.crouch||Boolean(input.slow&&!p.sprinting));
   if(input.fire)playerFire(game,input.aim);
 }
 
@@ -725,6 +816,7 @@ function updateBot(game,a,dt) {
     const speed=a.crouch?2.23:fighting&&position?3.12:a.team==='unit'?4.45:3.30;
     const step=Math.min(k,speed*dt)/Math.max(1,Math.hypot(x,z));
     move(game,a,x*step,z*step,dt);
+    advanceGait(game,a,dt,a.crouch);
     const progress=k-Math.hypot(next.x-a.x,next.z-a.z);
     a.stalledFor=progress<step*.19?a.stalledFor+dt:0;
     if(a.stalledFor>.47){
@@ -776,7 +868,17 @@ function chooseDefusers(game,input) {
   const humanSite=input.interact&&stationary(p)&&game.time-p.hitAt>.27?nearbySite(game,p):null;
   const choices=new Map(), occupied=new Set();
   if(humanSite){choices.set(humanSite,p);occupied.add(p.id);}
-  if(p.team==='unit'&&alive(p)&&game.order!=='defuse')return choices;
+  const assignNew=p.team!=='unit'||!alive(p)||game.order==='defuse';
+  // A respawn is not a squad order. Finish an active teammate's hold unless
+  // the player takes over or explicitly redirects the squad (new orderSpot).
+  if(!assignNew){
+    for(const site of game.sites){
+      if(site===humanSite||site.secured||!site.hold||site.startOrder!==game.orderSpot)continue;
+      const owner=game.actors.find(a=>a.id===site.defuser);
+      if(owner&&owner!==p&&alive(owner))choices.set(site,owner);
+    }
+    return choices;
+  }
   const squad=game.actors.filter(a=>a.id!==p.id&&a.team==='unit'&&alive(a));
   const sites=game.sites.filter(site=>!site.secured&&site!==humanSite);
   for(const site of sites){
@@ -844,7 +946,10 @@ export function tick(game,dt,input={}) {
   for(const a of game.actors.slice(1))updateBot(game,a,dt);
   for(const [site,actor] of choices){
     if(defuseBlocked(game,site,actor,input)){interruptDefuse(game,site,actor,input);continue;}
-    if(!site.hold)game.events.push({type:'defuseStart',actor,site});
+    if(!site.hold){
+      site.startOrder=game.orderSpot;
+      game.events.push({type:'defuseStart',actor,site});
+    }
     site.hold+=dt;
     if(site.hold+1e-6<DEFUSE_TIME)continue;
     site.hold=DEFUSE_TIME;site.secured=true;site.defuser=null;

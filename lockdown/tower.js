@@ -1,4 +1,4 @@
-export const ROUND_TIME = 150;
+export const ROUND_TIME = 180;
 export const DEFUSE_TIME = 5;
 export const UPPER = 4.2;
 export const BOUNDS = { x1: -34, x2: 34, z1: -34, z2: 30 };

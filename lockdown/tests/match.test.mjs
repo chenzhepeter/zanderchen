@@ -177,12 +177,14 @@ test('room medkits are floor-specific, heal up to 40 and are consumed once',()=>
   assert.equal(next.used,true);
 });
 
-test('eliminating the opposition still leaves the objective and round timer active',()=>{
+test('eliminating the opposition still leaves the three-minute round timer active',()=>{
   const game=createMatch('archive');
   game.actors=[game.player];
-  elapsed(game,2);
+  assert.equal(game.remaining,180);
+  game.time=150-dt;
+  tick(game,dt);
   assert.equal(game.status,'playing');
-  assert.ok(game.remaining<ROUND_TIME);
+  assert.equal(game.remaining,30);
   game.time=ROUND_TIME-dt;
   tick(game,dt);
   assert.equal(game.status,'lost');
@@ -198,6 +200,36 @@ test('a teammate can complete the objective after the player falls',()=>{
   elapsed(game,DEFUSE_TIME+.05);
   assert.equal(game.status,'won');
   assert.deepEqual(game.events.filter(e=>e.type==='siteSecured').map(e=>e.actor),teammates);
+});
+
+test('a real five-second player respawn preserves a teammate’s uninterrupted hold',()=>{
+  const game=createMatch(),p=game.player,ally=game.actors[1],site=game.sites[0];
+  game.actors=[p,ally];
+  Object.assign(p,{hp:0,respawnAt:RESPAWN_TIME.unit});
+  place(ally,site);
+  elapsed(game,DEFUSE_TIME);
+  assert.equal(p.life,1);
+  assert.ok(site.secured);
+  assert.equal(game.events.find(e=>e.type==='siteSecured').actor,ally);
+  assert.ok(!game.events.some(e=>e.type==='defuseInterrupted'));
+});
+
+test('a player can explicitly redirect or replace a teammate after respawning',()=>{
+  for(const takeover of [false,true]){
+    const game=createMatch(),p=game.player,ally=game.actors[1],site=game.sites[0];
+    game.actors=[p,ally];
+    Object.assign(p,{hp:0,respawnAt:2});
+    place(ally,site);
+    elapsed(game,2.25);
+    assert.equal(site.defuser,ally.id);
+    assert.ok(site.hold>2);
+    if(takeover)place(p,site);
+    else setOrder(game,'follow');
+    tick(game,dt,{interact:takeover});
+    assert.equal(site.defuser,takeover?p.id:null);
+    assert.equal(site.hold,takeover?dt:0);
+    assert.ok(game.events.some(e=>e.type==='defuseInterrupted'&&e.actor===ally));
+  }
 });
 
 test('successive rounds swap the player faction while keeping five people per team',()=>{
@@ -221,6 +253,7 @@ test('successive rounds swap the player faction while keeping five people per te
 
 test('a player defending the bomb wins the countdown and cannot defuse it',()=>{
   const game=createMatch('archive',2);
+  assert.equal(game.remaining,180);
   game.actors=[game.player];
   place(game.player,game.sites[0]);
   assert.equal(canDefuse(game),false);
@@ -279,6 +312,41 @@ test('sprinting moves faster, makes louder footsteps, and respects crouching',()
   assert.ok(run.events.some(e=>e.type==='step'&&e.sprint&&!e.soft));
   assert.ok(crouch.events.some(e=>e.type==='step'&&!e.sprint&&e.soft));
   assert.equal(run.lastNoise.sprint,true);
+});
+
+test('movement phase and footstep events follow grounded distance for player and both NPC sides',()=>{
+  for(const id of [0,1,5]){
+    const game=createMatch(),p=game.player,a=game.actors[id];
+    if(id){
+      game.actors=[p,a];
+      Object.assign(a,{x:p.x+2,y:0,z:p.z,thinkAt:Infinity,checkKitAt:Infinity,
+        post:{x:p.x+2,y:0,z:p.z-8}});
+    }else game.actors=[p];
+    elapsed(game,.8,{forward:id?0:1});
+    const steps=game.events.filter(e=>e.type==='step'&&e.actor===a);
+    assert.ok(steps.length);
+    assert.equal(steps.length,Math.floor(a.gaitPhase/Math.PI));
+    assert.ok(steps.every(e=>distance(e,p)<18));
+    assert.ok(distance(steps[0],a)>.1,'footfall position must not follow a moving actor');
+    if(id)assert.equal(game.lastNoise,null);
+    else{
+      const phase=p.gaitPhase;
+      elapsed(game,.3,{forward:1,jump:true});
+      assert.equal(p.gaitPhase,phase);
+    }
+  }
+});
+
+test('distant NPCs keep animating without generating local footstep sounds',()=>{
+  const game=createMatch(),p=game.player,a=game.actors[1];
+  game.actors=[p,a];
+  place(p,game.sites[0]);
+  elapsed(game,.8);
+  assert.ok(a.gaitPhase>Math.PI);
+  assert.ok(!game.events.some(e=>e.type==='step'));
+  p.hp=0;
+  elapsed(game,.8);
+  assert.ok(game.events.some(e=>e.type==='step'&&e.actor===a),'a spectator can follow the distant ally');
 });
 
 test('team bots advance across the tower, exchange fire and accept a squad order',()=>{
