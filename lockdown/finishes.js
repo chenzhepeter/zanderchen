@@ -41,8 +41,10 @@ export function finish(name,color,roughness,meters){
       const luma=pixels[4*p]*.3+pixels[4*p+1]*.6+pixels[4*p+2]*.1;
       const joint=stone?(x%96===0||y%96===0):oak&&(x%72===0);
       heights[p]=luma*strength/255-(joint?.44:0);
-      const base=stone?201:oak?218:236;
-      wear.image.data[4*p+1]=joint?255:Math.max(120,Math.min(255,base+(reference-luma)*(stone?2.8:1.1)));
+      // Honed tile centres polish unevenly, while joints stay matt. A broad
+      // periodic variation breaks up reflections independently of the grain.
+      const base=stone?204+11*Math.cos(x*.06545)*Math.cos(y*.06545):oak?226:236;
+      wear.image.data[4*p+1]=joint?255:Math.max(134,Math.min(255,base+(reference-luma)*(stone?2.2:.95)));
     }
     for(let y=0;y<size;y++)for(let x=0;x<size;x++){
       const p=y*size+x, i=p*4;
@@ -52,16 +54,24 @@ export function finish(name,color,roughness,meters){
       const f=127/Math.sqrt(1+u*u+v*v);
       normal.image.data[i]=128+f*u;normal.image.data[i+1]=128+f*v;normal.image.data[i+2]=128+f;
     }
-    if(stone||oak){
+    if(cloth){
+      // Tame the repeated high-contrast thread pattern before generating mips.
+      // This keeps a single albedo fetch even when viewing the floor edge-on.
+      const image=canvas(texture.image.width,texture.image.height);
+      image.drawImage(texture.image,0,0);
+      image.fillStyle='rgba(92,99,107,.48)';
+      image.fillRect(0,0,image.canvas.width,image.canvas.height);
+      texture.image=image.canvas;
+    }else if(stone||oak){
       const image=canvas(texture.image.width,texture.image.height);
       image.drawImage(texture.image,0,0);
       const n=stone?3:4;
       for(let k=0;k<n;k++){
         const offset=k*image.canvas.width/n;
-        image.fillStyle=stone?'rgba(66,63,62,.51)':'rgba(25,19,15,.55)';
+        image.fillStyle=stone?'rgba(66,63,62,.41)':'rgba(25,19,15,.43)';
         image.fillRect(offset,0,2,image.canvas.height);
         if(stone)image.fillRect(0,offset,image.canvas.width,2);
-        image.fillStyle='rgba(255,242,208,.33)';
+        image.fillStyle='rgba(255,242,208,.23)';
         image.fillRect(offset+2,0,1,image.canvas.height);
         if(stone)image.fillRect(0,offset+2,image.canvas.width,1);
       }
@@ -71,6 +81,7 @@ export function finish(name,color,roughness,meters){
   }));
   map.colorSpace=T.SRGBColorSpace;
   const m=new T.MeshStandardMaterial({color,map,normalMap:normal,roughnessMap:wear,roughness,metalness:0});
+  m.normalScale.setScalar(cloth?.32:oak?.46:stone?.54:.6);
   m.userData.meters=meters;
   return m;
 }
@@ -120,6 +131,14 @@ export function bakeFloor(level,fixtures,floors){
   // Diffuse sky reaches the outer curtain wall and the atrium through its roof.
   for(let z=-32;z<30;z+=6.2)for(const x of [-34,34])pool(light,x,z,7.5,6.2,'68,107,146');
   for(let x=-32;x<34;x+=6.2)for(const z of [-34,30])pool(light,x,z,6.2,7.5,'72,108,139');
+  // Reflected daylight in the window bays and grazing light beside each lobby.
+  // Both are integrated into the existing map, including on the low preset.
+  for(const side of [-1,1]){
+    for(let z=-31;z<30;z+=6.2)pool(light,side*30,z,7,3.4,'62,89,124');
+    for(const z of [-28,-15,-4,6,14,24]){
+      pool(light,side*15.4,z,5.6,3.1,side<0?'104,71,39':'58,84,96');
+    }
+  }
   if(level){
     for(let z=-32;z<30;z+=10)pool(light,0,z,15,12,'73,93,110');
   }else{
@@ -131,7 +150,12 @@ export function bakeFloor(level,fixtures,floors){
   for(const b of SOLIDS){
     if(b.y>level+.13 || b.y+b.h<level+.02 || b.kind==='glass')continue;
     const thin=b.kind==='rail'||b.kind==='frame';
-    occlude(ao,b.x,b.z,b.w,b.d,thin?.34:1);
+    const table=b.kind==='desk'||b.kind==='table'||b.kind==='kiosk';
+    occlude(ao,b.x,b.z,b.w,b.d,thin?.34:table?.45:1);
+    if(table){
+      // Separate the two feet from the softer shadow of the tabletop.
+      for(const s of [-1,1])occlude(ao,b.x+s*b.w*.39,b.z,b.w*.12,b.d*.75,.64);
+    }
   }
   for(const x of [-10.9,10.9])for(const z of [-29,-16,-5,8,21,27]){
     occlude(ao,x,z,.86,.86);
@@ -140,9 +164,10 @@ export function bakeFloor(level,fixtures,floors){
     pool(light,b.x,b.z,2+b.w*.42,2+b.d*.42,'51,57,58');
     pool(alert,b.x,b.z,2.5+b.w*.5,2.5+b.d*.5,'236,236,236');
   }
-  const maps={aoMap:lightTexture(ao),lightMap:lightTexture(light),lightMapIntensity:2.4,
+  const maps={aoMap:lightTexture(ao),lightMap:lightTexture(light),lightMapIntensity:2.67,
     emissiveMap:lightTexture(alert),emissive:new T.Color(0xff3e1f),emissiveIntensity:0};
   for(const mat of floors)Object.assign(mat,maps);
+  floors[0].aoMapIntensity=1.13;
 }
 
 // Windows on the neighbouring office towers. One repeating façade serves the
@@ -176,7 +201,9 @@ export function signs(scene,items){
   for(const [i,{text,sub,x,y,z,width}] of items.entries()){
     const col=i%cols,row=Math.floor(i/cols);
     ctx.save();ctx.translate(col*w,row*h);
-    ctx.fillStyle='#263139';ctx.fillRect(0,0,w,h);
+    const finish=ctx.createLinearGradient(0,0,0,h);
+    finish.addColorStop(0,'#34454f');finish.addColorStop(.8,'#202c34');
+    ctx.fillStyle=finish;ctx.fillRect(0,0,w,h);
     ctx.fillStyle='#47606a';ctx.fillRect(7,7,w-14,2);
     ctx.fillStyle='#36474e';ctx.fillRect(7,h-10,w-14,2);
     ctx.fillStyle=y>4?'#86d7ea':'#ebb96c';ctx.fillRect(23,30,6,98);
@@ -204,16 +231,16 @@ export function signs(scene,items){
 // halo share the ceiling map, avoiding a light and blended sprite per panel.
 export function ceiling(){
   const ctx=canvas(768,768);
-  ctx.fillStyle='#1f272f';ctx.fillRect(0,0,768,768);
+  ctx.fillStyle='#313a41';ctx.fillRect(0,0,768,768);
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){
     const l=67+(c*7+r*13)%5;
     ctx.fillStyle='rgb('+l+','+(l+10)+','+(l+14)+')';
     ctx.fillRect(c*96+1,r*96+1,94,94);
-    ctx.fillStyle='#636f75';ctx.fillRect(c*96+1,r*96+1,93,1);
+    ctx.fillStyle='#5d686f';ctx.fillRect(c*96+1,r*96+1,93,1);
   }
   for(const x of [192,576]){
     const y=x===192?234:534;
-    pool(ctx,x,y,184,207,'100,118,121');
+    pool(ctx,x,y,193,220,'112,127,130');
     ctx.fillStyle='#26323a';ctx.fillRect(x-104,y-14,208,28);
     ctx.fillStyle='#bccbd3';ctx.fillRect(x-97,y-9,194,18);
     ctx.fillStyle='#fbf2df';ctx.fillRect(x-93,y-6,186,12);
@@ -275,11 +302,13 @@ export function monitor(){
 export function sky(scene){
   const geometry=new T.SphereGeometry(106,16,14);
   const vertex=geometry.attributes.position,colors=[];
-  const horizon=new T.Color(0xe4d9c4),blue=new T.Color(0x6099c7);
+  const horizon=new T.Color(0xe6dbca),blue=new T.Color(0x548fc1);
+  const sun=new T.Vector3(-13,26,12).normalize(),v=new T.Vector3();
   for(let i=0;i<vertex.count;i++){
-    const y=vertex.getY(i)/106;
-    const c=horizon.clone().lerp(blue,Math.sqrt(Math.max(0,y)));
-    colors.push(c.r,c.g,c.b);
+    v.fromBufferAttribute(vertex,i).normalize();
+    const c=horizon.clone().lerp(blue,Math.sqrt(Math.max(0,v.y)));
+    const glow=Math.pow(Math.max(0,v.dot(sun)),18);
+    colors.push(c.r+1.16*glow,c.g+.83*glow,c.b+.52*glow);
   }
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
   const material=new T.MeshBasicMaterial({vertexColors:true,side:T.BackSide,depthWrite:false,fog:false});

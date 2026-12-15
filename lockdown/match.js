@@ -1,10 +1,11 @@
+import { profileFor } from './roster.js';
 import { ATTACK_SPAWNS, GUARD_SPAWNS, BOUNDS, UPPER, ROUTES, VARIANTS, SOLIDS, SLAB_SOLIDS, ROUND_TIME, DEFUSE_TIME, MEDKIT_POINTS,
-  block, routePoint, surfaces } from './tower.js';
+  AMMO_POINTS, block, routePoint, surfaces } from './tower.js';
 import { GADGETS, nearestDoor, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
 
 export const WEAPONS = [
   { key:'2', name: '战术冲锋枪', capacity: 26, stock: 104, interval: .118, reload: 1.56, body: 34, head: 100 },
-  { key:'1', name: '备用手枪', capacity: 12, stock: 36, interval: .241, reload: 1.21, body: 28, head: 84 },
+  { key:'1', name: '备用手枪', capacity: 12, stock: 36, interval: .225, reload: 1.21, body: 28, closeBody: 34, head: 84 },
   { key:'3', name: '精确狙击枪', capacity: 5, stock: 20, interval: 1.05, reload: 2.05, body: 108, head: 145 },
 ];
 export const RESPAWN_TIME = {unit:5,hostile:10};
@@ -25,6 +26,7 @@ const GUARD_KITS = [
 ];
 const RADIUS = .33;
 const ATTACK_RANGE = 26;
+const FINAL_PUSH = 14;
 const SPACING = 1.12;
 const W = Math.ceil((BOUNDS.x2-BOUNDS.x1)/SPACING);
 const D = Math.ceil((BOUNDS.z2-BOUNDS.z1)/SPACING);
@@ -84,7 +86,7 @@ export function rayWorld(game,o,d,limit,throughGlass=false,impact=null) {
   return result;
 }
 
-function clearLine(game,o,end,{smoke=true,throughGlass=true}={}) {
+export function clearLine(game,o,end,{smoke=true,throughGlass=true}={}) {
   const d=end.map((v,i)=>v-o[i]);
   const len=Math.hypot(...d);
   if(len<.07)return true;
@@ -287,10 +289,12 @@ function fixPoint(game,p) {
 
 const ammunition = ()=>WEAPONS.map(w=>({rounds:w.capacity,reserve:w.stock}));
 
-function person(id,team,slot,p,loadout) {
-  return { id,team,slot,...p,hp:100,yaw:team==='unit'?0:Math.PI,pitch:0,crouch:false,
+function person(id,team,slot,p,kit) {
+  const profile=profileFor(team,slot,id===0);
+  const loadout={...kit,primary:profile.primary??kit.primary};
+  return { id,team,slot,name:profile.name,profile,...p,hp:100,yaw:team==='unit'?0:Math.PI,pitch:0,crouch:false,
     fallAt:Infinity,shootAt:0,next:0,hitAt:-10,thinkAt:id*.013,target:null,readyAt:Infinity,
-    stride:0,gaitPhase:0,approach:0,route:null,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
+    stride:0,gaitPhase:0,approach:0,route:null,stayUntil:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
     loadout,kit:{...loadout},weapon:loadout.primary,ammo:ammunition(),
     reloadAt:0,equipAt:0,checkKitAt:3+id*.43,actionUntil:0,action:null,
     respawnAt:Infinity,shieldUntil:0,life:0,killCount:0,deathCount:0,damageDealt:0,
@@ -303,11 +307,12 @@ export function createMatch(variantId='server',round=1,spawnChoice=0) {
   const playerSide=sideForRound(round);
   const game={variant,round,solids:[...SOLIDS],rays:[...SOLIDS,...SLAB_SOLIDS,...STEPS],
     time:0,remaining:ROUND_TIME,status:'playing',endReason:'',winner:null,events:[],
-    sites:variant.sites.map(site=>({...site,hold:0,defuser:null,secured:false})),
+    sites:variant.sites.map(site=>({...site,hold:0,defuser:null,runner:null,responder:null,secured:false,securedBy:null})),
     spawnOptions:{unit:ATTACK_SPAWNS,hostile:GUARD_SPAWNS},
-    order:'advance',orderSpot:null,seed:913+layout*137,lastNoise:null,beepAt:0,actors:[],
+    coordinateAt:0,seed:913+layout*137,lastNoise:null,beepAt:0,actors:[],
     devices:[],smokes:[],wedges:[],brokenGlass:new Set(),nextObject:1,
-    medkits:MEDKIT_POINTS.map((point,id)=>({...point,id,used:false}))};
+    medkits:MEDKIT_POINTS.map((point,id)=>({...point,id,used:false})),
+    ammoPacks:AMMO_POINTS.map((point,id)=>({...point,id,used:false}))};
   game.nav=newNavigation();
   const playerLoadout={primary:0,grenade:2,smoke:2,decoy:1,trip:1,wedge:1};
   const entry=ATTACK_SPAWNS[0];
@@ -334,12 +339,6 @@ export function createMatch(variantId='server',round=1,spawnChoice=0) {
     return actor;
   });
   game.actors=[...attackers,...defenders].sort((a,b)=>a.id-b.id);
-  const roundIndex=round-1+layout*2;
-  if(roundIndex%5<3){
-    const sniper=game.actors[1+(roundIndex*4)%9];
-    sniper.loadout={...sniper.loadout,primary:2};
-    sniper.kit.primary=sniper.weapon=2;
-  }
   game.player=game.actors[0];
   Object.assign(game.player,{recoil:0,vx:0,vz:0,vy:0,grounded:true,body:1.7,fallFrom:game.player.y,killer:null,sprinting:false,
     spawnChoice:Number.isInteger(spawnChoice)&&game.spawnOptions[playerSide][spawnChoice]?spawnChoice:0});
@@ -405,6 +404,7 @@ function damage(game,a,amt,source,region) {
   if(a.hp===0){
     a.fallAt=game.time;
     a.respawnAt=game.time+RESPAWN_TIME[a.team];
+    if(a!==game.player)game.coordinateAt=0;
     a.deathCount++;
     if(source)source.killCount++;
     if(a===game.player)a.killer=source&&source.team!==a.team?source:null;
@@ -478,7 +478,10 @@ function respawn(game,a) {
     equipAt:game.time+.7,checkKitAt:game.time+3+a.id*.24,action:null,actionUntil:0,
   });
   if(a===game.player)Object.assign(a,{vx:0,vz:0,vy:0,recoil:0,grounded:true,body:1.7,fallFrom:p.y,killer:null,sprinting:false});
-  if(a.team==='unit'){a.route=null;if(a!==game.player)a.siteCall=site.call;}
+  if(a!==game.player){
+    a.route=null;a.siteCall=site.call;a.stayUntil=0;
+    game.coordinateAt=0;
+  }
   game.events.push({type:'respawn',actor:a,index:p.index});
 }
 
@@ -491,13 +494,38 @@ function rebuild(game,changed){
   game.nav={...patchNavigation(game.nav,changed,obstacles),fields:new Map()};
 }
 
-const equipmentWorld={supported,blocked,ray:rayWorld,rebuild,damage};
+const equipmentWorld={supported,blocked,ray:rayWorld,normal:faceNormal,rebuild,damage};
+
+function throwVisible(game,a,b){
+  return sameFloor(a,b)&&clearLine(game,eye(a),[b.x,b.y+(b.crouch?1:1.4),b.z],{throughGlass:false});
+}
+
+// Only adjust distance when the reticle is close to a visible opponent.
+// Looking above or beside them leaves the player's free throw untouched.
+function throwRange(game,view){
+  const p=game.player,from=eye(p);
+  let best=0,error=Infinity;
+  for(const b of game.actors){
+    if(!alive(b)||p.team===b.team)continue;
+    const dx=b.x-p.x,dz=b.z-p.z,range=Math.hypot(dx,dz);
+    if(range<5||range>ATTACK_RANGE||dx*view[0]+dz*view[2]<=0)continue;
+    const lateral=Math.abs(dx*view[2]-dz*view[0]);
+    const height=from[1]+range*Math.tan(p.pitch)-b.y;
+    if(lateral>.32+range*.025||height<-.12||height>(b.crouch?1.52:1.92))continue;
+    const miss=lateral/range;
+    if(miss>=error||!throwVisible(game,p,b))continue;
+    best=range;error=miss;
+  }
+  return best;
+}
 
 export function equip(game,key){
   const p=game.player;
   if(!GADGETS[key])return false;
   if(alive(p)&&!p.kit[key]){game.events.push({type:'notice',label:GADGETS[key].name+'已用完'});return false;}
-  return useEquipment(game,p,key,aimVector(p),equipmentWorld);
+  const view=aimVector(p);
+  const range=key==='grenade'||key==='smoke'?throwRange(game,view):0;
+  return useEquipment(game,p,key,view,equipmentWorld,range);
 }
 
 export function selectWeapon(game,index) {
@@ -558,8 +586,13 @@ function shot(game,a,d,base,critical) {
     rebuild(game,impacts.map(hit=>hit.pane));
   }
   let dealt=0;
-  if(target)dealt=damage(game,target,region==='head'?critical:Math.round(base*BODY_DAMAGE[region]),a,region);
-  else for(const brace of game.wedges) {
+  if(target){
+    // Scale the NPC's own base by the same curve. Critical hits stay unchanged.
+    const w=WEAPONS[a.weapon];
+    const bonus=w.closeBody?(w.closeBody/w.body-1)*clamp((9-n)/4.5,0,1):0;
+    const amount=region==='head'?critical:Math.round(base*(1+bonus)*BODY_DAMAGE[region]);
+    dealt=damage(game,target,amount,a,region);
+  }else for(const brace of game.wedges) {
     if(rayBox(from,d,brace)>n+.015)continue;
     brace.hp-=base;
     if(brace.hp<=0){
@@ -591,14 +624,6 @@ function playerFire(game,focus) {
   const d=aimVector({yaw:p.yaw+(random(game)-.5)*spread,pitch:p.pitch+p.recoil*.009+(random(game)-.5)*spread});
   shot(game,p,d,w.body,w.head);
   p.recoil=Math.min(4,p.recoil+(p.weapon===0?.54:.69));
-}
-
-export function setOrder(game,order) {
-  const objectiveOrder=game.player.team==='unit'?'defuse':'protect';
-  if(game.status!=='playing'||!['advance','follow','hold',objectiveOrder].includes(order))return;
-  game.order=order;
-  game.orderSpot={x:game.player.x,y:game.player.y,z:game.player.z};
-  game.events.push({type:'order',order});
 }
 
 function updatePlayer(game,dt,input) {
@@ -640,13 +665,16 @@ function updatePlayer(game,dt,input) {
 
 function candidates(game,a) {
   let best=null, rank=ATTACK_RANGE;
+  const alert=a.team==='hostile'?assignedSite(game,a):null;
   for(const b of game.actors) {
     if(b.team===a.team||!alive(b))continue;
     const d=distance(a,b);
-    if(d>=rank||!visible(game,a,b))continue;
+    const urgent=alert?.hold>.2&&b.id===alert.defuser;
+    if(d>=(urgent?ATTACK_RANGE:rank)||!visible(game,a,b))continue;
     const bearing=Math.atan2(b.x-a.x,a.z-b.z);
     const delta=Math.atan2(Math.sin(bearing-a.yaw),Math.cos(bearing-a.yaw));
     if(d>6&&Math.abs(delta)>1.69&&a.target!==b&&game.time-a.hitAt>.48)continue;
+    if(urgent)return b;
     best=b;rank=d;
   }
   return best;
@@ -659,47 +687,35 @@ function coverPoint(game,a) {
   return fixPoint(game,spot);
 }
 
-function botGoal(game,a) {
-  const p=game.player,b=assignedSite(game,a);
-  const order=a.team===p.team?game.order:'advance';
-  const task=game.sites.find(site=>!site.secured&&site.defuser===a.id);
-  if(task)return task;
-  if(order==='hold'&&alive(p)){
-    const q=game.orderSpot;
-    return fixPoint(game,{x:q.x+(a.slot%2?-1:1)*(2+a.slot*.43),y:q.y,z:q.z+(a.slot<3?1.9:-1.9)});
-  }
-  if(order==='follow'&&alive(p)){
-    const spread=(a.slot%2?1:-1)*1.7, back=a.slot<3?2:4;
-    const spot={x:p.x+Math.cos(p.yaw)*spread-Math.sin(p.yaw)*back,y:p.y,
-      z:p.z+Math.sin(p.yaw)*spread+Math.cos(p.yaw)*back};
-    return walkClear(game,p,spot)?spot:p;
-  }
+function botGoal(game,a,b) {
   if(a.team==='hostile') {
-    if(b.defuser!==null&&b.hold>.2)return b;
-    if(order==='protect'||b.call!==a.siteCall)return coverPoint(game,a);
-    if(a.heard&&a.heard.until>game.time)return a.heard;
+    if(b.hold>.2&&b.responder===a.id)return b;
+    if(b.call!==game.sites[a.slot%2].call||b.hold>.2)return coverPoint(game,a);
+    if(b.responder!==a.id&&a.heard&&a.heard.until>game.time&&sameFloor(a.heard,b)&&distance(a.heard,b)<16)return a.heard;
     return a.post;
   }
-  if(order==='advance'&&a.heard?.decoy&&a.heard.until>game.time)return a.heard;
+  const lead=b.runner===a.id&&b.defuser===null;
+  if(!lead&&a.heard?.decoy&&a.heard.until>game.time)return a.heard;
   if(a.y>=UPPER-.03)a.approach=2;
   if(b.y===UPPER&&a.approach<2&&a.route){
     const via=routePoint(a.route,a.approach===1);
     if(distance(a,via)>1.4)return via;
     a.approach++;
-    return a.approach===2?coverPoint(game,a):routePoint(a.route,true);
+    if(a.approach<2)return routePoint(a.route,true);
   }
-  return coverPoint(game,a);
+  return lead?b:coverPoint(game,a);
 }
 
 function botEquipment(game,a,target,range,task){
   if(task||a.checkKitAt>game.time)return;
   a.checkKitAt=game.time+1.30+random(game)*1.38;
-  if(target&&range>5&&range<12&&a.kit.grenade&&random(game)<.49){
-    const yaw=Math.atan2(target.x-a.x,a.z-target.z);
-    useEquipment(game,a,'grenade',aimVector({yaw,pitch:.09}),equipmentWorld);
-  } else if(a.kit.smoke&&target&&range>7.2&&(a.hp<66||a.team==='unit'&&a.slot===3)&&random(game)<.5) {
-    const yaw=Math.atan2(target.x-a.x,a.z-target.z);
-    useEquipment(game,a,'smoke',aimVector({yaw,pitch:-.13}),equipmentWorld);
+  if(target&&range>5&&range<=ATTACK_RANGE&&throwVisible(game,a,target)){
+    const wantsSmoke=range>7.2&&(a.hp<66||a.profile.prefersSmoke);
+    const key=wantsSmoke&&a.kit.smoke&&random(game)<.5?'smoke'
+      :a.kit.grenade&&random(game)<.42?'grenade':null;
+    if(!key)return;
+    const dx=target.x-a.x,dz=target.z-a.z,r=Math.hypot(dx,dz);
+    useEquipment(game,a,key,[dx/r,0,dz/r],equipmentWorld,r);
   } else if(a.team==='hostile'&&!target&&distance(a,assignedSite(game,a))<11.8&&game.time>10&&random(game)<.52){
     const key=a.kit.trip?'trip':a.kit.decoy?'decoy':a.kit.wedge&&nearestDoor(game,a)?'wedge':null;
     if(key)useEquipment(game,a,key,aimVector(a),equipmentWorld);
@@ -709,10 +725,12 @@ function botEquipment(game,a,target,range,task){
 function botFire(game,a,target,delta){
   if(game.time<a.next||game.time<a.readyAt||a.reloadAt)return;
   let m=a.ammo[a.weapon];
-  if((a.weapon===2&&delta<10)||(m.rounds<=0&&a.weapon!==1&&delta<8.5&&a.ammo[1].rounds>0)){
+  // Two permanent specialists share the existing slow cadence. Keep the
+  // primary uncommon indoors, with separate thresholds to avoid switch loops.
+  if((a.weapon===2&&delta<13)||(m.rounds<=0&&a.weapon!==1&&delta<8.5&&a.ammo[1].rounds>0)){
     a.weapon=1;a.next=game.time+.26;return;
   }
-  if(a.weapon===1&&delta>(a.loadout.primary===2?14:10.3)&&a.ammo[a.loadout.primary].rounds>0){
+  if(a.weapon===1&&delta>(a.loadout.primary===2?18:10.3)&&a.ammo[a.loadout.primary].rounds>0){
     a.weapon=a.loadout.primary;a.next=game.time+.27;return;
   }
   m=a.ammo[a.weapon];
@@ -727,7 +745,7 @@ function botFire(game,a,target,delta){
   const base=marksman?(enemy?60:64):sidearm?(enemy?12:14):enemy?19:21;
   shot(game,a,adjusted.map(v=>v/size),base,marksman?84:base+12);
   m.rounds--;
-  a.next=game.time+(marksman?2.4:sidearm?.53:enemy?.47:.43)+random(game)*.21;
+  a.next=game.time+(marksman?2.4:sidearm?.50:enemy?.47:.43)+random(game)*.21;
 }
 
 const intel=(target,until)=>({x:target.x,y:target.y,z:target.z,crouch:target.crouch,id:target.id,until});
@@ -736,10 +754,11 @@ function combatPlan(game,a,threat,partners){
   const current=nearestNode(game,a);
   const plan={threat,graph:game.nav,until:game.time+1.85+(a.id%4)*.22,cover:null,peek:null};
   if(!current||Math.abs(a.y-threat.y)>1.0)return plan;
+  const duty=a.team==='hostile'?assignedSite(game,a):null;
+  const anchor=duty?.responder===a.id;
   const steps=field(game,current);
   const support=partners.find(b=>b.contact?.id===threat.id&&b.contact.until>game.time);
-  const flank=support&&(support.id<a.id||support.loadout.primary===2)&&a.loadout.primary!==2
-    &&(a.team!==game.player.team||game.order!=='hold');
+  const flank=support&&(support.id<a.id||support.loadout.primary===2)&&a.loadout.primary!==2;
   const front=eye(threat);
   const range=distance(a,threat), preferred=a.loadout.primary===2?12:7.6;
   const base=support??a;
@@ -748,6 +767,7 @@ function combatPlan(game,a,threat,partners){
   for(const n of localNodes(game,a,5)){
     const travel=steps[n.id];
     if(travel<0||travel>8||Math.abs(a.y-n.y)>.42||distance(a,n)>5.8)continue;
+    if(anchor&&distance(n,duty)>7.5)continue;
     const d=distance(n,threat);
     if(d<Math.min(3.2,range*.73)||d>ATTACK_RANGE)continue;
     const covered=!clearLine(game,front,[n.x,n.y+.98,n.z],{smoke:false});
@@ -768,6 +788,7 @@ function combatPlan(game,a,threat,partners){
 
 function updateBot(game,a,dt) {
   if(!alive(a))return;
+  const style=a.profile;
   loadMagazine(game,a);
   let target=a.target;
   const task=game.sites.find(site=>!site.secured&&site.defuser===a.id);
@@ -775,7 +796,7 @@ function updateBot(game,a,dt) {
     const previous=target;
     target=candidates(game,a);
     a.target=target;
-    if(target)a.contact=intel(target,game.time+2.35);
+    if(target)a.contact=intel(target,game.time+style.memory);
     if(target&&target!==previous)a.readyAt=game.time+(a.team==='unit'?.27:.30)+random(game)*.19;
     const heard=game.lastNoise;
     if(!target&&heard&&heard.team!==a.team&&(heard.decoy||((a.team==='hostile'||heard.sprint)&&a.id%2))
@@ -783,16 +804,18 @@ function updateBot(game,a,dt) {
       a.heard={...heard,until:game.time+3.8};
     a.thinkAt=game.time+.11+(a.id%4)*.037;
   }
-  const partners=game.actors.filter(b=>b!==a&&b.id!==0&&b.team===a.team&&alive(b)&&distance(a,b)<12.5);
+  const partners=game.actors.filter(b=>b!==a&&b.id!==0&&b.team===a.team&&alive(b)&&distance(a,b)<style.teamRadius);
   const known=a.contact?.until>game.time?a.contact:partners.find(b=>b.target&&b.contact?.until>game.time)?.contact;
   const threat=known&&game.actors.some(b=>b.id===known.id&&alive(b))?known:null;
-  const urgent=a.team==='hostile'&&assignedSite(game,a).hold>.2;
+  const site=assignedSite(game,a);
+  const urgent=a.team==='hostile'?site.hold>.2&&site.responder===a.id
+    :site.runner===a.id&&site.defuser===null&&game.remaining<=FINAL_PUSH;
   if(!threat||task||urgent)a.plan=null;
   else if(!a.plan||a.plan.threat.id!==threat.id||a.plan.graph!==game.nav||game.time>a.plan.until||distance(threat,a.plan.threat)>3.8)
     a.plan=combatPlan(game,a,threat,partners);
-  const resting=a.plan?.cover&&(a.reloadAt>game.time||game.time-a.hitAt<.57||(game.time+a.id*.53)%3.2<1.02);
+  const resting=a.plan?.cover&&(a.reloadAt>game.time||game.time-a.hitAt<style.recovery||(game.time+a.id*.53)%3.2<style.coverTime);
   const position=resting?a.plan.cover:a.plan?.peek;
-  const goal=position??botGoal(game,a);
+  const goal=task??position??botGoal(game,a,site);
   const atSite=task&&canDefuse(game,a,task), inPosition=position&&distance(a,position)<.62;
   a.crouch=Boolean(atSite||resting&&inPosition||!task&&!position&&threat&&a.stride<1.3);
   const delta=target?distance(a,target):Infinity;
@@ -813,7 +836,7 @@ function updateBot(game,a,dt) {
         x+=(a.x-buddy.x)*push;z+=(a.z-buddy.z)*push;
       }
     }
-    const speed=a.crouch?2.23:fighting&&position?3.12:a.team==='unit'?4.45:3.30;
+    const speed=(a.crouch?2.23:fighting&&position?3.12:a.team==='unit'?4.45:3.30)*style.pace;
     const step=Math.min(k,speed*dt)/Math.max(1,Math.hypot(x,z));
     move(game,a,x*step,z*step,dt);
     advanceGait(game,a,dt,a.crouch);
@@ -826,10 +849,10 @@ function updateBot(game,a,dt) {
   }else{
     a.stride=0;a.stalledFor=0;
   }
-  const aim=fighting?target:inPosition&&threat?threat:moving?next:null;
+  const aim=fighting?target:inPosition&&threat?threat:moving?next:a.team==='hostile'?site:null;
   if(aim) {
     const yaw=Math.atan2(aim.x-a.x,a.z-aim.z), diff=yaw-a.yaw;
-    a.yaw+=Math.atan2(Math.sin(diff),Math.cos(diff))*Math.min(1,dt*9);
+    a.yaw+=Math.atan2(Math.sin(diff),Math.cos(diff))*Math.min(1,dt*style.turn);
   }
   a.pitch+=((fighting?Math.atan2(target.y-a.y,Math.max(delta,.5)):0)-a.pitch)*Math.min(1,dt*7);
 }
@@ -844,60 +867,138 @@ export function nearbySite(game,a=game.player) {
   return game.sites.find(site=>canDefuse(game,a,site))??null;
 }
 
-export function nearbyMedkit(game) {
+function nearbyPack(game,packs) {
   const p=game.player;
   if(!alive(p))return null;
   const from=eye(p);
-  return game.medkits.find(kit=>{
+  return packs.find(kit=>{
     if(kit.used||!sameFloor(p,kit)||distance(p,kit)>1.65)return false;
     const offset=[kit.x-from[0],kit.y+.25-from[1],kit.z-from[2]], len=Math.hypot(...offset);
     return rayWorld(game,from,offset.map(v=>v/len),len)>=len-.05;
   })??null;
 }
 
-function collectMedkit(game) {
+export const nearbyMedkit=game=>nearbyPack(game,game.medkits);
+export const nearbyAmmoPack=game=>nearbyPack(game,game.ammoPacks);
+
+// Restock up to two magazines per weapon. Never refill the active magazine
+// or cancel an in-progress reload.
+const refill=(m,i)=>clamp(WEAPONS[i].stock-m.reserve,0,2*WEAPONS[i].capacity);
+export const ammoGain=p=>p.ammo.reduce((sum,m,i)=>sum+refill(m,i),0);
+
+// The prompt and the pickup share the same limits. Each listed item gains one.
+export function packGain(p){
+  const amount=ammoGain(p);
+  const items=Object.keys(GADGETS).filter(key=>p.kit[key]<p.loadout[key]);
+  return amount||items.length?{amount,items}:null;
+}
+
+function collectPack(game) {
   const p=game.player, kit=p.hp<100&&nearbyMedkit(game);
-  if(!kit)return;
-  const amount=Math.min(40,100-p.hp);
-  p.hp+=amount;kit.used=true;
-  game.events.push({type:'medkit',actor:p,amount});
+  if(kit){
+    const amount=Math.min(40,100-p.hp);
+    p.hp+=amount;kit.used=true;
+    game.events.push({type:'medkit',actor:p,amount});
+    return;
+  }
+  const pack=nearbyAmmoPack(game);
+  if(!pack)return;
+  const gain=packGain(p);
+  if(!gain)return;
+  p.ammo.forEach((m,i)=>{m.reserve+=refill(m,i);});
+  for(const key of gain.items)p.kit[key]++;
+  pack.used=true;
+  game.events.push({type:'ammoPack',actor:p,...gain});
+}
+
+// Estimate travel from the existing navigation fields. When the difference is
+// small, keep the current runner instead of swapping roles at every doorway.
+function closestBot(game,group,site,incumbent=null){
+  if(!group.length)return null;
+  const goal=nearestNode(game,site);
+  if(!goal)return null;
+  const costs=field(game,goal);
+  let best=null,score=Infinity;
+  for(const a of group){
+    const node=nearestNode(game,a),steps=node?costs[node.id]:-1;
+    if(steps<0)continue;
+    const eta=steps/a.profile.pace-(a.id===incumbent?4:0);
+    if(eta<score){score=eta;best=a;}
+  }
+  return best;
+}
+
+function transfer(game,a,site){
+  a.siteCall=site.call;a.stayUntil=game.time+8;
+  a.route=null;a.approach=0;a.plan=null;a.navStep=null;a.avoid=null;a.heard=null;
+}
+
+// A public site alert outranks recent contacts. Two reports of the same
+// opponent are still a single sighting, not a reason to abandon a post.
+function sitePressure(game,squad,site){
+  if(site.hold>.2)return 3;
+  const seen=new Set();
+  for(const {contact} of squad){
+    if(contact?.until>game.time&&sameFloor(contact,site)&&distance(contact,site)<13)seen.add(contact.id);
+  }
+  return Math.min(seen.size,2);
+}
+
+function reinforce(game,squad,sites,job){
+  const groups=sites.map(site=>squad.filter(a=>a.siteCall===site.call));
+  const vacant=squad.length>=2&&groups.some(group=>!group.length);
+  // Give the first helper time to arrive before rerouting another. Filling a
+  // vacancy after a casualty always takes precedence over an active alert.
+  if(!vacant&&squad.some(a=>a.stayUntil>game.time))return;
+  const [left,right]=sites.map(site=>sitePressure(game,squad,site));
+  const busy=left!==right&&Math.max(left,right)>=2;
+  const smaller=groups[0].length<groups[1].length?0:1;
+  const need=vacant||!busy?smaller:left>right?0:1;
+  const dest=sites[need],origin=sites[1-need],source=groups[1-need];
+  if(groups[need].length>=Math.floor(squad.length/2)+(busy?1:0))return;
+  if(source.length<2&&!(squad.length===1&&dest.hold>.2))return;
+  const free=source.filter(a=>a.id!==origin.defuser&&
+    (vacant||!a.target&&(a.id!==origin[job]||source.length===1)));
+  const helper=closestBot(game,free,dest);
+  if(helper)transfer(game,helper,dest);
+}
+
+function coordinateTeams(game){
+  game.coordinateAt=game.time+.8;
+  const sites=game.sites.filter(site=>!site.secured);
+  for(const team of ['unit','hostile']){
+    const squad=game.actors.filter(a=>a!==game.player&&a.team===team&&alive(a));
+    const job=team==='unit'?'runner':'responder';
+    if(sites.length===1){
+      for(const a of squad)if(a.siteCall!==sites[0].call)transfer(game,a,sites[0]);
+    }else if(sites.length===2&&squad.length)reinforce(game,squad,sites,job);
+    for(const site of sites){
+      const group=squad.filter(a=>a.siteCall===site.call);
+      site[job]=closestBot(game,group,site,site[job])?.id??null;
+    }
+  }
 }
 
 function chooseDefusers(game,input) {
-  const p=game.player;
+  const p=game.player,choices=new Map();
   const humanSite=input.interact&&stationary(p)&&game.time-p.hitAt>.27?nearbySite(game,p):null;
-  const choices=new Map(), occupied=new Set();
-  if(humanSite){choices.set(humanSite,p);occupied.add(p.id);}
-  const assignNew=p.team!=='unit'||!alive(p)||game.order==='defuse';
-  // A respawn is not a squad order. Finish an active teammate's hold unless
-  // the player takes over or explicitly redirects the squad (new orderSpot).
-  if(!assignNew){
-    for(const site of game.sites){
-      if(site===humanSite||site.secured||!site.hold||site.startOrder!==game.orderSpot)continue;
-      const owner=game.actors.find(a=>a.id===site.defuser);
-      if(owner&&owner!==p&&alive(owner))choices.set(site,owner);
+  for(const site of game.sites){
+    if(site.secured)continue;
+    if(site===humanSite){choices.set(site,p);continue;}
+    // An assignment alone never starts a hold or silences a moving NPC.
+    let chosen=null;
+    for(const a of game.actors){
+      if(a===p||game.time-a.hitAt<=.27||!canDefuse(game,a,site))continue;
+      if(a.id===site.defuser){chosen=a;break;}
+      // Wait for a break in recent contact before starting, but finish an
+      // existing hold and give the objective priority as the clock runs out.
+      if(game.remaining>FINAL_PUSH&&a.contact?.until>game.time)continue;
+      if(!chosen||a.id===site.runner)chosen=a;
     }
-    return choices;
-  }
-  const squad=game.actors.filter(a=>a.id!==p.id&&a.team==='unit'&&alive(a));
-  const sites=game.sites.filter(site=>!site.secured&&site!==humanSite);
-  for(const site of sites){
-    const incumbent=squad.find(a=>a.id===site.defuser&&distance(a,site)<7.0);
-    if(!incumbent)continue;
-    choices.set(site,incumbent);occupied.add(incumbent.id);
-  }
-  for(const site of sites){
-    if(choices.has(site))continue;
-    const goal=nearestNode(game,site);
-    if(!goal)continue;
-    const costs=field(game,goal);
-    let chosen=null,best=Infinity;
-    for(const a of squad){
-      if(occupied.has(a.id)||!sameFloor(a,site)||distance(a,site)>6.4)continue;
-      const n=nearestNode(game,a),cost=n?costs[n.id]:-1;
-      if(cost>=0&&cost<best){chosen=a;best=cost;}
+    if(chosen){
+      if(chosen.siteCall!==site.call){transfer(game,chosen,site);game.coordinateAt=0;}
+      choices.set(site,chosen);
     }
-    if(chosen){choices.set(site,chosen);occupied.add(chosen.id);}
   }
   return choices;
 }
@@ -924,7 +1025,12 @@ export function tick(game,dt,input={}) {
   if(game.status!=='playing'||dt<=0)return;
   game.time+=dt;
   game.remaining=Math.max(0,ROUND_TIME-game.time);
-  if(game.remaining<=1e-6){finish(game,'hostile','倒计时归零，仍有装置未拆除');return;}
+  if(game.remaining<=1e-6){
+    game.remaining=0;
+    const remaining=game.sites.filter(site=>!site.secured).map(site=>site.call);
+    finish(game,'hostile','倒计时归零，'+remaining.join('、')+' 点仍存活');
+    return;
+  }
   if(game.time>=game.beepAt){
     const site=game.sites.filter(site=>!site.secured).sort((a,b)=>distance(a,game.player)-distance(b,game.player))[0];
     game.events.push({type:'beep',site});
@@ -933,7 +1039,7 @@ export function tick(game,dt,input={}) {
   for(const a of game.actors)if(!alive(a)&&a.respawnAt<=game.time+1e-6)respawn(game,a);
   updatePlayer(game,dt,input);
   updateEquipment(game,dt,equipmentWorld);
-  if((input.pickup??input.interact)&&!canDefuse(game))collectMedkit(game);
+  if((input.pickup??input.interact)&&!canDefuse(game))collectPack(game);
   const choices=chooseDefusers(game,input);
   for(const site of game.sites){
     if(site.secured)continue;
@@ -943,17 +1049,17 @@ export function tick(game,dt,input={}) {
       site.defuser=id;
     }
   }
+  if(game.time>=game.coordinateAt)coordinateTeams(game);
   for(const a of game.actors.slice(1))updateBot(game,a,dt);
   for(const [site,actor] of choices){
     if(defuseBlocked(game,site,actor,input)){interruptDefuse(game,site,actor,input);continue;}
-    if(!site.hold){
-      site.startOrder=game.orderSpot;
-      game.events.push({type:'defuseStart',actor,site});
-    }
+    if(!site.hold)game.events.push({type:'defuseStart',actor,site});
     site.hold+=dt;
     if(site.hold+1e-6<DEFUSE_TIME)continue;
-    site.hold=DEFUSE_TIME;site.secured=true;site.defuser=null;
+    site.hold=DEFUSE_TIME;site.secured=true;site.securedBy=actor.id;site.defuser=null;
+    site.runner=site.responder=null;game.coordinateAt=0;
     game.events.push({type:'siteSecured',actor,site});
   }
   if(game.sites.every(site=>site.secured))finish(game,'unit','两处装置均已拆除');
+  else if(game.coordinateAt===0)coordinateTeams(game);
 }

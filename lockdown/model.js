@@ -36,11 +36,14 @@ export const enamel=new T.MeshStandardMaterial({vertexColors:true,roughness:.45,
 export class Model {
   constructor(bones=null){
     this.bones=bones;
+    if(bones)this.bind=new T.Matrix4();
     this.positions=[];this.normals=[];this.colours=[];this.triangles=[];this.uv=[];
     this.joints=[];this.weights=[];
   }
-  at(joint){
-    this.bone=joint;
+  at(joint,width=1,height=1,depth=1){
+    // Fit the clothing in local space before baking the joint's bind pose.
+    // This leaves the animated skeleton and the lengths of its limbs unscaled.
+    this.bind.makeScale(width,height,depth).premultiply(joint.matrixWorld);
     this.boneIndex=this.bones.indexOf(joint);
     return this;
   }
@@ -49,7 +52,7 @@ export class Model {
     transform.rotation.set(rx,ry,rz);
     transform.scale.set(w,h,d);
     transform.updateMatrix();
-    if(this.bone)transform.matrix.premultiply(this.bone.matrixWorld);
+    if(this.bind)transform.matrix.premultiply(this.bind);
     normalTransform.getNormalMatrix(transform.matrix);
     colour.setHex(tint);
     const {position,normal:directions}=geometry.attributes;
@@ -103,7 +106,7 @@ export class Model {
     shell.computeVertexNormals();
     this.add(shell,tint,0,0,0,1,1,1,rx);
     if(blend){
-      const parent=this.bones.indexOf(this.bone.parent);
+      const parent=this.bones.indexOf(this.bones[this.boneIndex].parent);
       for(let i=0;i<vertices.length/3;i++){
         const t=Math.max(0,Math.min(1,1+vertices[i*3+1]/blend))*.47;
         const at=offset+i*4;

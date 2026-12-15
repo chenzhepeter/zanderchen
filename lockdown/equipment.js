@@ -9,7 +9,10 @@ export const GADGETS = {
 };
 const dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 const clamp = (v,a,b) => Math.min(b,Math.max(a,v));
-export const GRENADE_RADIUS = 7.25;
+export const GRENADE_RADIUS = 7.75;
+const GRENADE_DAMAGE = 72;
+const SMOKE_RADIUS = 4;
+const SMOKE_DURATION = 13;
 
 export function nearestDoor(game, actor) {
   let nearest=null, best=3.05;
@@ -27,7 +30,7 @@ function overlapsDoor(a,d){
     &&Math.abs(a.x-d.x)<d.w/2+.43&&Math.abs(a.z-d.z)<d.d/2+.43;
 }
 
-export function useEquipment(game,a,key,view,world){
+export function useEquipment(game,a,key,view,world,foeDistance=0){
   if(game.status!=='playing'||a.hp<=0||!GADGETS[key]||!a.kit[key]||a.equipAt>game.time)return false;
   const [dx,dy,dz]=view;
   const len=Math.hypot(dx,dz)||1;
@@ -61,11 +64,20 @@ export function useEquipment(game,a,key,view,world){
     game.devices.push(e);
   }else{
     const y=a.y+(a.crouch?.96:1.28);
-    const clearance=world.ray(game,[a.x,y,a.z],[ux,0,uz],.62);
-    if(clearance<.38)return reject('前方遮挡，无法投掷');
-    const speed=key==='smoke'?10.4:12.4;
-    game.devices.push({x:a.x+ux*.41,y,z:a.z+uz*.41,key,owner:a,serial:game.nextObject++,
-      vx:dx*speed,vz:dz*speed,vy:2.7+dy*speed,until:game.time+(key==='smoke'?1.16:1.4)});
+    const offset=.41, x=a.x+ux*offset,z=a.z+uz*offset;
+    if(world.ray(game,[a.x,y,a.z],[ux,0,uz],.5)<offset+.055||world.blocked(game,x,y-.06,z,.06,.12))
+      return reject('前方遮挡，无法投掷');
+    const smoke=key==='smoke',speed=smoke?21.5:22.5;
+    let horizontal=len*speed,vy=clamp(2.7+dy*speed,-12,11.4);
+    if(foeDistance){
+      // Match the flat-floor travel of the 60 Hz bounce animation. A throw
+      // samples the range once, never steering towards an actor in flight.
+      const reach=smoke?foeDistance-Math.min(3,foeDistance*.16):foeDistance;
+      horizontal=Math.min(speed,(reach-offset)/(a.crouch?.99:1.055));
+      vy=4.2;
+    }
+    game.devices.push({x,y,z,key,owner:a,serial:game.nextObject++,
+      vx:ux*horizontal,vz:uz*horizontal,vy,until:game.time+(smoke?1.16:1.4)});
   }
   a.kit[key]--;
   a.equipAt=game.time+(placeable?.52:.62);
@@ -109,10 +121,13 @@ function arc(game,d,dt,world) {
   const velocity=[d.vx,d.vy,d.vz], len=Math.hypot(...velocity);
   if(len<.001)return;
   const ray=velocity.map(v=>v/len);
-  const hit=world.ray(game,[d.x,d.y,d.z],ray,len*dt);
-  if(hit<len*dt-.001){
-    d.x+=ray[0]*Math.max(0,hit-.055);d.y+=ray[1]*Math.max(0,hit-.055);d.z+=ray[2]*Math.max(0,hit-.055);
-    d.vx*=-.29;d.vz*=-.29;d.vy=Math.abs(d.vy)*.31;
+  const impact={};
+  const hit=world.ray(game,[d.x,d.y,d.z],ray,len*dt,false,impact);
+  if(impact.block){
+    const point=[d.x+ray[0]*hit,d.y+ray[1]*hit,d.z+ray[2]*hit];
+    const [nx,ny,nz]=world.normal(impact.block,point);
+    d.x=point[0]+nx*.055;d.y=point[1]+ny*.055;d.z=point[2]+nz*.055;
+    d.vx*=nx?-.29:.67;d.vy*=ny?-.31:.67;d.vz*=nz?-.29:.67;
   }else{
     d.x+=d.vx*dt;d.y+=d.vy*dt;d.z+=d.vz*dt;
   }
@@ -129,7 +144,7 @@ function trigger(d,a){
 }
 
 function burst(game,d,world){
-  const strength=d.key==='grenade'?67:d.key==='trip'?52:48;
+  const strength=d.key==='grenade'?GRENADE_DAMAGE:d.key==='trip'?52:48;
   const radius=d.key==='grenade'?GRENADE_RADIUS:d.key==='trip'?2.85:3.4;
   const o=[d.x,d.y+.20,d.z];
   for(const a of game.actors){
@@ -150,8 +165,8 @@ export function updateEquipment(game,dt,world){
       if(d.until>game.time){live.push(d);continue;}
       if(d.key==='smoke'){
         const support=world.supported(d.x,d.z,d.y,.13);
-        const y=Number.isFinite(support)?support:d.y;
-        game.smokes.push({x:d.x,y,z:d.z,serial:d.serial,born:game.time,until:game.time+11.5,radius:3.75});
+        const y=Number.isFinite(support)&&d.y-support<1.3?support:d.y;
+        game.smokes.push({x:d.x,y,z:d.z,serial:d.serial,born:game.time,until:game.time+SMOKE_DURATION,radius:SMOKE_RADIUS});
         game.events.push({type:'fog',x:d.x,y,z:d.z});
       }else burst(game,d,world);
     }else{

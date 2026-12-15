@@ -1,31 +1,72 @@
-import { stairsAt, UPPER, MEDKIT_POINTS } from './tower.js';
+import { stairsAt, UPPER, MEDKIT_POINTS, AMMO_POINTS, BOUNDS, SOLIDS, ROUTES, holes } from './tower.js';
 
 const T=globalThis.THREE;
+const staticBounds=SOLIDS.filter(b=>b.h>.15&&b.kind!=='rail').map(b=>({
+  x1:b.x-b.w/2,x2:b.x+b.w/2,z1:b.z-b.d/2,z2:b.z+b.d/2,block:b,
+}));
 
-// Under a desk or ceiling, the sun's shadow map cannot give the boots a
-// contact edge. Draw both footprints for all ten characters in a single pass.
+// Restrict each projected silhouette to the connected floor at the actor.
+// At corners, clipping to the nearer face is deliberately conservative.
+function exclude(bounds,x,z,r){
+  const left=r.x1-x,right=x-r.x2,near=r.z1-z,far=z-r.z2;
+  const dx=Math.max(left,right),dz=Math.max(near,far);
+  if(dx>1.9||dz>1.9)return;
+  if(dx<0&&dz<0){bounds.z=bounds.x;return;}
+  if(dx>dz){
+    if(left>=0)bounds.z=Math.min(bounds.z,r.x1);
+    else bounds.x=Math.max(bounds.x,r.x2);
+  }else{
+    if(near>=0)bounds.w=Math.min(bounds.w,r.z1);
+    else bounds.y=Math.max(bounds.y,r.z2);
+  }
+}
+
+function floorBounds(bounds,x,z,y,game){
+  bounds.set(BOUNDS.x1,BOUNDS.z1,BOUNDS.x2,BOUNDS.z2);
+  for(const r of y===UPPER?holes:ROUTES)exclude(bounds,x,z,r);
+  for(const r of staticBounds){
+    const b=r.block;
+    if(b.y>y+.12||b.y+b.h<y+.04||game.brokenGlass?.has(b))continue;
+    exclude(bounds,x,z,r);
+  }
+  for(const b of game.wedges){
+    if(Math.abs(y-b.y)>.1)continue;
+    exclude(bounds,x,z,{x1:b.x-b.w/2,x2:b.x+b.w/2,z1:b.z-b.d/2,z2:b.z+b.d/2});
+  }
+}
+
+// Two footprints per actor, with ten additional low-cost silhouette segments
+// on higher settings. All characters and floor props still share one draw.
 export function contactShadows(scene){
-  const capacity=20+MEDKIT_POINTS.length+2;
+  const capacity=12*10+MEDKIT_POINTS.length+AMMO_POINTS.length+2;
   const density=new T.InstancedBufferAttribute(new Float32Array(capacity),1);
+  const clip=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4);
   const plane=new T.PlaneGeometry().rotateX(-Math.PI/2);
   plane.setAttribute('density',density.setUsage(T.DynamicDrawUsage));
+  plane.setAttribute('bounds',clip.setUsage(T.DynamicDrawUsage));
   const material=new T.ShaderMaterial({
     transparent:true,depthWrite:false,
     vertexShader:`
       attribute float density;
+      attribute vec4 bounds;
       varying float weight;
       varying vec2 offset;
+      varying vec4 edge;
       void main(){
+        vec4 p=instanceMatrix*vec4(position,1.);
+        edge=vec4(p.xz-bounds.xy,bounds.zw-p.xz);
         weight=density;
         offset=uv*2.-1.;
-        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+        gl_Position=projectionMatrix*modelViewMatrix*p;
       }`,
     fragmentShader:`
       varying float weight;
       varying vec2 offset;
+      varying vec4 edge;
       void main(){
         float falloff=max(0.,1.-dot(offset,offset));
-        gl_FragColor=vec4(.016,.022,.028,weight*falloff*falloff);
+        float clipEdge=smoothstep(0.,.04,min(min(edge.x,edge.y),min(edge.z,edge.w)));
+        gl_FragColor=vec4(.016,.022,.028,weight*falloff*falloff*clipEdge);
         #include <colorspace_fragment>
       }`,
   });
@@ -34,43 +75,92 @@ export function contactShadows(scene){
   batch.frustumCulled=false;
   batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
   scene.add(batch);
-  const pose=new T.Object3D();
-  return (figures,game)=>{
-    let count=0;
+  const pose=new T.Object3D(),floor=new T.Vector4(),tread=new T.Vector4();
+  const unbounded=new T.Vector4(-100,-100,100,100);
+  const start=new T.Vector3(),end=new T.Vector3();
+  const sunlight=scene.children.find(node=>node.isDirectionalLight&&node.castShadow);
+  // Ray direction per metre of vertical drop. Tests also construct a bare scene.
+  const drop=sunlight?sunlight.position.y-sunlight.target.position.y:52;
+  const dx=sunlight?(sunlight.target.position.x-sunlight.position.x)/drop:.5;
+  const dz=sunlight?(sunlight.target.position.z-sunlight.position.z)/drop:-24/52;
+  let count=0;
+
+  function stamp(x,y,z,angle,w,d,alpha,limit){
+    pose.position.set(x,y+.017,z);
+    pose.rotation.y=angle;
+    pose.scale.set(w,1,d);
+    pose.updateMatrix();
+    batch.setMatrixAt(count,pose.matrix);
+    clip.setXYZW(count,limit.x,limit.y,limit.z,limit.w);
+    density.setX(count++,alpha);
+  }
+
+  function segment(a,b,level,width,opacity,extend=0){
+    start.setFromMatrixPosition(a.matrixWorld);
+    end.set(0,-extend,0).applyMatrix4(b.matrixWorld);
+    const u=start.x+dx*(start.y-level),v=start.z+dz*(start.y-level);
+    const x=end.x+dx*(end.y-level)-u,z=end.z+dz*(end.y-level)-v;
+    stamp(u+x*.5,level,v+z*.5,Math.atan2(-z,x),width+Math.hypot(x,z),width,opacity,floor);
+  }
+
+  return (figures,game,options={})=>{
+    count=0;
     for(const actor of game.actors){
       const v=figures.get(actor.id);
       if(!v?.skin.visible)continue;
-      const cos=Math.cos(actor.yaw),sin=Math.sin(actor.yaw);
+      const root=v.skin.position,yaw=-v.skin.rotation.y,cos=Math.cos(yaw),sin=Math.sin(yaw);
       const down=actor.hp<=0;
-      const fall=down?Math.min(1,(game.time-actor.fallAt)/.45):0;
+      const fall=down?Math.min(1,((game.effectTime??game.time)-actor.fallAt)/.45):0;
+      const level=root.y>UPPER/2?UPPER:0;
+      const stairs=stairsAt(root.x,root.z);
+      if(!stairs)floorBounds(floor,root.x,root.z,level,game);
       for(const side of v.sides){
         const x=side.hip.position.x+side.x;
         const z=v.pelvis.position.z+side.z-.047;
-        const px=actor.x+x*cos-z*sin,pz=actor.z+x*sin+z*cos;
-        // Do not stretch a single shadow over multiple treads.
-        const stairs=stairsAt(px,pz);
-        const level=stairs?Math.ceil(16*(stairs.z2-pz)/(stairs.z2-stairs.z1))*UPPER/16+.025:side.floor;
-        pose.position.set(px,level+.017,pz);
-        pose.rotation.y=-actor.yaw;
-        pose.scale.set(.51+fall*.34,1,stairs?.53:.73+fall*.34);
-        pose.updateMatrix();
-        batch.setMatrixAt(count,pose.matrix);
-        density.setX(count++,down?.24:.54*Math.max(.25,1-side.lift*5));
+        const px=root.x+x*cos-z*sin,pz=root.z+x*sin+z*cos;
+        const step=stairsAt(px,pz);
+        let limits=floor;
+        if(step){
+          const depth=(step.z2-step.z1)/16;
+          const index=Math.ceil(16*(step.z2-pz)/(step.z2-step.z1));
+          const top=step.z2-index*depth;
+          limits=tread.set(step.x1,top,step.x2,top+depth);
+        }else{
+          // Beyond a stair edge the solved ankle can be over an open shaft.
+          if(Math.abs(side.floor-level)>.03)continue;
+          if(stairs)limits=unbounded;
+        }
+        // The solver already determined the support height; sampling again at
+        // another point on the shoe would let contact and sole disagree.
+        const opacity=down?.24:.54*Math.max(.08,1-side.lift*5);
+        stamp(px,side.floor,pz,-yaw,.51+fall*.34,step?.53:.73+fall*.34,opacity,limits);
+      }
+      // A long projection would float over the step below. Fade into just
+      // the two clipped footprints as the character approaches the stairs.
+      if(!options.dynamicShadows||!v.shadow||stairs||Math.abs(root.y-level)>.025)continue;
+      let weight=v.shadow;
+      for(const r of ROUTES){
+        const margin=Math.max(r.x1-root.x,root.x-r.x2,r.z1-root.z,root.z-r.z2);
+        weight*=Math.min(1,margin/.58);
+      }
+      if(weight<=.01)continue;
+      v.skin.updateMatrixWorld(true);
+      segment(v.pelvis,v.head,level,.69,.27*weight);
+      segment(v.head,v.head,level,.43,.23*weight);
+      for(const side of v.sides){
+        segment(side.hip,side.knee,level,.36,.22*weight);
+        segment(side.knee,side.ankle,level,.29,.21*weight);
+        segment(side.shoulder,side.elbow,level,.29,.18*weight);
+        segment(side.elbow,side.elbow,level,.26,.18*weight,.26);
       }
     }
-    // Reuse the same pass for the floor props that can disappear in a round.
-    for(const group of [game.medkits,game.sites])for(const item of group){
+    for(const group of [game.medkits,game.ammoPacks,game.sites])for(const item of group){
       if(item.used)continue;
-      const kit=group===game.medkits;
-      pose.position.set(item.x,item.y+.017,item.z);
-      pose.rotation.y=kit?item.id*1.3+.3:0;
-      pose.scale.set(kit?1.24:1.66,1,kit?.95:1.08);
-      pose.updateMatrix();
-      batch.setMatrixAt(count,pose.matrix);
-      density.setX(count++,.63);
+      const kit=group!==game.sites;
+      stamp(item.x,item.y,item.z,kit?item.id*1.3+.3:0,kit?1.24:1.66,kit?.95:1.08,.63,unbounded);
     }
     batch.visible=count>0;
     batch.count=count;
-    batch.instanceMatrix.needsUpdate=density.needsUpdate=true;
+    batch.instanceMatrix.needsUpdate=density.needsUpdate=clip.needsUpdate=true;
   };
 }

@@ -91,10 +91,11 @@ function dust(){
 
 export function skylight(scene){
   const shafts=lightColumns(),motes=dust();
+  motes.layers.set(1);
   scene.add(shafts,motes);
-  return (camera,enabled,animated,time)=>{
-    shafts.visible=enabled;
-    motes.visible=enabled&&animated&&Math.abs(camera.position.x)<22;
+  return (camera,profile,animated,time)=>{
+    shafts.visible=profile.shafts;
+    motes.visible=profile.dust&&animated&&Math.abs(camera.position.x)<22;
     if(motes.visible)motes.material.uniforms.time.value=time;
   };
 }

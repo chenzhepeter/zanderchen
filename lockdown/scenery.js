@@ -1,6 +1,6 @@
 import { BOUNDS, UPPER, ROUTES, SOLIDS, SLABS, DOORWAYS } from './tower.js';
 import { finish, bakeFloor, facade, signs, doorReader, monitor, ceiling, sky } from './finishes.js';
-import { wayfinding, safetyGlass } from './wayfinding.js';
+import { wayfinding, safetyGlass, glazing } from './wayfinding.js';
 const T=globalThis.THREE;
 export const unitBox=new T.BoxGeometry(1,1,1);
 const basic=color=>new T.MeshBasicMaterial({color});
@@ -10,48 +10,82 @@ export const surface=(color,roughness=.66,metalness=.1,extra={})=>new T.MeshStan
 // second channel is a top-down projection for baked light and contact shadows.
 function batch(scene,groups){
   const a=unitBox.attributes;
+  const optional=[];
   for(const [mat,boxes] of groups){
     const p=[],n=[],uv=[],uv1=[],color=[],indices=[],scale=mat.userData.meters??1;
-    const shade=mat.isMeshStandardMaterial&&!mat.transparent&&!mat.lightMap;
+    const shade=!!mat.isMeshStandardMaterial&&!mat.transparent&&!mat.lightMap;
     // Floor coatings and ceilings cover existing solid slabs. Keep only the
     // exposed face (+Y, -Y or monitor +Z) rather than six coplanar sides.
     const face=mat.lightMap?2:mat.userData.face;
     const first=face===undefined?0:face*4,last=face===undefined?a.position.count:first+4;
     const boxIndex=face===undefined?unitBox.index.array:unitBox.index.array.subarray(0,6);
-    for(const [x,y,z,w,h,d] of boxes){
+    for(const [x,y,z,w,h,d,bevel,tread] of boxes){
       const base=p.length/3;
+      const tall=h>2.8&&h<4.1;
       for(let i=first;i<last;i++){
         const nx=a.normal.getX(i),ny=a.normal.getY(i),nz=a.normal.getZ(i);
-        const vx=x+a.position.getX(i)*w,vy=y+a.position.getY(i)*h,vz=z+a.position.getZ(i)*d;
+        const inset=ny===1?2*bevel:0;
+        const vx=x+a.position.getX(i)*(w-inset),vz=z+a.position.getZ(i)*(d-inset);
+        const vy=y+a.position.getY(i)*h-(ny===0&&a.position.getY(i)>0?bevel:0);
         p.push(vx,vy,vz);n.push(nx,ny,nz);
         if(mat.userData.unitUV)uv.push(a.uv.getX(i),a.uv.getY(i));
         else uv.push((nx?-nx*vz:nz?nz*vx:vx)/scale,(ny?-ny*vz:vy)/scale);
         if(mat.lightMap)uv1.push((vx-BOUNDS.x1)/(BOUNDS.x2-BOUNDS.x1),(BOUNDS.z2-vz)/(BOUNDS.z2-BOUNDS.z1));
         if(shade){
-          // Darker footings, cool light from curtain walls, warm west wing.
-          const baseHeight=vy>UPPER-.02?UPPER:0;
-          const foot=Math.min(1,Math.max(0,(vy-baseHeight)/.83));
-          const value=ny===1?1:ny===-1?.68:.59+.41*foot;
-          const sky=Math.max(0,(Math.max(Math.abs(vx),Math.abs(vz+2))-22)/12);
-          color.push(value*(vx<-13?1.09:1),value*(1+sky*.1),value*(1+sky*.24));
+          // Bounce from the warm panels and cool curtain wall. Vertex lighting
+          // interpolates over large flat wall surfaces on every quality tier.
+          const level=vy>UPPER-.02?UPPER:0;
+          const foot=T.MathUtils.clamp((vy-level)/.83,0,1);
+          const top=T.MathUtils.clamp((vy-level)/3.78,0,1);
+          const sky=T.MathUtils.clamp((Math.max(Math.abs(vx),Math.abs(vz+2))-21)/12,0,1);
+          let value=ny===1?1:ny===-1?.68:.59+.41*foot;
+          if(tall&&!ny)value*=.63+top*.74;
+          // Occlusion where a tread meets the next riser.
+          if(tread&&ny===1&&vz<z)value*=.39;
+          const warm=vx<-13?1.08:1;
+          color.push(value*warm,value*(1+sky*.095),value*(1+sky*.24));
+        }else if(face===3){
+          // A continuous cool-to-warm shift over the ceiling slabs.
+          color.push(1-vx*.006,1-vx*.001,1+vx*.0045);
         }
       }
       for(const i of boxIndex)indices.push(base+i);
+      if(bevel){
+        // Join each inset top edge to its vertical side. Eight triangles per
+        // selected desk / stair / seat, sharing the parent material and batch.
+        const top=y+h*.5;
+        for(const [dx,dz] of [[0,1],[1,0],[0,-1],[-1,0]]){
+          const k=p.length/3;
+          for(const [s,r] of [[-1,0],[1,0],[1,bevel],[-1,bevel]]){
+            const vx=x+(dx+s*dz)*(w*.5-r),vz=z+(dz-s*dx)*(d*.5-r);
+            p.push(vx,top-bevel+r,vz);
+            n.push(dx*Math.SQRT1_2,Math.SQRT1_2,dz*Math.SQRT1_2);
+            uv.push(vx/scale,-vz/scale);
+            const gain=tread&&dz<0?.5:1.04;
+            color.push(gain,gain,gain);
+          }
+          indices.push(k,k+1,k+2,k,k+2,k+3);
+        }
+      }
     }
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(p,3));
     g.setAttribute('normal',new T.Float32BufferAttribute(n,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
     if(uv1.length)g.setAttribute('uv1',new T.Float32BufferAttribute(uv1,2));
-    if(shade)g.setAttribute('color',new T.Float32BufferAttribute(color,3));
+    if(color.length)g.setAttribute('color',new T.Float32BufferAttribute(color,3));
     g.setIndex(indices);
     // Devices and instanced rails reuse some finishes without colour attributes.
-    const material=shade?mat.clone():mat;
-    if(shade)material.vertexColors=true;
+    const material=color.length?mat.clone():mat;
+    if(color.length)material.vertexColors=true;
     const mesh=new T.Mesh(g,material);
-    mesh.castShadow=shade;mesh.receiveShadow=!!mat.isMeshStandardMaterial&&!mat.transparent;
+    mesh.castShadow=shade&&!mat.userData.decor;
+    mesh.receiveShadow=!!mat.isMeshStandardMaterial&&!mat.transparent;
+    if(mat.userData.decor)mesh.layers.set(1);
+    if(mat.userData.optional)optional.push(mesh);
     scene.add(mesh);
   }
+  return optional;
 }
 
 function instances(scene,geometry,material,transforms,shadow=true){
@@ -77,42 +111,67 @@ function worldLight(renderer,scene) {
   detail(studio,basic(0xe0f5ff),unitBox,4,8,-5,16,1,11);
   detail(studio,basic(0x23333e),unitBox,0,-7,0,18,1,18);
   const generator=new T.PMREMGenerator(renderer);
-  scene.environment=generator.fromScene(studio,.033).texture;
-  scene.environmentIntensity=.46;
+  const environment=generator.fromScene(studio,.033);
+  scene.environment=environment.texture;
+  scene.environmentIntensity=.59;
   generator.dispose();
   studio.traverse(o=>{if(o.isMesh)o.material.dispose();});
+  return environment;
 }
 
 export function buildTower(scene,renderer){
   const safe=new T.Color(0x548781),danger=new T.Color(0xb76b46);
   const m={
-    stone:finish('limestone',0xd3d6d3,.46,3.35), oak:finish('oak',0xd8c5ab,.64,2.0),
-    carpet:finish('carpet',0xbad0dc,.99,2.5), concrete:finish('concrete',0xbec7cc,.83,3),
+    stone:finish('limestone',0xb7c7ce,.38,3.35), oak:finish('oak',0xf2d5b5,.54,2.0),
+    carpet:finish('carpet',0xb0c6d1,.94,2.5), concrete:finish('concrete',0xc2c9cc,.83,3),
     anodized:surface(0x344b54,.39,.56), trim:surface(0x25333a,.48,.43),
     cream:surface(0xe1ddd0,.58), brass:surface(0xc49751,.36,.62), cloth:surface(0x4c666c,.89),
     plant:surface(0x435d3c,.9), leaf:surface(0x698b4d,.78,0,{side:T.DoubleSide}), soil:surface(0x433933,.9),
     skyline:facade(),ceiling:ceiling(),monitor:monitor(),escape:basic(safe),
-    panel:surface(0xbbc6c8,.61,.15),
-    glass:surface(0x83b2c3,.23,.23,{transparent:true,opacity:.24,depthWrite:false}),
-    rail:surface(0x83bfce,.17,.25,{transparent:true,opacity:.18,depthWrite:false}),
+    panel:surface(0xbac8cf,.59,.13), fittings:surface(0x82929c,.34,.59),
+    rooftop:basic(0x405566),
+    glass:glazing(0x96bace,.21),
+    rail:safetyGlass(true),
     led:basic(0xc0edf6), warm:basic(0xffdfaf), green:basic(0x6ce3b1), red:basic(0xe8765c),
   };
+  for(const mat of [m.brass,m.fittings,m.rooftop])mat.userData.decor=true;
+  for(const mat of [m.fittings,m.rooftop])mat.userData.optional=true;
   const ground=[m.stone.clone(),m.carpet],upper=[m.stone.clone(),m.carpet.clone()];
   const floors=[...ground,...upper];
-  scene.background=new T.Color(0xb1ccdf);scene.fog=new T.FogExp2(0xadbfcc,.0105);
+  scene.background=new T.Color(0xb1ccdf);scene.fog=new T.FogExp2(0x9eb9cd,.0125);
   const dome=sky(scene);
-  scene.add(new T.HemisphereLight(0xe8f3fc,0x786958,1.14));
-  worldLight(renderer,scene);
-  const sun=new T.DirectionalLight(0xffe8cc,2.25);
+  scene.add(new T.HemisphereLight(0xe3f3ff,0x9a8a76,1.39));
+  let environment=worldLight(renderer,scene);
+  const sun=new T.DirectionalLight(0xffe4be,2.64);
   sun.position.set(-26,56,22);sun.target.position.set(0,4,-2);sun.castShadow=true;
-  sun.shadow.mapSize.set(1536,1536);
+  sun.shadow.autoUpdate=false;
+  renderer.shadowMap.autoUpdate=false;
   Object.assign(sun.shadow.camera,{left:-48,right:48,top:48,bottom:-48,near:.5,far:128});
   sun.shadow.normalBias=.042;sun.shadow.bias=-.00009;
   scene.add(sun,sun.target);
+  // This map contains only permanent architecture. Characters, pickups,
+  // breakable panes and objective devices are excluded even on the first frame.
+  let shadowSize=-1;
+  function configureShadows(profile){
+    const size=profile.shadows?profile.shadowSize:0;
+    if(size===shadowSize)return;
+    shadowSize=size;
+    // Keep Three's light and shadow sampler counts in sync when switching to
+    // the no-shadow profile on an existing WebGL context.
+    sun.castShadow=renderer.shadowMap.enabled=size>0;
+    sun.intensity=size?2.64:1.26;
+    if(sun.shadow.map){
+      sun.shadow.map.dispose();
+      sun.shadow.map=null;
+    }
+    if(!size)return;
+    sun.shadow.mapSize.set(size,size);
+    sun.shadow.needsUpdate=renderer.shadowMap.needsUpdate=true;
+  }
   const group=new Map(),fixtures=[],windows=[],labels=[],rails=[],stems=[],leaves=[],readers=[];
-  const box=(mat,x,y,z,w,h,d)=>{
+  const box=(mat,x,y,z,w,h,d,bevel=0,tread=false)=>{
     if(!group.has(mat))group.set(mat,[]);
-    group.get(mat).push([x,y,z,w,h,d]);
+    group.get(mat).push([x,y,z,w,h,d,bevel,tread]);
   };
   const light=(x,y,z,w,d,soft=true)=>{
     box(m.trim,x,y+.06,z,w+.17,.12,d+.13);
@@ -217,7 +276,7 @@ export function buildTower(scene,renderer){
     const {x,z,w,d,h,y,kind}=b;
     if(kind==='desk'||kind==='table'||kind==='exhibit'||kind==='case'||kind==='kiosk'){
       const table=kind==='table';
-      box(kind==='case'?m.trim:m.oak,x,y+h*.68,z,w,h*.20,d);
+      box(kind==='case'?m.trim:m.oak,x,y+h*.68,z,w,h*.20,d,.024);
       box(m.anodized,x,y+h*.54,z,w*.95,.049,d*.95);
       for(const side of [-1,1]){
         box(m.trim,x+side*w*.39,y+h*.27,z,w*.105,h*.54,d*.74);
@@ -230,10 +289,10 @@ export function buildTower(scene,renderer){
           box(m.trim,xx,y+h*.81,z-.07,.39,.035,.18);
           box(m.trim,xx,y+h*.98,z-.08,.63,.37,.061);
           box((i+Math.round(x+z))%4===0?m.anodized:m.monitor,xx,y+h*.98,z-.045,.59,.32,.009);
-          box(m.green,xx+.27,y+h*.98-.174,z-.043,.014,.006,.009);
+          box(m.fittings,xx,y+h*.84,z-.074,.076,.16,.041);
           box(m.panel,xx,y+h*.795,z+.30,.42,.028,.16);
-          for(const offset of [-.05,0,.05])box(m.trim,xx-.01,y+h*.811,z+.30+offset,.375,.014,.037);
-          box(m.panel,xx+.31,y+h*.80,z+.30,.063,.046,.095);
+          for(const offset of [-.05,0,.05])box(m.fittings,xx-.01,y+h*.811,z+.30+offset,.375,.014,.037);
+          box(m.fittings,xx+.31,y+h*.80,z+.30,.063,.046,.095,.009);
         }
       }
       if(kind==='desk'||table){
@@ -254,18 +313,19 @@ export function buildTower(scene,renderer){
         box(m.panel,x,y+.995*h,z,w*.82,.055,d*.82);
       }
       if(table)for(const s of [-1,1])for(const q of [-.34,0,.34]){
-        box(m.cloth,x+s*(w/2-.34),y+.32,z+d*q,.45,.23,.45);
+        box(m.cloth,x+s*(w/2-.34),y+.32,z+d*q,.45,.23,.45,.035);
         box(m.trim,x+s*(w/2-.27),y+.51,z+d*q,.089,.48,.44);
       }
     }else if(kind==='sofa'){
       box(m.cloth,x,y+.35,z,w,h*.62,d);
       box(m.trim,x,y+.11,z,w*.93,.18,d*.88);
-      box(m.cloth,x,y+h*.68,z-d*.36,w,h*.4,d*.25);
+      box(m.cloth,x,y+h*.68,z-d*.36,w,h*.4,d*.25,.047);
       for(let i=0;i<4;i++){
-        box(m.cloth,x-w*.375+i*w*.25,y+.46,z+d*.07,w*.239,.16,d*.59);
+        box(m.cloth,x-w*.375+i*w*.25,y+.46,z+d*.07,w*.239,.16,d*.59,.039);
       }
     }else if(kind==='planter'){
-      box(m.oak,x,y+.28,z,w,.56,d);
+      box(m.oak,x,y+.28,z,w,.56,d,.024);
+      box(m.fittings,x,y+.061,z,w+.012,.102,d+.012);
       box(m.soil,x,y+.56,z,w*.92,.045,d*.90);
       for(let i=0;i<7;i++){
         const a=i*2.39;
@@ -297,7 +357,7 @@ export function buildTower(scene,renderer){
         }
       }
     }else{
-      box(m.oak,x,y+h/2,z,w,h,d);
+      box(m.oak,x,y+h/2,z,w,h,d,.025);
       for(const side of [-1,1]){
         box(m.trim,x+side*w*.38,y+h/2,z,.12,h+.03,d+.03);
         box(m.brass,x,y+.5*h,z+side*d*.505,w*.43,.09,.08);
@@ -309,6 +369,7 @@ export function buildTower(scene,renderer){
     if(kind==='rail'){
       box(m.rail,x,y+.56,z,w,h,d);
       box(m.anodized,x,y+h,z,Math.max(.13,w),.085,Math.max(.13,d));
+      box(m.fittings,x,y+.048,z,Math.max(.125,w),.084,Math.max(.125,d));
       const long=w>d,l=long?w:d;
       for(let t=-l/2+.1;t<l/2;t+=2.0)box(m.anodized,x+(long?t:0),y+h/2,z+(long?0:t),.065,h,.065);
     }else if(kind==='glass'){
@@ -331,15 +392,19 @@ export function buildTower(scene,renderer){
       }
     }else furniture(b);
   }
-  // All door trim sits on the existing jambs, above or outside the opening.
+  // The wall ends at span/2 and the lintel starts at 2.55 m. Wrap those
+  // faces in metal so the two materials never draw on the same plane.
+  // The reveal is visual only. Keep the header above the 2.53 m brace.
+  const jambWidth=.15,lip=.016,headerBottom=2.54,headerTop=2.68;
   for(const b of DOORWAYS){
     const long=b.w>b.d,span=Math.max(b.w,b.d);
     const trim=(mat,offset,y,w,h,d)=>box(mat,b.x+(long?offset:0),b.y+y,b.z+(long?0:offset),long?w:d,h,long?d:w);
-    trim(m.trim,0,2.615,span+.36,.13,.41);
+    trim(m.trim,0,(headerBottom+headerTop)/2,span+.36,headerTop-headerBottom,.41);
     trim(m.escape,0,2.608,span*.72,.036,.422);
     for(const side of [-1,1]){
-      const offset=(span/2+.075)*side;
-      trim(m.anodized,offset,1.275,.15,2.55,.394);
+      const offset=(span/2+jambWidth/2-lip)*side;
+      trim(m.anodized,offset,1.275,jambWidth,2.55,.394);
+      trim(m.fittings,offset,.115,.154,.225,.398);
       trim(m.brass,offset,.34,.16,.052,.406);
       trim(m.escape,offset,2.12,.055,.55,.407);
       readers.push([b.x+(long?offset:0),b.y+1.32,b.z+(long?0:offset),.123,.26,.445,0,long?0:Math.PI/2]);
@@ -350,8 +415,8 @@ export function buildTower(scene,renderer){
     for(let i=0;i<16;i++){
       const y=(i+1)*UPPER/16,z=r.z2-(i+.5)*s;
       box(m.concrete,c,y/2,z,w,y,s+.018);
-      box(m.stone,c,y-.015,z,w+.04,.079,s);
-      box(m.brass,c,y+.027,z+s*.486,w-.24,.02,.073);
+      box(m.stone,c,y-.015,z,w+.04,.079,s,.013,true);
+      box(m.brass,c,y+.023,z+s*.412,w-.24,.009,.057);
       if(i%3===0)for(const x of [r.x1+.16,r.x2-.16]){
         box(m.anodized,x,y+.43,z,.08,.94,.08);
         box(m.warm,x+(x<c?.19:-.19),y-.095,z+s*.52,.35,.039,.027);
@@ -377,17 +442,17 @@ export function buildTower(scene,renderer){
     const x=i<20?pos:i<30?-edge:edge,z=i<10?-edge:i<20?edge:pos;
     const h=10+(i*37)%31,w=8+(i*13)%5,d=8+(i*7)%6;
     box(m.skyline,x,h/2-12,z,w,h,d);
-    box(m.trim,x,h-11.91,z,w+.25,.22,d+.25);
-    box(m.anodized,x,h-11,z,w*.43,1.9,d*.52);
+    box(m.rooftop,x,h-11.91,z,w+.25,.22,d+.25);
+    box(m.rooftop,x,h-11,z,w*.43,1.9,d*.52);
   }
   bakeFloor(0,fixtures,ground);bakeFloor(UPPER,fixtures,upper);
-  batch(scene,group);
+  const optional=batch(scene,group);
   signs(scene,labels);
   wayfinding(scene);
   // Only the two outward faces show the reader. The other four use its rim.
   const reader=unitBox.clone(),{normal,uv}=reader.attributes;
   for(let i=0;i<normal.count;i++)if(!normal.getZ(i))uv.setXY(i,0,0);
-  instances(scene,reader,doorReader(),readers,false);
+  instances(scene,reader,doorReader(),readers,false).layers.set(1);
   instances(scene,unitBox,m.anodized,rails);
   instances(scene,new T.CylinderGeometry(1,1,1,6),m.plant,stems);
   // A folded, drooping leaf has a small silhouette even close to the player.
@@ -405,8 +470,8 @@ export function buildTower(scene,renderer){
   const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const devices=Array.from({length:2},()=>{
     const bomb=new T.Group();scene.add(bomb);
-    detail(bomb,m.trim,unitBox,0,.185,0,.82,.37,.55,true);
-    detail(bomb,m.anodized,unitBox,0,.377,0,.89,.075,.61,true);
+    detail(bomb,m.trim,unitBox,0,.185,0,.82,.37,.55).receiveShadow=true;
+    detail(bomb,m.anodized,unitBox,0,.377,0,.89,.075,.61).receiveShadow=true;
     const alarm=detail(bomb,m.red,unitBox,.19,.424,-.02,.16,.04,.13);
     const display=detail(bomb,m.led,unitBox,-.16,.422,-.01,.25,.027,.12);
     const indicator=new T.PointLight(0xf85035,0,5,1.8);bomb.add(indicator);indicator.position.set(0,.58,0);
@@ -417,7 +482,18 @@ export function buildTower(scene,renderer){
   });
   let previousGlass,brokenCount=-1;
   return {
-    update(game,camera){
+    rebind(nextRenderer){
+      environment.dispose();
+      sun.shadow.map?.dispose();
+      sun.shadow.map=null;
+      shadowSize=-1;
+      renderer=nextRenderer;
+      renderer.shadowMap.autoUpdate=false;
+      environment=worldLight(renderer,scene);
+    },
+    update(game,camera,profile){
+      configureShadows(profile);
+      for(const mesh of optional)mesh.visible=profile.details;
       dome.position.copy(camera.position);
       // Compact only on shatter or round reset. No per-frame matrix uploads.
       if(previousGlass!==game.brokenGlass||brokenCount!==game.brokenGlass.size){
@@ -436,7 +512,6 @@ export function buildTower(scene,renderer){
       const pulse=reduced?1:.88+.12*Math.sin(game.time*3.6);
       m.escape.color.copy(safe).lerp(danger,alert);
       for(const mat of floors)mat.emissiveIntensity=alert*pulse*.17;
-      sun.intensity=renderer.shadowMap.enabled?2.15:1.14;
       for(const [i,device] of devices.entries()){
         const site=game.sites[i];
         const {bomb,alarm,display,indicator,ring}=device;

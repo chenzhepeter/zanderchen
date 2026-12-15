@@ -1,64 +1,97 @@
 import { DEFUSE_TIME, stairsAt, UPPER } from './tower.js';
-import { rayWorld } from './match.js';
+import { blastSample, createSoundscape, glassSample, soundPath } from './soundscape.js';
 
-let ctx,output,noise,music,room,space,nextBeat=0,beat=0,lastCombat=-10,audible=false;
-let wind,nextBreath=0,effort=0,lastUpdate=0;
+let ctx,output,mix,noise,glass,blast,music,room,space,nextBeat=0,beat=0,lastCombat=-10,audible=false;
+let nextBreath=0,effort=0,lastUpdate=0,nextImpact=0;
+let lastBlast=0,blastLoad=0;
 const steps=new Map();
 const alerts=new Map();
+const voices=new Map();
+
+function silence(){
+  audible=false;
+  lastBlast=blastLoad=0;
+  const now=ctx.currentTime;
+  output.gain.cancelScheduledValues(now);
+  output.gain.setValueAtTime(0,now);
+  space.silence();
+  // Also cancel score notes and delayed layers scheduled ahead of the pause.
+  for(const [source,gain] of voices){
+    source.onended=null;
+    source.stop(now);source.disconnect();gain.disconnect();
+  }
+  voices.clear();
+}
 export function volume(v) {
-  audible=v>0;
-  if(ctx)output.gain.setTargetAtTime(v,ctx.currentTime,.041);
+  if(!ctx)return;
+  if(!(v>0)){
+    silence();
+    ctx.suspend().then(()=>{
+      // A quick resume can arrive before the audio thread handles suspend.
+      if(audible&&ctx.state==='suspended')return ctx.resume();
+    }).catch(()=>{});
+    return;
+  }
+  const now=ctx.currentTime;
+  if(!audible){
+    audible=true;
+    ctx.resume().catch(()=>{});
+    nextBeat=now+.02;beat=0;lastCombat=-10;nextImpact=0;
+    nextBreath=effort=0;lastUpdate=now-.12;steps.clear();alerts.clear();
+  }
+  output.gain.setTargetAtTime(Math.min(1,v)*.82,now+.012,.035);
 }
 export function startAudio(v){
   if(!ctx){
     const Audio=globalThis.AudioContext||globalThis.webkitAudioContext;
     if(!Audio)return;
-    ctx=new Audio();output=ctx.createGain();output.gain.value=0;
+    ctx=new Audio();mix=ctx.createGain();output=ctx.createGain();output.gain.value=0;
+    // Control peaks before the volume slider so quiet settings stay quiet.
     const limiter=ctx.createDynamicsCompressor();
-    limiter.threshold.value=-15;limiter.ratio.value=6;
-    output.connect(limiter).connect(ctx.destination);
-    music=ctx.createGain();music.gain.value=.52;music.connect(output);
-    // A shared pair of early reflections. Music bypasses this bus.
-    room=ctx.createGain();room.connect(output);
-    space=ctx.createGain();space.gain.value=0;room.connect(space);
-    for(const [delay,pan] of [[.038,-.78],[.069,.78]]){
-      const echo=ctx.createDelay(.1),wall=ctx.createBiquadFilter(),stereo=ctx.createStereoPanner();
-      echo.delayTime.value=delay;wall.frequency.value=2300;stereo.pan.value=pan;
-      const tail=ctx.createGain();tail.gain.value=.25;
-      space.connect(echo).connect(wall).connect(stereo).connect(output);
-      wall.connect(tail).connect(echo);
-    }
+    limiter.threshold.value=-14;limiter.knee.value=12;limiter.ratio.value=6;
+    limiter.attack.value=.004;limiter.release.value=.18;
+    mix.connect(limiter).connect(output).connect(ctx.destination);
+    music=ctx.createGain();music.gain.value=.42;music.connect(mix);
+    room=ctx.createGain();room.connect(mix);
     noise=ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate);
     const data=noise.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;
-    const air=ctx.createBufferSource(),vent=ctx.createBiquadFilter();
-    wind=ctx.createGain();wind.gain.value=0;
-    air.buffer=noise;air.loop=true;vent.frequency.value=440;
-    air.connect(vent).connect(wind).connect(output);air.start();
+    glass=glassSample(ctx);
+    blast=blastSample(ctx);
+    space=createSoundscape(ctx,noise,room,mix);
   }
-  volume(v);ctx.resume().catch(()=>{});nextBeat=0;beat=0;lastCombat=-10;
-  nextBreath=lastUpdate=effort=0;steps.clear();alerts.clear();
+  if(audible)silence();
+  volume(v);
+}
+
+function canPlay(amount,bus){
+  // Reserve eight voices for objective cues and first-person feedback.
+  return audible&&ctx.state==='running'&&amount>=.0005&&voices.size<(bus===mix?48:40);
 }
 function voice(src,seconds,amount,pan,filter,when,bus){
-  if(ctx?.state!=='running'||!audible||amount<.0005)return;
   const now=when??ctx.currentTime,g=ctx.createGain(),side=ctx.createStereoPanner();
   side.pan.value=pan;
-  g.gain.setValueAtTime(.0001,now);g.gain.exponentialRampToValueAtTime(amount,now+.005);
-  g.gain.exponentialRampToValueAtTime(.0001,now+seconds);
+  if(src.buffer===glass||src.buffer===blast)g.gain.setValueAtTime(amount,now);
+  else{
+    g.gain.setValueAtTime(.0001,now);g.gain.exponentialRampToValueAtTime(amount,now+.005);
+    g.gain.exponentialRampToValueAtTime(.0001,now+seconds);
+  }
   if(filter)src.connect(filter).connect(side);else src.connect(side);
   side.connect(g).connect(bus??room);
-  if(src.buffer)src.start(now,Math.random()*(src.buffer.duration-seconds));
+  voices.set(src,g);
+  src.onended=()=>{voices.delete(src);src.disconnect();g.disconnect();};
+  if(src.buffer===noise)src.start(now,Math.random()*(noise.duration-seconds));
   else src.start(now);
   src.stop(now+seconds);
 }
 function tone(f,d,g,p=0,{end=f,type='sine',when,bus}={}){
-  if(!ctx||!audible)return;
+  if(!canPlay(g,bus))return;
   const src=ctx.createOscillator(), t=when??ctx.currentTime;
   src.type=type;src.frequency.setValueAtTime(f,t);
   if(end!==f)src.frequency.exponentialRampToValueAtTime(end,t+d*.8);
   voice(src,d,g,p,null,when,bus);
 }
 function knock(freq,d,g,p=0,{type='lowpass',when,bus}={}){
-  if(!ctx||!audible)return;
+  if(!canPlay(g,bus))return;
   const src=ctx.createBufferSource(),f=ctx.createBiquadFilter();
   src.buffer=noise;f.type=type;f.frequency.value=freq;voice(src,d,g,p,f,when,bus);
 }
@@ -75,52 +108,78 @@ const textures={
   stairs:{sole:202,grit:2960,volume:1.08,tail:.15},
 };
 
-function footstep(game,event,observer,d,pan){
+function footstep(game,event,observer){
   const a=event.actor;
-  if(d>=18||game.time<(steps.get(a.id)??0))return;
+  const at=Number.isFinite(event.x)?event:a;
+  if(game.time<(steps.get(a.id)??0)||Math.hypot(at.x-observer.x,at.y-observer.y,at.z-observer.z)>=18)return;
   steps.set(a.id,game.time+.12);
   const self=a===observer;
-  const surface=stepSurface(a);
-  const differentLevel=Math.abs(observer.y-a.y)>UPPER*.75;
-  let occluded=false;
-  if(!self&&d>1){
-    const ear=[observer.x,observer.y+1.42,observer.z];
-    const path=[a.x-ear[0],a.y+.35-ear[1],a.z-ear[2]],len=Math.hypot(...path);
-    occluded=rayWorld(game,ear,path.map(v=>v/len),len)<len-.1;
-  }
-  const material=textures[surface];
+  const {d,pan,gain,damp}=soundPath(game,observer,at,.35);
+  const material=textures[stepSurface(at)];
   const volume=material.volume*(event.sprint?1.3:event.soft?.48:1);
-  const level=volume*(self?1:(occluded?.34:.82)*(differentLevel?.59:1)*(1-d/18)/(1+d*.16));
+  const level=volume*(self?1:gain*.82*(1-d/18)/(1+d*.16));
   if(level<.025)return;
   const pitch=.93+Math.random()*.14;
-  const damp=occluded?.32:differentLevel?.67:1;
   const side=self?(Math.cos(a.gaitPhase)>0?.09:-.09):pan;
   knock(material.sole*3*pitch,material.tail,.104*level,side);
   tone(material.sole*pitch,material.tail,.045*level,side,{end:material.sole*.35});
   knock(material.grit*damp*pitch,.09,.058*level*damp,side,{type:'bandpass',when:ctx.currentTime+.034});
 }
 
+function sample(buffer,gain,pan,cutoff,rate,delay=0){
+  if(!canPlay(gain))return;
+  const source=ctx.createBufferSource();
+  source.buffer=buffer;
+  source.playbackRate.value=rate;
+  const filter=ctx.createBiquadFilter();
+  filter.frequency.value=cutoff;
+  voice(source,buffer.duration/rate,gain,pan,filter,ctx.currentTime+delay);
+}
+
+// Use the visible world contact rather than playing every impact at the
+// emitting actor. Keep the brief material layer local in crowded frames.
+function impact(game,event,observer){
+  if(!event.surface||!event.to||ctx.currentTime<nextImpact||voices.size>=34)return;
+  const [x,y,z]=event.to;
+  if(Math.hypot(x-observer.x,y-observer.y,z-observer.z)>14)return;
+  const {d,pan,gain,damp}=soundPath(game,observer,{x,y,z});
+  const level=gain/(1+d*.21);
+  if(level<.12)return;
+  nextImpact=ctx.currentTime+.042;
+  const kind=event.surface;
+  const metal=['rail','frame','brace','shelf','server','step'].includes(kind);
+  const wood=['desk','table','kiosk','crate','case'].includes(kind);
+  const soft=kind==='sofa'||(kind==='floor'||kind==='slab')&&stepSurface({x,y,z})==='carpet';
+  const pitch=.92+Math.random()*.16;
+  const when=ctx.currentTime+.022;
+  knock((metal?4660:wood?1170:soft?540:2460)*damp*pitch,soft?.08:.13,
+    (soft?.1:.19)*level,pan,{type:'bandpass',when});
+  if(metal||wood){
+    const note=(metal?1630:245)*pitch;
+    tone(note,metal?.21:.09,.067*level*damp,pan,{end:note*(metal?.93:.69),when});
+  }
+}
+
 const bassNotes=[55,55,65.41,49];
 export function score(game,observer=game.player){
   if(ctx?.state!=='running'||!audible)return;
   const now=ctx.currentTime;
+  const busy=game.time-lastCombat<1.3;
   if(now>=lastUpdate+.12){
-    const hall=Math.abs(observer.x)<13;
-    space.gain.setTargetAtTime(hall?.17:.058,now,.28);
-    wind.gain.setTargetAtTime(hall?.019:.033,now,.35);
+    space.update(observer,now,busy);
     effort=Math.max(0,Math.min(1,effort+Math.min(.3,now-lastUpdate)*(observer.sprinting?.35:-.25)));
     lastUpdate=now;
     if(now>nextBreath&&observer===game.player&&observer.hp>0&&effort>.44){
       nextBreath=now+1.15;
-      knock(1060,.54,.034*effort,0,{type:'bandpass',bus:output});
-      knock(650,.48,.045*effort,0,{when:now+.51,bus:output});
+      knock(1060,.54,.034*effort,0,{type:'bandpass',bus:mix});
+      knock(650,.48,.045*effort,0,{when:now+.51,bus:mix});
     }
   }
   if(nextBeat<now-.09)nextBeat=now+.02;
   if(nextBeat>=now+.12)return;
   const danger=Math.max(0,1-(game.time-lastCombat)/4,1-game.remaining/24,
     ...game.sites.filter(site=>!site.secured).map(site=>site.hold/DEFUSE_TIME));
-  music.gain.setTargetAtTime(.42+danger*.19,now,.45);
+  music.gain.setTargetAtTime(busy?.32:.42+danger*.09,now,busy?.10:.48);
   while(nextBeat<now+.12){
     const step=beat%16, root=bassNotes[Math.floor(beat/16)%bassNotes.length];
     const sync={when:nextBeat,bus:music};
@@ -141,69 +200,72 @@ export function score(game,observer=game.player){
   }
 }
 
-export function play(game,event,observer){
+const ranges={shot:42,reload:15,equipment:20,blast:43,fog:17,decoy:20,glassBreak:35,braceBroken:22};
+export function play(game,event,observer=game.player){
   if(!audible||ctx?.state!=='running')return;
-  const source=event.actor||event.site||(Number.isFinite(event.x)?event:observer);
-  const d=Math.hypot(source.x-observer.x,source.y-observer.y,source.z-observer.z);
-  const side=((source.x-observer.x)*Math.cos(observer.yaw)+(source.z-observer.z)*Math.sin(observer.yaw))/Math.max(d,1);
-  const pan=Math.max(-.9,Math.min(.9,side*.89));
+  if(event.type==='step')return footstep(game,event,observer);
+  if(event.type==='shot')impact(game,event,observer);
+  const radius=ranges[event.type];
+  const source=event.site||(radius?event.actor||event:observer);
+  if(radius&&Math.hypot(source.x-observer.x,source.y-observer.y,source.z-observer.z)>=radius)return;
+  const height=event.site?.55:event.actor?event.actor.crouch?1.15:1.6:.12;
+  const {d,pan,gain,damp}=soundPath(game,observer,source,height);
   if(event.type==='shot'){
-    if(d>=42)return;
-    const self=event.actor===game.player,heavy=event.actor.weapon===2,pistol=event.actor.weapon===1;
+    const weapon=event.weapon??event.actor.weapon;
+    const self=event.actor===observer,heavy=weapon===2,pistol=weapon===1;
     if(d<18)lastCombat=game.time;
-    const head=[observer.x,observer.y+(observer.crouch?1.15:1.64),observer.z];
-    const path=event.from.map((v,i)=>v-head[i]), len=Math.hypot(...path);
-    const muffled=!self&&len>.05&&rayWorld(game,head,path.map(v=>v/len),len)<len-.1;
-    const level=self?1:(muffled?.48:1)/(1+d*.20);
+    const level=gain/(1+d*.20);
     const pitch=heavy?104:pistol?181:138;
-    const when=ctx?.currentTime;
-    knock(muffled?980:pistol?6200:3850,.09,(heavy?.41:.31)*level,pan,{type:'bandpass'});
+    const when=ctx.currentTime;
+    knock((pistol?6200:3850)*damp,.09,(heavy?.41:.31)*level,pan,{type:'bandpass'});
     tone(pitch,heavy?.22:.115,.27*level,pan,{end:heavy?43:66,type:'triangle'});
-    if(when!==undefined){
-      knock(muffled?720:2250,heavy?.47:.30,.19*level,-pan*.58,{when:when+.047});
-      if(self)knock(5900,.072,.079,.16,{type:'highpass',when:when+.060});
-    }
-  }else if(event.type==='step'){
-    footstep(game,event,observer,d,pan);
-  }else if(event.type==='beep')tone(game.remaining<15?890:720,.13,.08/(1+d*.17),pan);
-  else if(event.type==='hurt')knock(690,.17,.22);
-  else if(event.type==='reload'&&d<15)knock(3400,.14,.10/(1+d*.26),pan);
-  else if(event.type==='equipment'&&d<20)knock(1450,.16,.13/(1+d*.28),pan);
-  else if(event.type==='blast'&&d<43){
+    knock(2250*damp,heavy?.47:.30,.19*level,-pan*.58,{when:when+.047});
+    if(self)knock(5900,.072,.079,.16,{type:'highpass',when:when+.060});
+  }else if(event.type==='beep')tone(game.remaining<15?890:720,.13,.08*(.66+.34*gain)/(1+d*.17),pan);
+  else if(event.type==='hurt')knock(690,.17,.22,0,{bus:mix});
+  else if(event.type==='reload')knock(3400*damp,.14,.10*gain/(1+d*.26),pan);
+  else if(event.type==='equipment')knock(1450*damp,.16,.13*gain/(1+d*.28),pan);
+  else if(event.type==='blast'){
     if(d<23)lastCombat=game.time;
-    const level=(event.key==='grenade'?1:.68)/(1+d*.095), when=ctx?.currentTime;
-    knock(3550,.15,.38*level,pan,{type:'bandpass'});
+    const distanceGain=gain/(1+d*.095);
+    if(event.key==='grenade'){
+      // Keep near-simultaneous copies of the same transient from summing
+      // above the limiter. Distant, muffled cues take less of the headroom.
+      const now=ctx.currentTime;
+      blastLoad*=Math.exp((lastBlast-now)*18);
+      lastBlast=now;
+      const amount=.94*distanceGain/(1+blastLoad*blastLoad);
+      blastLoad+=distanceGain;
+      return sample(blast,amount,pan,7900*damp/(1+d*.062),.96+Math.random()*.08);
+    }
+    const level=.68*distanceGain,when=ctx.currentTime;
+    knock(3550*damp,.15,.38*level,pan,{type:'bandpass'});
     knock(390,.91,.55*level,pan);
     tone(93,.65,.43*level,pan,{end:33,type:'triangle'});
-    if(when!==undefined){
-      knock(1100,.68,.22*level,-pan*.64,{when:when+.11});
-      knock(4600,.30,.095*level,pan,{type:'highpass',when:when+.14});
-    }
+    knock(1100*damp,.68,.22*level,-pan*.64,{when:when+.11});
+    knock(4600,.30,.095*level*damp,pan,{type:'highpass',when:when+.14});
   }
-  else if(event.type==='fog'&&d<17)knock(2500,.45,.10/(1+d*.17),pan);
-  else if(event.type==='decoy'&&d<20)tone(710,.17,.075/(1+d*.18),pan);
-  else if(event.type==='glassBreak'&&d<35){
-    const level=1/(1+d*.09), when=ctx?.currentTime;
-    knock(5650,.20,.34*level,pan,{type:'bandpass'});
-    tone(2750,.16,.095*level,pan,{end:1900});
-    if(when!==undefined){
-      knock(7100,.27,.16*level,pan,{type:'highpass',when:when+.042});
-      tone(4140,.14,.05*level,pan,{end:3000,when:when+.054});
-    }
+  else if(event.type==='fog')knock(2500*damp,.45,.10*gain/(1+d*.17),pan);
+  else if(event.type==='decoy')tone(710,.17,.075*gain/(1+d*.18),pan);
+  else if(event.type==='glassBreak'){
+    const level=gain/(1+d*.09);
+    knock(5650*damp,.18,.29*level,pan,{type:'bandpass'});
+    sample(glass,.21*level,pan,7900*damp,.91+Math.random()*.18,.035);
   }
-  else if(event.type==='braceBroken'&&d<22)knock(2150,.36,.24/(1+d*.2),pan);
-  else if(event.type==='respawn'&&event.actor===game.player)tone(450,.27,.095);
-  else if(event.type==='medkit')tone(440,.28,.082,0,{end:660,type:'triangle'});
+  else if(event.type==='braceBroken')knock(2150*damp,.36,.24*gain/(1+d*.2),pan);
+  else if(event.type==='respawn'&&event.actor===game.player)tone(450,.27,.095,0,{bus:mix});
+  else if(event.type==='medkit')tone(440,.28,.082,0,{end:660,type:'triangle',bus:mix});
+  else if(event.type==='ammoPack')tone(320,.19,.072,0,{end:520,type:'triangle',bus:mix});
   else if(event.type==='landing'){knock(375,.29,.28);tone(92,.17,.16,0,{end:47});}
   else if(event.type==='defuseStart'){
     const alert=game.player.team==='hostile';
     if(alert&&game.time<(alerts.get(event.site.call)??0))return;
     if(alert)alerts.set(event.site.call,game.time+2.4);
-    tone(alert?940:640,.24,alert?.20:.09,pan);
-    if(alert&&ctx)tone(760,.24,.16,pan,{when:ctx.currentTime+.20});
+    tone(alert?940:640,.24,alert?.20:.09,pan,{bus:mix});
+    if(alert)tone(760,.24,.16,pan,{when:ctx.currentTime+.20,bus:mix});
   }
-  else if(event.type==='defuseInterrupted'&&event.actor===game.player)tone(330,.18,.08,0,{end:220});
-  else if(event.type==='siteSecured')tone(564,.30,.12,pan,{end:730});
+  else if(event.type==='defuseInterrupted'&&event.actor===game.player)tone(330,.18,.08,0,{end:220,bus:mix});
+  else if(event.type==='siteSecured')tone(564,.30,.12,pan,{end:730,bus:mix});
   else if(event.type==='won')tone(529,.48,.09);
   else if(event.type==='lost')tone(127,.7,.10);
 }

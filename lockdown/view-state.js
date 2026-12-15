@@ -64,3 +64,79 @@ export function firstPersonView(reduced) {
     },
   };
 }
+
+// Simulation owns collisions, targeting and the clock. These reusable render-only
+// objects inherit live action fields and interpolate only the last two poses.
+export function displayMotion(){
+  let match,display,lastObserver;
+  const actors=new Map(),moving=new Map();
+  function pose(source){
+    return {source,view:Object.create(source),valid:false};
+  }
+  function capture(p){
+    const a=p.source;
+    p.x=a.x;p.y=a.y;p.z=a.z;p.yaw=a.yaw;p.pitch=a.pitch;
+    p.phase=a.gaitPhase;p.life=a.life;p.up=a.hp>0;p.valid=true;
+  }
+  function position(p,f){
+    const a=p.source,b=p.view,dx=a.x-p.x,dy=a.y-p.y,dz=a.z-p.z;
+    if(!p.valid||p.life!==a.life||p.up!==(a.hp>0)||dx*dx+dy*dy+dz*dz>1){
+      capture(p);
+      b.x=a.x;b.y=a.y;b.z=a.z;
+      return;
+    }
+    b.x=p.x+dx*f;b.y=p.y+dy*f;b.z=p.z+dz*f;
+  }
+  function bind(game){
+    match=game;lastObserver=null;
+    actors.clear();moving.clear();
+    display=Object.create(game);
+    display.actors=game.actors.map(a=>{
+      const p=pose(a);actors.set(a,p);return p.view;
+    });
+    display.player=actors.get(game.player).view;
+    display.devices=[];
+  }
+  return {
+    reset(){match=null;lastObserver=null;actors.clear();moving.clear();},
+    capture(game){
+      if(match!==game)bind(game);
+      for(const p of actors.values())capture(p);
+      for(const d of game.devices)if(d.vx!==undefined){
+        if(!moving.has(d))moving.set(d,pose(d));
+        capture(moving.get(d));
+      }
+    },
+    sample(game,observer,fraction){
+      if(match!==game)bind(game);
+      const f=Math.max(0,Math.min(1,fraction));
+      if(lastObserver!==observer){
+        for(const p of actors.values())p.valid=false;
+        moving.clear();lastObserver=observer;
+      }
+      for(const [a,p] of actors){
+        position(p,f);
+        const b=p.view;
+        b.gaitPhase=p.phase+(a.gaitPhase-p.phase)*f;
+        // Never filter mouse motion, even on a frame with no simulation tick.
+        if(a!==game.player){
+          const turn=a.yaw-p.yaw;
+          b.yaw=p.yaw+Math.atan2(Math.sin(turn),Math.cos(turn))*f;
+          b.pitch=p.pitch+(a.pitch-p.pitch)*f;
+        }
+      }
+      display.player.killer=actors.get(game.player.killer)?.view;
+      display.observer=actors.get(observer).view;
+      display.devices.length=0;
+      for(const d of moving.keys())if(!game.devices.includes(d))moving.delete(d);
+      for(const d of game.devices){
+        const p=moving.get(d);
+        if(p)position(p,f);
+        display.devices.push(p?p.view:d);
+      }
+      // Particle travel is continuous; gameplay events retain their tick time.
+      display.effectTime=game.time+f/60;
+      return display;
+    },
+  };
+}

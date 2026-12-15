@@ -1,0 +1,199 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { play, score, startAudio, volume } from '../audio.js';
+import { blastSample, glassSample, listenerZone, soundPath } from '../soundscape.js';
+import { block, UPPER } from '../tower.js';
+
+const listener={x:0,y:0,z:0,yaw:0,id:0,hp:100,team:'unit'};
+
+test('the office transition is continuous and city noise follows the facade',()=>{
+  const center=listenerZone(listener,2),door=listenerZone({...listener,x:13},2);
+  const office=listenerZone({...listener,x:19},2),edge={...listener,x:31};
+  const nearWindow=listenerZone(edge,2);
+  assert.equal(center.hall,1);
+  assert.equal(door.hall,.5);
+  assert.equal(office.hall,0);
+  assert.ok(office.air>center.air);
+  assert.ok(nearWindow.city>office.city);
+  assert.ok(nearWindow.pan>0&&listenerZone({...edge,yaw:Math.PI},2).pan<0);
+});
+
+test('a slab muffles a source more than an open atrium, glass less than a wall',()=>{
+  const across={x:4,y:UPPER,z:0},horizontal={x:4,y:0,z:0};
+  const path=(source,...rays)=>soundPath({rays},listener,source,.4);
+  const open=path(horizontal),atrium=path(across);
+  const slab=path(across,block(2,0,8,4,.28,UPPER-.28,'slab'));
+  const pane=path(horizontal,block(2,0,.055,3,3,0,'glass'));
+  const wall=path(horizontal,block(2,0,.3,3,3));
+  for(const key of ['gain','damp']){
+    assert.ok(open[key]>atrium[key]&&atrium[key]>slab[key]);
+    assert.ok(open[key]>pane[key]&&pane[key]>wall[key]);
+  }
+  assert.ok(open.pan>0);
+  assert.equal(path({...horizontal,x:-4}).pan,-open.pan);
+});
+
+function makeBuffer(channels,frames,sampleRate){
+  const data=Array.from({length:channels},()=>new Float32Array(frames));
+  return {duration:frames/sampleRate,getChannelData:i=>data[i]};
+}
+
+test('the glass sample has a bounded transient and a quieter, audible tail',()=>{
+  const sample=glassSample({sampleRate:48000,createBuffer:makeBuffer});
+  const pcm=sample.getChannelData(0);
+  let start=0,tail=0,peak=0;
+  pcm.forEach((v,i)=>{
+    peak=Math.max(peak,Math.abs(v));
+    if(i<pcm.length/3)start+=v*v;
+    if(i>pcm.length*2/3)tail+=v*v;
+  });
+  assert.ok(peak>.8&&peak<.9);
+  assert.ok(start>tail&&tail>0);
+});
+
+test('the grenade cue has a strong transient, rolling tail and quiet release',()=>{
+  const sample=blastSample({sampleRate:48000,createBuffer:makeBuffer});
+  const pcm=sample.getChannelData(0);
+  assert.equal(sample.duration,1);
+  assert.ok(pcm.length<=24000);
+  const rms=(from,to)=>{
+    const section=pcm.subarray(from*pcm.length,to*pcm.length);
+    return Math.sqrt(section.reduce((sum,v)=>sum+v*v,0)/section.length);
+  };
+  const start=rms(0,.1),body=rms(.15,.35),tail=rms(.45,.7);
+  assert.ok(pcm.every(v=>Math.abs(v)<.95));
+  assert.ok(start>.2&&start>body&&body>tail&&tail>.004);
+  assert.ok(rms(.95,1)<.005);
+});
+
+// Record Web Audio scheduling and graph ownership without a browser or speaker.
+class Param {
+  value=0;
+  setValueAtTime(v){assert.ok(Number.isFinite(v));this.value=v;}
+  setTargetAtTime(v){this.setValueAtTime(v);}
+  exponentialRampToValueAtTime(v){assert.ok(v>0);this.setValueAtTime(v);}
+  cancelScheduledValues(){}
+}
+class AudioGraph {
+  static instances=[];
+  currentTime=1;
+  sampleRate=44100;
+  state='suspended';
+  destination={};
+  nodes=[];
+  sources=[];
+  buffers=[];
+  constructor(){AudioGraph.instances.push(this);}
+  async resume(){this.state='running';}
+  async suspend(){this.state='suspended';}
+  node(...params){
+    const node={
+      outputs:new Set(),
+      connect(next){this.outputs.add(next);return next;},
+      disconnect(){this.outputs.clear();},
+    };
+    for(const key of params)node[key]=new Param();
+    this.nodes.push(node);
+    return node;
+  }
+  createBuffer(...args){
+    const buffer=makeBuffer(...args);
+    this.buffers.push(buffer);
+    return buffer;
+  }
+  createGain(){return this.node('gain');}
+  createStereoPanner(){return this.node('pan');}
+  createBiquadFilter(){return this.node('frequency');}
+  createDynamicsCompressor(){return this.node('threshold','ratio','knee','attack','release');}
+  createDelay(){return this.node('delayTime');}
+  createBufferSource(){
+    const source=this.node('playbackRate');
+    source.start=(at=0)=>{source.startAt=at;this.sources.push(source);};
+    source.stop=at=>{source.stopAt=at;};
+    return source;
+  }
+  createOscillator(){return Object.assign(this.createBufferSource(),{frequency:new Param()});}
+}
+
+test('rounds share the audio graph, silence cancels queued notes, and alerts have reserved voices',async t=>{
+  const old=globalThis.AudioContext;
+  globalThis.AudioContext=AudioGraph;
+  t.after(()=>{
+    volume(0);
+    if(old)globalThis.AudioContext=old;
+    else delete globalThis.AudioContext;
+  });
+  const game={player:listener,time:4,remaining:176,rays:[],sites:[]};
+  startAudio(.6);
+  const ctx=AudioGraph.instances[0];
+  const output=ctx.nodes.find(node=>node.outputs.has(ctx.destination));
+  const loops=()=>ctx.sources.filter(s=>s.loop);
+  const active=()=>ctx.sources.filter(s=>!s.loop&&s.outputs.size);
+  const initial=output.gain.value;
+  assert.ok(initial>0&&initial<=.6);
+  volume(.3);
+  assert.equal(output.gain.value,initial/2);
+  assert.equal(loops().length,2);
+  assert.equal(ctx.buffers.length,3);
+  for(let i=0;i<4;i++){
+    startAudio(.6);
+    assert.equal(ctx.state,'running');
+    ctx.currentTime+=.25;
+    score(game);
+    play(game,{type:'glassBreak',x:1,y:1,z:1});
+    assert.ok(active().some(s=>s.startAt>ctx.currentTime));
+    assert.ok(active().some(s=>s.buffer===ctx.buffers[1]));
+    volume(0);
+    assert.equal(ctx.state,'suspended');
+    assert.equal(output.gain.value,0);
+    assert.equal(active().length,0);
+    assert.ok(ctx.sources.every(s=>s.loop||s.stopAt<=ctx.currentTime));
+    const count=ctx.sources.length;
+    score(game);play(game,{type:'medkit'});
+    assert.equal(ctx.sources.length,count);
+  }
+  assert.equal(AudioGraph.instances.length,1);
+  assert.equal(loops().length,2);
+  assert.equal(ctx.buffers.length,3);
+  assert.equal(ctx.nodes.filter(n=>n.delayTime).length,5);
+  startAudio(.6);
+  const blast={type:'blast',key:'grenade',x:4,y:0,z:0};
+  play(game,blast);
+  play(game,blast);
+  ctx.currentTime+=.5;
+  play(game,{...blast,x:-18});
+  ctx.currentTime+=.5;
+  play({...game,rays:[block(2,0,.3,3,3)]},blast);
+  play(game,{...blast,x:50});
+  assert.equal(active().length,4);
+  assert.ok(active().every(s=>s.buffer===ctx.buffers[2]&&s.stopAt-s.startAt>.95));
+  const [near,overlap,far,blocked]=active().map(source=>{
+    const [filter]=source.outputs,[pan]=filter.outputs,[gain]=pan.outputs;
+    return {cutoff:filter.frequency.value,pan:pan.pan.value,gain:gain.gain.value};
+  });
+  assert.ok(near.pan>0&&far.pan<0);
+  assert.ok(overlap.gain>0&&overlap.gain<near.gain);
+  assert.ok(near.cutoff>far.cutoff&&near.cutoff>blocked.cutoff);
+  assert.ok(near.gain>far.gain&&near.gain>blocked.gain);
+  volume(0);
+  assert.equal(active().length,0);
+  startAudio(.6);
+  for(let i=0;i<50;i++)play(game,{type:'blast',x:2,y:0,z:0});
+  assert.equal(active().length,40);
+  for(let i=0;i<20;i++)play(game,{type:'medkit'});
+  assert.equal(active().length,48);
+  for(const voice of active())voice.onended();
+  play(game,{type:'step',actor:{...listener,id:2,x:2}});
+  assert.equal(active().length,3);
+
+  let finishSuspend;
+  ctx.suspend=()=>new Promise(resolve=>{
+    finishSuspend=()=>{ctx.state='suspended';resolve();};
+  });
+  volume(0);
+  startAudio(.6);
+  finishSuspend();
+  await Promise.resolve();
+  assert.equal(ctx.state,'running');
+  delete ctx.suspend;
+});

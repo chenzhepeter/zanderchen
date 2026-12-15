@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOORWAYS, SOLIDS, UPPER, VARIANTS } from '../tower.js';
 import { smokeDensity, smokeGrowth, smokeOpacity, throughSmoke } from '../equipment.js';
-import { GUARD_SPAWN_DISTANCE, RESPAWN_TIME, WEAPONS, alive, createMatch, distance, equip, rayWorld, routeBetween, selectSpawn, selectWeapon, setOrder, tick } from '../match.js';
+import { GUARD_SPAWN_DISTANCE, RESPAWN_TIME, WEAPONS, alive, createMatch, distance, equip, rayWorld, routeBetween, selectSpawn, selectWeapon, tick } from '../match.js';
 
 const dt=1/60;
 function advance(game,seconds,input){
@@ -138,7 +138,7 @@ test('the player starts with a submachine gun and can select all three weapons',
   selectWeapon(game,0);
   assert.equal(p.weapon,0);
   const soldiers=game.actors.slice(1);
-  assert.ok(soldiers.filter(a=>a.weapon===2).length<=1);
+  assert.equal(soldiers.filter(a=>a.weapon===2).length,2);
   assert.ok(soldiers.some(a=>a.weapon===0));
   assert.ok(soldiers.every(a=>a.kit.grenade&&a.kit.smoke));
   const [a,b]=soldiers;
@@ -163,6 +163,34 @@ test('shots use distinct damage for six body regions, including limbs and feet',
   }
 });
 
+test('sidearm has a short-range bonus that tapers off without changing critical damage',()=>{
+  for(const [range,region,expected] of [[3,'chest',34],[7,'chest',31],[11,'chest',28],[3,'head',84]]){
+    const {game,attacker,opponent}=fixture();
+    Object.assign(attacker,{x:-2,z:5,pitch:Math.atan2((region==='head'?1.57:1.2)-1.64,range)});
+    Object.assign(opponent,{x:-2,z:5-range,yaw:Math.PI});
+    selectWeapon(game,1);
+    game.time=attacker.next;
+    tick(game,dt,{fire:true});
+    const hit=game.events.find(e=>e.type==='shot');
+    assert.equal(hit.region,region);
+    assert.equal(hit.damage,expected);
+  }
+});
+
+test('sidearm fires once every 14 simulation ticks while held',()=>{
+  const {game,attacker}=fixture();
+  game.actors=[attacker];
+  selectWeapon(game,1);
+  game.time=attacker.next;
+  const frames=[];
+  for(let i=0;i<60;i++){
+    tick(game,dt,{fire:true});
+    if(game.events.some(e=>e.type==='shot'))frames.push(i);
+    game.events.length=0;
+  }
+  assert.deepEqual(frames,[0,14,28,42,56]);
+});
+
 test('the player can drop an opponent with a sniper chest hit, including against crouching targets',()=>{
   for(const crouch of [false,true]){
     const {game,attacker,opponent}=fixture();
@@ -176,12 +204,12 @@ test('the player can drop an opponent with a sniper chest hit, including against
   }
 });
 
-test('sniper loadouts are limited and NPC sniper shots are spaced apart',()=>{
+test('each team has one NPC sniper and NPC sniper shots are spaced apart',()=>{
   for(const variant of VARIANTS){
-    const deployed=Array.from({length:5},(_,i)=>createMatch(variant.id,i+1).actors.slice(1)
-      .filter(a=>a.loadout.primary===2).length);
-    assert.ok(deployed.every(count=>count<=1));
-    assert.equal(deployed.reduce((total,count)=>total+count,0),3);
+    for(let round=1;round<=5;round++){
+      const deployed=createMatch(variant.id,round).actors.slice(1).filter(a=>a.loadout.primary===2);
+      assert.deepEqual(deployed.map(a=>a.team).sort(),['hostile','unit']);
+    }
   }
   const {game,attacker,opponent}=fixture();
   Object.assign(attacker,{hp:1000,z:4});
@@ -257,16 +285,108 @@ test('a solid frame stops a round before it can shatter the neighboring pane',()
   assert.equal(game.brokenGlass.size,0);
 });
 
+for(const key of ['grenade','smoke']){
+  const event=key==='grenade'?'blast':'fog';
+  test(key+' travels further in free aim and samples visible range only once',()=>{
+    function travel(range){
+      const {game,attacker,opponent}=fixture();
+      Object.assign(attacker,{x:-2,z:5});
+      Object.assign(opponent,{x:-2,z:5-range});
+      if(!range)game.actors=[attacker];
+      assert.ok(equip(game,key));
+      assert.equal(equip(game,key),false);
+      assert.equal(attacker.kit[key],1);
+      // Removing the original target cannot redirect an in-flight throw.
+      game.actors=[attacker];
+      advance(game,1.6);
+      const end=game.events.find(e=>e.type===event);
+      assert.equal(end.x,attacker.x);
+      return attacker.z-end.z;
+    }
+    assert.ok(travel(0)>18);
+    for(const range of [8,15,22]){
+      const end=travel(range);
+      if(key==='smoke')assert.ok(end<range&&end>range-3.75);
+      else assert.ok(Math.abs(end-range)<1);
+    }
+  });
+
+  test(key+' ignores friendlies, other floors, off-axis and obscured opponents',()=>{
+    function launch(changes,obstruction){
+      const {game,attacker,opponent}=fixture();
+      Object.assign(attacker,{x:-2,z:5});
+      Object.assign(opponent,{x:-2,z:-6},changes);
+      if(obstruction==='smoke')game.smokes.push({x:-2,y:0,z:0,radius:3.75,born:-2,until:10});
+      else if(obstruction)game.rays.push({x:-2,y:0,z:0,w:3,d:.1,h:3,kind:obstruction});
+      assert.ok(equip(game,key));
+      const {vx,vy,vz}=game.devices[0];
+      return [vx,vy,vz];
+    }
+    const free=launch({hp:0});
+    assert.notDeepEqual(launch({}),free);
+    assert.deepEqual(launch({team:'unit'}),free);
+    assert.deepEqual(launch({y:UPPER}),free);
+    assert.deepEqual(launch({x:0}),free);
+    for(const blocker of ['glass','wall','smoke'])assert.deepEqual(launch({},blocker),free);
+  });
+
+  test('NPC '+key+' range follows the current opponent even beyond the old limit',()=>{
+    for(const range of [8,20]){
+      const {game,attacker,opponent}=fixture();
+      game.seed=1;
+      Object.assign(attacker,{x:-2,z:5-range});
+      Object.assign(opponent,{x:-2,z:5,target:attacker,checkKitAt:0,hp:50,kit:{[key]:1}});
+      tick(game,dt);
+      assert.equal(game.devices[0]?.key,key);
+      advance(game,1.6);
+      const end=game.events.find(e=>e.type===event);
+      const gap=end.z-attacker.z;
+      if(key==='grenade')assert.ok(Math.abs(gap)<1);
+      else assert.ok(gap>0&&gap<3.75);
+    }
+  });
+}
+
+test('a throw cannot spawn inside a wall or spend a charge on rejection',()=>{
+  const {game,attacker}=fixture();
+  Object.assign(attacker,{x:-13.53,z:5,yaw:Math.PI/2});
+  assert.equal(equip(game,'smoke'),false);
+  assert.equal(attacker.kit.smoke,2);
+  assert.equal(attacker.equipAt,0);
+  assert.equal(game.devices.length,0);
+  assert.equal(game.events.at(-1).type,'notice');
+});
+
+test('a glancing collision reflects only the blocked axis and an overhead hit falls back',()=>{
+  for(const ceiling of [false,true]){
+    const {game,attacker}=fixture();
+    game.actors=[attacker];
+    Object.assign(attacker,ceiling?{x:18,z:9,pitch:1.3}:{x:-9,z:5,yaw:-1.3});
+    assert.ok(equip(game,'smoke'));
+    const d=game.devices[0];
+    advance(game,.3);
+    assert.ok(d.vz<0);
+    if(ceiling)assert.ok(d.vy<0&&d.y<UPPER);
+    else assert.ok(d.vx>0&&d.x>-13);
+  }
+});
+
 test('smoke expands to block sight and clears after its lifetime',()=>{
   const {game,attacker}=fixture();
   assert.ok(equip(game,'smoke'));
   assert.equal(attacker.kit.smoke,1);
   advance(game,2);
   assert.equal(game.smokes.length,1);
-  const {x,y,z}=game.smokes[0];
+  const {x,y,z,born,until,radius}=game.smokes[0];
+  assert.equal(radius,4);
+  assert.ok(Math.abs(until-born-13)<1e-6);
   assert.ok(throughSmoke(game,[x-5,y+1.5,z],[x+5,y+1.5,z]));
+  assert.ok(throughSmoke(game,[x-5,y+1.08,z+3.95],[x+5,y+1.08,z+3.95]));
+  assert.ok(!throughSmoke(game,[x-5,y+1.08,z+4.05],[x+5,y+1.08,z+4.05]));
   assert.ok(!throughSmoke(game,[x-5,y+5.7,z],[x+5,y+5.7,z]));
-  advance(game,12);
+  advance(game,11);
+  assert.ok(throughSmoke(game,[x-5,y+1.5,z],[x+5,y+1.5,z]));
+  advance(game,1.3);
   assert.equal(game.smokes.length,0);
 });
 
@@ -312,6 +432,17 @@ test('a grenade has a fuse and detonates once',()=>{
   advance(game,1);
   assert.equal(game.devices.length,0);
   assert.equal(game.events.filter(e=>e.type==='blast').length,1);
+});
+
+test('grenade damage falls off within the expanded area and stops outside it',()=>{
+  for(const [distance,expected] of [[1,65],[7.6,19],[7.8,0]]){
+    const {game,attacker,opponent}=fixture();
+    Object.assign(opponent,{x:0,y:0,z:24});
+    game.devices.push({key:'grenade',x:0,y:.42,z:24-distance,vx:0,vy:0,vz:0,until:0,owner:attacker});
+    tick(game,dt);
+    assert.equal(100-opponent.hp,expected);
+    assert.equal(attacker.hp,100);
+  }
 });
 
 test('grenades reach opponents six meters away, with walls still blocking the blast',()=>{
@@ -364,15 +495,20 @@ test('a doorway brace is a temporary collision and can be broken by gunfire',()=
   assert.deepEqual(routeBetween(game,attacker,farSide),open);
 });
 
-test('a following teammate takes another doorway around an active brace',()=>{
+test('an autonomous teammate takes another doorway around an active brace',()=>{
   const game=createMatch();
-  const p=game.player, ally=game.actors[1], door=DOORWAYS[0];
+  const p=game.player,ally=game.actors[2],door=DOORWAYS[0],goal=game.sites[0];
   game.actors=[p,ally];
   Object.assign(p,{x:door.x+1.85,y:door.y,z:door.z,yaw:-Math.PI/2});
   Object.assign(ally,{x:door.x-2.3,y:door.y,z:door.z+.15});
   assert.ok(equip(game,'wedge'));
-  setOrder(game,'follow');
-  advance(game,8);
+  const start=distance(ally,goal);
+  let crossing=null;
+  for(let i=0;i<8*60;i++){
+    tick(game,dt);
+    if(crossing===null&&ally.x>door.x)crossing=ally.z;
+  }
   assert.equal(game.wedges.length,1);
-  assert.ok(ally.x>door.x&&distance(ally,p)<3);
+  assert.ok(crossing!==null&&Math.abs(crossing-door.z)>door.d/2);
+  assert.ok(ally.x>door.x&&distance(ally,goal)<start-10);
 });

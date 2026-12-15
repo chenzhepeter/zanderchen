@@ -2,11 +2,11 @@
 // flush to existing walls, desks or floors, with no extra collision objects.
 import { UPPER, PROPS } from './tower.js';
 const T=globalThis.THREE;
-const W=288,H=384;
+const W=288,H=384,pad=8,tileW=W+2*pad,tileH=H+2*pad;
 
 function artwork(){
   const sheet=document.createElement('canvas');
-  sheet.width=W*3;sheet.height=H*3;
+  sheet.width=tileW*3;sheet.height=tileH*3;
   const ctx=sheet.getContext('2d');
   const box=(x,y,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h);};
   const text=(s,x,y,size,color)=>{
@@ -15,8 +15,9 @@ function artwork(){
   };
   const white='#f4f2ea',amber='#eab66c',mint='#7cdbb8',ink='#19333b';
   function cell(i,color){
-    ctx.setTransform(1,0,0,1,i%3*W,Math.floor(i/3)*H);
-    if(color)box(0,0,W,H,color);
+    // Gutters keep neighbouring text and high-contrast cutouts apart in mips.
+    ctx.setTransform(1,0,0,1,i%3*tileW+pad,Math.floor(i/3)*tileH+pad);
+    if(color)box(-pad,-pad,tileW,tileH,color);
   }
   function plan(color){
     for(const [x,y,w,h] of [[0,0,225,5],[0,131,225,5],[0,0,5,132],[220,0,5,132],
@@ -30,7 +31,7 @@ function artwork(){
   text('恒屿中心',26,49,24,white);text('HENGYU   /   DIRECTORY',27,76,14,amber);
   plan('#859faa');
   box(43,185,14,14,amber);
-  for(const [i,name] of ['01     大厅    /    Lobby','02     连桥    /    Skybridge','03     办公    /    Offices'].entries()){
+  for(const [i,name] of ['1F     大厅    /    Lobby','1F     办公    /    Offices','2F     连桥    /    Skybridge'].entries()){
     text(name,29,279+i*31,15,white);
     box(30,287+i*31,221,1,'#67808a');
   }
@@ -96,7 +97,7 @@ export function wayfinding(scene){
       const a=(u-.5)*w,b=(v-.5)*h;
       if(flat){p.push(x+c*a-s*b,y,z-s*a-c*b);n.push(0,1,0);}
       else{p.push(x+c*a,y+b,z-s*a);n.push(s,0,c);}
-      uv.push((i%3+.003+u*.994)/3,1-(Math.floor(i/3)+.997-v*.994)/3);
+      uv.push((i%3+(pad+u*W)/tileW)/3,1-(Math.floor(i/3)+(pad+(1-v)*H)/tileH)/3);
     }
     index.push(k,k+1,k+2,k,k+2,k+3);
   }
@@ -140,7 +141,34 @@ export function wayfinding(scene){
   scene.add(mesh);
 }
 
-export function safetyGlass(){
+// A sky reflection and a grazing edge for the window layers. These surfaces
+// often stack across the whole atrium. Avoid running the full opaque lighting
+// and environment lookup for every layer of the glass.
+export function glazing(color,opacity,map=null){
+  const mat=new T.MeshBasicMaterial({color,map,transparent:true,opacity,depthWrite:false});
+  mat.onBeforeCompile=shader=>{
+    const varyings='varying vec3 panelEye, panelNormal;\n';
+    shader.vertexShader=varyings+shader.vertexShader.replace('#include <project_vertex>',`
+      #include <project_vertex>
+      panelEye=-mvPosition.xyz;
+      panelNormal=normalize(normalMatrix*normal);
+    `);
+    shader.fragmentShader=varyings+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      vec3 eye=normalize(panelEye);
+      float edge=1.-clamp(abs(dot(eye,panelNormal)),0.,1.);
+      float sheen=edge*edge*edge;
+      vec3 reflection=reflect(-eye,panelNormal);
+      float sky=smoothstep(-.35,.6,dot(reflection,viewMatrix[1].xyz));
+      vec3 tint=mix(vec3(.15,.23,.27),vec3(.56,.73,.82),sky);
+      outgoingLight=mix(outgoingLight*.72,tint,.24+.52*sheen);
+      diffuseColor.a*=.89+.56*sheen;
+      #include <opaque_fragment>
+    `);
+  };
+  return mat;
+}
+
+export function safetyGlass(rail=false){
   const sheet=document.createElement('canvas');
   sheet.width=128;sheet.height=256;
   const ctx=sheet.getContext('2d');
@@ -149,9 +177,23 @@ export function safetyGlass(){
   g.addColorStop(.65,'rgba(137,190,209,.33)');
   g.addColorStop(1,'rgba(158,190,200,.60)');
   ctx.fillStyle=g;ctx.fillRect(0,0,128,256);
-  ctx.fillStyle='rgba(215,239,237,.86)';
-  ctx.fillRect(0,168,128,2);ctx.fillRect(0,178,128,1);
-  for(let x=5;x<128;x+=13)ctx.fillRect(x,172,5,4);
+  // A softly tinted edge catches the thickness of the laminate. Keep the
+  // centre clear and attach every marking to the breakable pane itself.
+  const edge=ctx.createLinearGradient(0,0,128,0);
+  edge.addColorStop(0,'rgba(73,130,144,.69)');
+  edge.addColorStop(.05,'rgba(90,145,160,0)');
+  edge.addColorStop(.95,'rgba(90,145,160,0)');
+  edge.addColorStop(1,'rgba(83,143,156,.65)');
+  ctx.fillStyle=edge;ctx.fillRect(0,0,128,256);
+  ctx.fillStyle='rgba(212,238,232,.78)';
+  if(rail){
+    ctx.fillRect(0,17,128,4);ctx.fillRect(0,23,128,2);
+  }else{
+    ctx.fillRect(0,168,128,2);ctx.fillRect(0,178,128,1);
+    for(let x=5;x<128;x+=13)ctx.fillRect(x,172,5,4);
+  }
   const map=new T.CanvasTexture(sheet);map.colorSpace=T.SRGBColorSpace;
-  return new T.MeshStandardMaterial({map,transparent:true,opacity:.53,depthWrite:false,roughness:.15,metalness:.13});
+  const mat=glazing(0xffffff,rail?.42:.51,map);
+  mat.userData.unitUV=true;
+  return mat;
 }

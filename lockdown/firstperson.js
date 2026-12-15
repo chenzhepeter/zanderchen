@@ -79,33 +79,52 @@ export function firstPerson(camera,items){
   const aid=aidPack();
   rig.add(...items,right,left);left.add(aid);
   aid.position.set(.023,.073,-.014);
-  let shot,heal,swap,shown,team,run,pace,turn,yaw,stop;
+  const transition=[rig,left,right].map(node=>({
+    node,position:new T.Vector3(),rotation:new T.Quaternion(),
+  }));
+  let shot,heal,swap,shown,team,run,pace,turn,yaw,stop,pitch,tilt,strafe;
+  let interrupted,grip,prop;
   function reset(){
-    shot=heal=swap=-Infinity;
-    shown=team=yaw=null;
-    run=pace=turn=stop=0;
+    shot=heal=swap=prop=interrupted=-Infinity;
+    shown=team=yaw=pitch=grip=null;
+    run=pace=turn=stop=tilt=strafe=0;
     view.visible=false;
   }
   reset();
+  // Simulation may cancel an action instantly. Preserve the last displayed
+  // pose, even if it was already blending out of an earlier interruption.
+  function interrupt(now){
+    if(!view.visible)return;
+    interrupted=now;
+    for(const part of transition){
+      part.position.copy(part.node.position);
+      part.rotation.copy(part.node.quaternion);
+    }
+  }
   function event(game,e){
-    if(e.type==='select'){swap=game.time;shot=-Infinity;}
+    if(e.type==='select'){interrupt(game.time);swap=game.time;shot=-Infinity;}
     if(e.actor!==game.player)return;
     if(e.type==='shot')shot=game.time;
     if(e.type==='medkit')heal=game.time;
+    if(e.type==='equipment'){interrupt(game.time);prop=game.time;}
     if(e.type==='respawn')reset();
   }
 
   function update(game,dt,active,observer,aim,zoom,landing,reduced){
-    const p=game.player,now=game.time;
+    const p=game.player,now=game.effectTime??game.time;
     view.visible=active&&observer===p&&alive(p)&&!(aim&&p.weapon===2);
-    if(!view.visible){yaw=p.yaw;return;}
+    if(!view.visible){yaw=p.yaw;pitch=p.pitch;return;}
     if(team!==p.team){
       team=p.team;
       right.geometry=sleeve(team,1);left.geometry=sleeve(team,-1);
     }
     const delta=yaw===null?0:Math.sin(p.yaw-yaw);
-    yaw=p.yaw;
+    const rise=pitch===null?0:p.pitch-pitch;
+    yaw=p.yaw;pitch=p.pitch;
     turn=damp(clamp(turn+delta,-.25,.25),0,12,dt);
+    tilt=damp(clamp(tilt+rise,-.16,.16),0,14,dt);
+    const side=((p.vx||0)*Math.cos(yaw)+(p.vz||0)*Math.sin(yaw))/7.55;
+    strafe=damp(strafe,clamp(side,-1,1),10,dt);
     const speed=Math.min(1,p.stride/6);
     stop=damp(Math.max(stop,pace-speed),0,12,dt);
     pace=damp(pace,p.grounded?speed:0,13,dt);
@@ -116,36 +135,45 @@ export function firstPerson(camera,items){
     const changing=pulse(now-swap,0,.084,.23);
     if(shown===null||now-swap>=.08)shown=p.weapon;
     for(let i=0;i<items.length;i++)items[i].visible=i===shown;
-    const pistol=shown===1;
+    // Follow the change in reach while the equipment is lowered.
+    grip=damp(grip??Number(shown===1),Number(p.weapon===1),16,dt);
     const t=p.reloadAt>now?1-(p.reloadAt-now)/WEAPONS[p.weapon].reload:0;
     const roll=ease(t,0,.19)*(1-ease(t,.73,1));
     const reach=pulse(t,.1,.42,.69),seat=pulse(t,.59,.72,.85);
-    const use=p.actionUntil>now?1-(p.actionUntil-now)/.62:0;
-    const gesture=pulse(use,0,.31,1);
     const toss=p.action==='grenade'||p.action==='smoke';
-    const aidMotion=pulse(now-heal,0,.24,.64);
-    const secondHand=pulse(now-heal,.18,.35,.58);
+    const duration=toss?.6:.53;
+    const use=p.actionUntil>now?(Number.isFinite(prop)?(now-prop)/duration:1-(p.actionUntil-now)/duration):0;
+    const gesture=pulse(use,0,toss?.31:.47,1);
+    const aidWeight=1-Math.max(gesture,reach,changing);
+    const aidMotion=pulse(now-heal,0,.24,.64)*aidWeight;
+    const secondHand=pulse(now-heal,.18,.35,.58)*aidWeight;
     aid.visible=secondHand>.12;
     const motion=reduced?.23:1;
     const kick=(1-ease(now-shot,.025,.164))*(p.weapon===2?1.45:1)*motion;
     const step=p.gaitPhase||0,sway=motion*pace*(1-.76*zoom);
     const lower=run*motion*(1-zoom);
     const bob=Math.cos(2*step)*sway;
-    const drop=.103*roll+.19*gesture+.18*changing+.064*aidMotion;
+    const drop=(.103*roll+.19*gesture+.18*changing+.064*aidMotion)*(reduced?.68:1);
     const inhale=motion*Math.sin(now*2.2)*.002*(1-zoom);
-    rig.position.set(.253-(pistol?.212:.209)*zoom+Math.sin(step)*sway*.017+turn*.09*motion-.048*lower,
-      -.252+(pistol?.125:.078)*zoom+bob*.008-drop+inhale+motion*(.017*stop-.055*landing)-.045*lower,
+    const lag=motion*(1-.86*zoom);
+    rig.position.set(.253-(.209+.003*grip)*zoom+Math.sin(step)*sway*.017+lag*(turn*.09-strafe*.012)-.048*lower,
+      -.252+(.078+.047*grip)*zoom+bob*.008-drop+inhale+motion*(.017*stop-.055*landing)-.045*lower-.04*tilt*lag,
       .012+kick*.045+motion*(stop*.051+.03*landing)+.051*lower);
-    rig.rotation.set(.012+kick*.085-.28*roll-.19*gesture-.29*changing-.17*lower+motion*(.065*stop-.083*landing),
-      .125-.058*zoom+.37*lower+turn*.12*motion,
-      -.049+.044*zoom-.59*roll-.25*lower+sway*Math.sin(step)*.045-.15*changing);
+    rig.rotation.set(.012+kick*.085-.28*roll-.19*gesture-.29*changing-.17*lower+motion*(.065*stop-.083*landing)-tilt*.16*lag,
+      .125-.058*zoom+.37*lower+turn*.12*lag,
+      -.049+.044*zoom-(reduced?.24:.59)*roll-.25*lower+sway*Math.sin(step)*.045-.15*changing+.037*strafe*lag);
     right.position.set(.046,-.071,-.384);
     right.rotation.set(-.03,.025,-.12);
     left.position.set(-.058-.079*reach-.17*gesture-.264*aidMotion,
       -.047-.208*reach+.022*seat+gesture*(toss?.27:.125)+.212*aidMotion,
-      (pistol?-.45:-.72)+(pistol?-.069:.164)*roll+.152*reach-.085*gesture+.118*aidMotion);
+      -.72+.27*grip+(.164-.233*grip)*roll+.152*reach-.085*gesture+.118*aidMotion);
     left.rotation.set(-.16+.45*reach-.32*seat+.65*gesture+.13*secondHand,
       .25*roll-.46*gesture-.22*aidMotion,.38-.21*roll-.42*gesture-.62*aidMotion);
+    const residual=1-ease(now-interrupted,0,.105);
+    if(residual>0)for(const part of transition){
+      part.node.position.lerp(part.position,residual);
+      part.node.quaternion.slerp(part.rotation,residual);
+    }
   }
   function flashPosition(out){
     if(!view.visible)return;

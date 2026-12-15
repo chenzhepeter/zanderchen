@@ -39,6 +39,12 @@ export const MEDKIT_POINTS = [
   [-23,UPPER,-24], [21,UPPER,-24], [17,UPPER,15], [-21,UPPER,22], [-4,UPPER,-10.25], [31.5,UPPER,20.5],
 ].map(([x,y,z])=>({x,y,z}));
 
+// One supply case per wing and one in the centre on each floor.
+export const AMMO_POINTS = [
+  [-23.5,0,15.6], [-3.8,0,.5], [17.5,0,-19.5],
+  [-22.4,UPPER,-1.75], [4.8,UPPER,-10], [21.6,UPPER,3.5],
+].map(([x,y,z])=>({x,y,z}));
+
 export const block = (x, z, w, d, h, y = 0, kind = 'wall') => ({ x, z, w, d, h, y, kind });
 export const DOORWAYS = [];
 const walls = [

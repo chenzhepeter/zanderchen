@@ -22,7 +22,7 @@
       <header class="mast">
         <a href="../index.html">← 返回游戏库</a>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V2.3.1</b> 更新记录
+          <b>V2.8.2</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -39,7 +39,7 @@
         <button id="start" class="primary" disabled><span id="start-label">进入大厦</span> <span aria-hidden="true">↗</span></button>
         <p id="support" role="status">正在加载大厦…</p>
       </div>
-      <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>Shift</kbd> 加速跑</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 医疗包 / 长按拆弹</span><span><kbd>Q</kbd> 小队指令</span><span><kbd>M</kbd> 地图</span><span><kbd>Tab</kbd> 战绩</span></footer>
+      <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>Shift</kbd> 加速跑</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 拾取补给 / 长按拆弹</span><span><kbd>M</kbd> 地图</span><span><kbd>Tab</kbd> 战绩</span></footer>
     </section>
 
     <dialog id="versions" aria-labelledby="versions-title">
@@ -50,7 +50,68 @@
       <div class="version-log">
         <p class="release-date"><time datetime="2026-12-15">2026.12.15</time> · 联合更新</p>
         <section>
-          <h3><b>V2.3.1</b> 门柱显示与回合时长 <small>当前版本</small></h3>
+          <h3><b>V2.8.2</b> 手枪平衡与爆炸效果 <small>当前版本</small></h3>
+          <ul>
+            <li>手枪射速略有提升。近距离命中伤害增加，随距离拉开逐渐回到原值，头部伤害不变。</li>
+            <li>手雷爆炸时能看到迅速扩张的火团、飞散的火星和逐渐消散的烟尘。开启「减少动态效果」可减弱特效。</li>
+            <li>加强手雷的冲击声、低频和尾音，限制多处同时爆炸的叠加音量。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.8.1</b> 道具效果与补给</h3>
+          <ul>
+            <li>手雷的伤害和范围小幅提升。烟雾覆盖范围略大，持续时间延长至 13 秒。</li>
+            <li>弹药包也能补充手雷、烟雾弹、诡雷、绊雷和门档。每种缺少的道具各补 1 件，最多补到开局数量。</li>
+            <li>靠近时可预览补给内容。备弹和道具全满时，弹药包会保留在原处。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.8</b> 角色辨识与自主配合</h3>
+          <ul>
+            <li>防守队员改用双字昵称。两队的角色都有固定体型、面貌和服饰，头顶名字随动作移动。</li>
+            <li>移除 Q 键指令。队友会自行分路、拆弹和接应，按 Tab 可查看队友负责的点位。</li>
+            <li>队友正在拆弹时会显示名字。你仍可在装置旁站定并长按 E 接手。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.7</b> 小队成员与物资补给</h3>
+          <ul>
+            <li>队员有了名字、分工和各自的行动习惯。两队各有一名狙击手，暂停时可查看队员档案。</li>
+            <li>手雷和烟雾弹能投得更远，准星对准可见对手时会辅助判断距离。</li>
+            <li>每层新增 3 个金色弹药包，靠近后按 E 补充备用弹药。结算页显示回合剩余时间。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.6.1</b> 拆弹结算与门框修复</h3>
+          <ul>
+            <li>结算时逐点显示 A、B 两处的拆除状态和成功拆弹的队员。</li>
+            <li>修复从侧面看门柱或抬头看门框时出现的斑驳条纹。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.6</b> 角色动作与空间声音</h3>
+          <ul>
+            <li>改善上下楼、转身、急停和手部动作衔接，脚下阴影跟随步伐变化。</li>
+            <li>穿过烟雾时画面逐渐变化。中庭与办公室有各自的回声、环境声和玻璃碎响。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.5</b> 大厦光影与材质</h3>
+          <ul>
+            <li>调整天窗日光、墙面明暗和楼梯阴影，减轻移动时地毯和细纹的闪烁。</li>
+            <li>细化玻璃、石材和木饰面，为办公区增加生活细节。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.4</b> 流畅度与画质设置</h3>
+          <ul>
+            <li>在两次逻辑更新之间平滑显示移动，保留鼠标即时转向。建筑阴影可跨帧复用。</li>
+            <li>暂停时可选流畅、均衡、精细、极致四档。改进动态分辨率，修复切档后抗锯齿不一致。</li>
+            <li>对局中按 F3 查看帧时间曲线、1% Low、实际分辨率和绘制统计。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.3.1</b> 门柱显示与回合时长</h3>
           <ul>
             <li>降低门柱面板亮度，减少移动时的闪烁。最后 30 秒，门框灯带平滑变为琥珀色。</li>
             <li>放大左上角的实时帧率数字。每局时限从 2 分 30 秒延长至 3 分钟。</li>
@@ -87,6 +148,7 @@
     </dialog>
 
     <section id="hud" aria-label="对局信息" hidden>
+      <div id="nameplates" aria-hidden="true" hidden></div>
       <div id="minimap">
         <div class="map-head">
           <span class="framerate"><b id="fps">—</b> FPS</span>
@@ -96,6 +158,13 @@
         </div>
         <canvas id="map" width="280" height="265" aria-label="建筑平面图"></canvas>
         <span id="map-caption"></span>
+        <aside id="performance" aria-label="性能统计" hidden>
+          <header><strong data-quality></strong><kbd>F3</kbd></header>
+          <canvas width="500" height="80" aria-label="最近五秒帧时间，横线表示 16.7 毫秒"></canvas>
+          <span data-time>正在采样…</span>
+          <span data-tail></span>
+          <span data-draw></span>
+        </aside>
       </div>
       <div class="match-strip">
         <div class="match">
@@ -116,11 +185,8 @@
       <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div id="hit-feedback" hidden></div>
       <div id="messages" aria-live="polite"></div>
-      <div id="prompt" hidden><i id="prompt-medical" class="medical-cross" aria-hidden="true" hidden></i><kbd>E</kbd> <span>长按拆弹</span></div>
+      <div id="prompt" hidden><i id="prompt-medical" class="medical-cross" aria-hidden="true" hidden></i><i id="prompt-ammo" class="ammo-icon" aria-hidden="true" hidden></i><kbd>E</kbd> <span>长按拆弹</span></div>
       <div id="defuse" hidden><span id="defuse-label"></span><progress id="progress" max="5" value="0"></progress></div>
-      <div id="commands" hidden>
-        <b>小队指令</b><span><kbd>1</kbd> <span id="advance-order">分路推进</span></span><span><kbd>2</kbd> 向我集结</span><span><kbd>3</kbd> 就地掩护</span><span><kbd>4</kbd> <span id="objective-order">队友拆弹</span></span>
-      </div>
       <div id="gadgets" aria-label="随身道具">
         <span><kbd>G</kbd> 手雷 <b id="grenade"></b></span><span><kbd>4</kbd> 烟雾弹 <b id="smoke"></b></span>
         <span><kbd>5</kbd> 诡雷 <b id="decoy"></b></span><span><kbd>6</kbd> 绊雷 <b id="trip"></b></span><span><kbd>7</kbd> 门档 <b id="wedge"></b></span>
@@ -137,7 +203,7 @@
           <figure><figcaption>一楼</figcaption><canvas id="spawn-map-1" width="310" height="282" aria-label="一楼队员、装置与复活点"></canvas></figure>
           <figure><figcaption>二楼</figcaption><canvas id="spawn-map-2" width="310" height="282" aria-label="二楼队员、装置与复活点"></canvas></figure>
         </div>
-        <div class="map-legend"><span class="blue">蓝色 · 进攻</span><span class="rust">橙色 · 防守</span><span>× 上次倒地点</span><span><i class="medical-cross" aria-hidden="true"></i> 医疗包</span></div>
+        <div class="map-legend"><span class="blue">蓝色 · 进攻</span><span class="rust">橙色 · 防守</span><span>× 上次倒地点</span><span><i class="medical-cross" aria-hidden="true"></i> 医疗包</span><span><i class="ammo-icon" aria-hidden="true"></i> 弹药包</span></div>
         <div id="spawn-choices" aria-label="两个复活点">
           <button data-spawn="0" aria-pressed="true"><kbd>1</kbd> <span></span></button>
           <button data-spawn="1" aria-pressed="false"><kbd>2</kbd> <span></span></button>
@@ -165,12 +231,26 @@
     <section id="overlay" class="overlay" aria-labelledby="panel-title" hidden>
       <div class="panel">
         <p class="eyebrow">恒屿中心 <b>／</b> 5V5 拆弹</p>
-        <h2 id="panel-title"></h2><p id="panel-detail"></p>
+        <div class="panel-heading">
+          <h2 id="panel-title"></h2>
+          <span id="result-clock" hidden>剩余时间 <b id="result-time"></b></span>
+        </div>
+        <p id="panel-detail"></p>
         <div id="settings">
-          <label>画质 <select id="quality"><option value="high">精细</option><option value="low">流畅</option></select></label>
+          <details id="profiles">
+            <summary><span>查看本局队员档案</span><span>收起档案，返回设置</span></summary>
+            <div>
+              <section><b class="blue">进攻方</b><ol id="unit-profiles"></ol></section>
+              <section><b class="rust">防守方</b><ol id="hostile-profiles"></ol></section>
+            </div>
+          </details>
+          <label>画质 <select id="quality"><option value="low">流畅</option><option value="balanced" selected>均衡</option><option value="high">精细</option><option value="ultra">极致</option></select></label>
+          <label id="adaptive-control" hidden>动态分辨率 <input type="checkbox" id="adaptive" checked></label>
+          <label>性能统计（F3）<input type="checkbox" id="statistics"></label>
           <label>音量 <input id="volume" type="range" min="0" max="100" value="65"></label>
           <label>鼠标灵敏度 <input id="sensitivity" type="range" min="35" max="165" value="100"></label>
         </div>
+        <dl id="result-sites" aria-label="拆弹结果"></dl>
         <div id="result-scores"></div>
         <div class="panel-actions"><button id="panel-main" class="primary"></button><button id="panel-next" hidden>下一配置</button><button id="panel-menu">返回标题</button></div>
         <div class="entry-controls" id="pause-controls"><span><kbd>Shift</kbd> 加速跑</span><span><kbd>Ctrl</kbd> 蹲伏</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>1 / 2 / 3</kbd> 手枪 / 冲锋枪 / 狙击枪</span><span><kbd>G</kbd> 手雷</span><span><kbd>R</kbd> 换弹</span></div>
