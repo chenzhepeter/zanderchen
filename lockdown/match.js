@@ -8,8 +8,9 @@ export const WEAPONS = [
   { key:'1', name: '备用手枪', capacity: 12, stock: 36, interval: .225, reload: 1.21, body: 28, closeBody: 34, head: 84 },
   { key:'3', name: '精确狙击枪', capacity: 5, stock: 20, interval: 1.05, reload: 2.05, body: 108, head: 145 },
 ];
-export const RESPAWN_TIME = {unit:5,hostile:10};
-export const GUARD_SPAWN_DISTANCE = 14;
+export const RESPAWN_TIME = {unit:5,hostile:8};
+export const SPAWN_DISTANCE = 14;
+export { SPAWN_DISTANCE as GUARD_SPAWN_DISTANCE };
 export const sideForRound = round=>round%2===0?'hostile':'unit';
 const FRONT_KITS = [
   {primary:0,grenade:2,smoke:1,decoy:0,trip:0,wedge:0},
@@ -423,44 +424,71 @@ export function selectSpawn(game,index) {
   return true;
 }
 
+// Compare assignments in navigation steps. Count teammates who are already
+// on the way, including actors that respawned earlier in this same tick.
+function reinforcementCost(game,a,site,friends){
+  const assigned=friends.filter(b=>b!==game.player&&b.siteCall===site.call).length;
+  const nearby=friends.filter(b=>sameFloor(b,site)&&distance(b,site)<12).length;
+  const pressure=sitePressure(game,friends,site);
+  const load=assigned?assigned*11:-24;
+  const switchCost=site.call===a.siteCall?0:4;
+  if(a.team==='hostile'){
+    // Cover both sites, with priority for a public alarm or recent sightings.
+    return load+switchCost+nearby*3-pressure*6;
+  }
+  // Pair up with a lone teammate, then favour the less crowded approach.
+  const support=nearby===1?-4:nearby*2;
+  return load+switchCost+support+(nearby?-2:3)*pressure;
+}
+
+function spawnTraffic(game,a,anchor,neighbors){
+  let crowd=0,risk=0;
+  for(const b of neighbors){
+    const d=distance(b,anchor);
+    if(b.team===a.team){
+      if(sameFloor(b,anchor)&&d<10)crowd++;
+    }else if(d<12){
+      const exposed=visible(game,b,anchor);
+      if(exposed||sameFloor(b,anchor))risk+=(12-d)*(exposed?4:1.5);
+    }
+  }
+  return risk+crowd*12+Math.max(0,crowd-1)*6;
+}
+
 function reentry(game,a) {
-  const target=assignedSite(game,a);
   const neighbors=game.actors.filter(alive);
-  const options=game.spawnOptions[a.team];
+  const friends=neighbors.filter(b=>b.team===a.team);
   const human=a===game.player;
-  const objectives=!human&&a.team==='unit'?game.sites.filter(site=>!site.secured):[target];
-  const routes=objectives.flatMap(site=>{
+  const routes=[];
+  for(const site of game.sites){
+    if(site.secured)continue;
     const goal=nearestNode(game,site);
-    if(!goal)return [];
-    const attackers=neighbors.filter(b=>b.team===a.team&&distance(b,site)<12).length;
-    const defenders=neighbors.filter(b=>b.team!==a.team&&distance(b,site)<10).length;
-    const priority=human?0: (site===target?0:5.5)+defenders*2.1-Math.min(attackers,2)*1.6;
-    return [{site,costs:field(game,goal),priority}];
-  });
+    if(goal)routes.push({site,costs:field(game,goal),priority:human?0:reinforcementCost(game,a,site,friends)});
+  }
   let best=null,bestScore=Infinity;
-  for(const [i,anchor] of options.entries()){
+  const options=game.spawnOptions[a.team];
+  for(let n=0;n<options.length;n++){
+    const i=human?(a.spawnChoice+n)%options.length:n,anchor=options[i];
+    // Player choice wins whenever it has a free landing. Evaluate traffic
+    // once per area, so sidestepping a few metres cannot erase a crowd.
+    const traffic=human?0:spawnTraffic(game,a,anchor,neighbors);
     for(const point of [anchor,...localNodes(game,anchor,3)]){
       const offset=distance(anchor,point);
       if(offset>3.4||Math.abs(point.y-anchor.y)>.04||blocked(game,point.x,point.y,point.z,.38,1.7))continue;
-      if(a.team==='hostile'&&game.sites.some(site=>distance(point,site)<GUARD_SPAWN_DISTANCE+.16))continue;
-      if(neighbors.some(other=>distance(other,point)<1.18))continue;
+      if(game.sites.some(site=>distance(point,site)<SPAWN_DISTANCE+.16))continue;
+      if(neighbors.some(b=>distance(b,point)<1.32))continue;
       const node=point.id===undefined?nearestNode(game,point):point;
       if(!node)continue;
-      let danger=0;
-      for(const foe of neighbors){
-        if(foe.team===a.team)continue;
-        const range=distance(foe,point);
-        if(range<11)danger+=Math.max(0,11-range)*(visible(game,foe,point)?2.45:.9);
-      }
       for(const route of routes){
         const cost=route.costs[node.id];
         if(cost<0)continue;
-        const stairExposure=a.team==='unit'&&!sameFloor(point,route.site)?12:0;
-        const score=human?(i===a.spawnChoice?0:100)+offset+danger*.10:cost+route.priority+offset*1.8+danger+stairExposure;
-        if(score>=bestScore)continue;
+        const stairs=sameFloor(point,route.site)?0:4;
+        const score=human?offset+stairs:traffic+offset*2+cost+route.priority+stairs;
+        if(score>=bestScore||!walkClear(game,anchor,point))continue;
         bestScore=score;best={x:point.x,y:point.y,z:point.z,index:i,site:route.site};
       }
     }
+    if(human&&best)return best;
   }
   return best;
 }
@@ -957,8 +985,11 @@ function reinforce(game,squad,sites,job){
   const dest=sites[need],origin=sites[1-need],source=groups[1-need];
   if(groups[need].length>=Math.floor(squad.length/2)+(busy?1:0))return;
   if(source.length<2&&!(squad.length===1&&dest.hold>.2))return;
+  // A freshly assigned reinforcement should start its trip before being
+  // rerouted, unless there's an uncovered site or no other teammate.
   const free=source.filter(a=>a.id!==origin.defuser&&
-    (vacant||!a.target&&(a.id!==origin[job]||source.length===1)));
+    (vacant||!a.target&&(a.shieldUntil<=game.time||squad.length===1)
+      &&(a.id!==origin[job]||source.length===1)));
   const helper=closestBot(game,free,dest);
   if(helper)transfer(game,helper,dest);
 }

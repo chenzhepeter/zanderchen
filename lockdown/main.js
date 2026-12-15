@@ -25,8 +25,9 @@ function supplyLabel({amount,items}){
   if(items.length)parts.push(items.map(key=>GADGETS[key].name).join('、')+(items.length>1?' 各 +1':' +1'));
   return parts.join(' · ');
 }
+const secondsLeft=time=>Math.max(0,Math.ceil(time-1e-6));
 function clockLabel(time){
-  const seconds=Math.max(0,Math.ceil(time-1e-6));
+  const seconds=secondsLeft(time);
   return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
 }
 const weaponKeys=new Map(WEAPONS.map((w,i)=>['Digit'+w.key,i]));
@@ -41,11 +42,13 @@ try {
   if(Number.isFinite(saved?.sensitivity))settings.sensitivity=clamp(saved.sensitivity,35,165);
   for(const team of Object.keys(spawnPreference)){
     const index=saved?.spawnPreference?.[team];
-    if(index===0||index===1)spawnPreference[team]=index;
+    // The previous two-choice layout stored the original upstairs point as 1.
+    if(Number.isInteger(index)&&index>=0&&index<4)
+      spawnPreference[team]=index===1&&!saved.spawnLayout?2:index;
   }
 }catch{ /* Browser storage is optional. */ }
 function saveSettings(){
-  try{localStorage.setItem(settingKey,JSON.stringify({...settings,spawnPreference}));}catch{ /* Browser storage is optional. */ }
+  try{localStorage.setItem(settingKey,JSON.stringify({...settings,spawnPreference,spawnLayout:2}));}catch{ /* Browser storage is optional. */ }
 }
 
 const versions=$('versions');
@@ -107,12 +110,12 @@ function boot(){
   const promptMedical=$('prompt-medical'),promptAmmo=$('prompt-ammo');
   const map=createMap($('map'));
   const spawnMaps=[$('spawn-map-1'),$('spawn-map-2')].map(createMap);
-  const entrySpawnButtons=Array.from($('entry-spawn-choices').querySelectorAll('button'));
-  const spawnButtons=Array.from($('spawn-choices').querySelectorAll('button'));
   const siteStates=Array.from($('site-states').children);
   const markers=Array.from(document.querySelectorAll('.objective'),element=>({element,tag:element.querySelector('b'),label:element.querySelector('span')}));
   const p3=new T.Vector3(), ray=new T.Vector3(), facing=new T.Vector3();
   let nextRound=1, variant=VARIANTS[0], game=createMatch(variant.id,nextRound,spawnPreference.unit), mode='menu', observer=game.player, spectatorId=null;
+  const entrySpawnButtons=createSpawnButtons($('entry-spawn-choices'));
+  const spawnButtons=createSpawnButtons($('spawn-choices'));
   const primary=primaryButton(),view=firstPersonView(reduced),fps=frameCounter();
   const fpsLabel=$('fps');
   let lock=false,lockPending=false,lockUnavailable=!canvas.requestPointerLock,aim=false,jump=false,pickup=false,mapManual=null,mapBounds=null,lensSize=1;
@@ -348,12 +351,25 @@ function boot(){
     rememberSpawn(game.player.team,index);
     drawRespawn();drawMap();
   }
+  function createSpawnButtons(group){
+    return game.spawnOptions[game.player.team].map((_,i)=>{
+      const b=document.createElement('button'),key=document.createElement('kbd');
+      b.type='button';b.dataset.spawn=i;
+      key.textContent=i+1;
+      b.setAttribute('aria-keyshortcuts',String(i+1));
+      b.append(key,document.createElement('span'));
+      group.append(b);
+      return b;
+    });
+  }
   function drawSpawnChoices(buttons,team,choice){
     const options=game.spawnOptions[team];
     for(const [i,b] of buttons.entries()){
       const option=options[i];
-      b.querySelector('span').textContent=(levelOf(option)===0?'一楼':'二楼')+' · '+option.name;
-      b.setAttribute('aria-pressed',String(choice===i));
+      const label=(levelOf(option)===0?'一楼':'二楼')+' · '+option.name;
+      if(b.lastElementChild.textContent!==label)b.lastElementChild.textContent=label;
+      const pressed=String(choice===i);
+      if(b.getAttribute('aria-pressed')!==pressed)b.setAttribute('aria-pressed',pressed);
     }
   }
   function drawRespawn(){
@@ -361,7 +377,7 @@ function boot(){
     const waiting=mode==='playing'&&!alive(p);
     $('respawn').hidden=!waiting;
     if(!waiting)return;
-    $('respawn-count').textContent=Math.max(0,Math.ceil(p.respawnAt-game.time))+' 秒';
+    $('respawn-count').textContent=secondsLeft(p.respawnAt-game.time)+' 秒';
     ui.spectate.textContent=(observer===p?'等待小队重整':(observer===p.killer?'击倒者':'队友')+'视角 · '+observer.name+' / '+observer.profile.role)
       +(spectators().length>1?' · ← / → 切换':'');
     drawSpawnChoices(spawnButtons,p.team,p.spawnChoice);
@@ -394,7 +410,7 @@ function boot(){
     }));
   }
   function scoreStatus(a){
-    if(!alive(a))return game.status==='playing'?'复活 '+Math.max(0,Math.ceil(a.respawnAt-game.time))+' 秒':'阵亡';
+    if(!alive(a))return game.status==='playing'?'复活 '+secondsLeft(a.respawnAt-game.time)+' 秒':'阵亡';
     if(game.status!=='playing'||a===game.player||a.team!==game.player.team)return '存活';
     const site=game.sites.find(s=>s.call===a.siteCall&&!s.secured);
     if(!site)return '转场';
@@ -677,6 +693,16 @@ function boot(){
   window.addEventListener('resize',resize);
   document.addEventListener('keydown',e=>{
     if(e.code==='Escape'&&mode==='playing'){panel('paused');return;}
+    if((mode==='menu'||mode==='playing'&&!alive(game.player))&&!versions.open
+        &&!e.metaKey&&!e.ctrlKey&&!e.altKey&&/^(Digit|Numpad)[1-4]$/.test(e.code)){
+      e.preventDefault();
+      if(!e.repeat){
+        const i=Number(e.code.at(-1))-1;
+        if(mode==='menu')entrySpawnButtons[i].click();
+        else pickSpawn(i);
+      }
+      return;
+    }
     if(mode!=='playing'||e.metaKey)return;
     if(e.code==='F3'){
       e.preventDefault();
@@ -693,7 +719,6 @@ function boot(){
     keys.add(e.code);
     if(e.repeat)return;
     if(!alive(game.player)){
-      if(/^Digit[12]$/.test(e.code))pickSpawn(Number(e.code.at(-1))-1);
       if(e.code==='ArrowRight')nextSpectator();
       if(e.code==='ArrowLeft')nextSpectator(-1);
       return;
@@ -783,7 +808,7 @@ function createMap(canvas){
   return {canvas,spawnAt(event,options,level){
     const r=canvas.getBoundingClientRect();
     const px=(event.clientX-r.left)*canvas.width/r.width,py=(event.clientY-r.top)*canvas.height/r.height;
-    let best=-1,radius=14;
+    let best=-1,radius=16;
     for(const [i,p] of options.entries()){
       const d=Math.hypot(px-x(p.x),py-y(p.z));
       if(levelOf(p)===level&&d<radius){best=i;radius=d;}
@@ -827,10 +852,20 @@ function createMap(canvas){
       if(levelOf(a)!==level)continue;
       if(showRoster){
         const standing=alive(a), color=a.team==='unit'?'#93dcee':'#efa184';
-        dot(a,6.1,standing?color:'#25343c');
+        // Keep a player standing on a spawn visible beside its fixed key.
+        let px=x(a.x),py=y(a.z);
+        for(const p of game.spawnOptions[game.player.team]){
+          if(levelOf(p)!==level)continue;
+          const dx=px-x(p.x),dy=py-y(p.z);
+          if(Math.max(Math.abs(dx),Math.abs(dy))>=18)continue;
+          if(Math.abs(dx)>=Math.abs(dy))px=x(p.x)+(dx<0?-18:18);
+          else py=y(p.z)+(dy<0?-18:18);
+        }
+        ctx.beginPath();ctx.arc(px,py,6.1,0,Math.PI*2);
+        ctx.fillStyle=standing?color:'#25343c';ctx.fill();
         ctx.fillStyle=standing?'#10212b':color;
         ctx.font='700 9px system-ui,sans-serif';
-        ctx.fillText(standing?String(a.slot+1):'×',x(a.x),y(a.z));
+        ctx.fillText(standing?String(a.slot+1):'×',px,py);
         continue;
       }
       if(!alive(a)||a===observer)continue;
@@ -841,10 +876,12 @@ function createMap(canvas){
       ctx.font='bold 11px system-ui,sans-serif';
       for(const [i,p] of game.spawnOptions[game.player.team].entries()){
         if(levelOf(p)!==level)continue;
-        const choice=game.player.spawnChoice===i;
-        dot(p,11,choice?'#fff1b7':'#192d38');
-        ctx.strokeStyle='#f3c879';ctx.lineWidth=choice?2:1;ctx.stroke();
-        ctx.fillStyle=choice?'#17222b':'#ffd694';ctx.fillText(i+1,x(p.x),y(p.z));
+        const choice=game.player.spawnChoice===i,px=Math.round(x(p.x)),py=Math.round(y(p.z));
+        // Square keys distinguish selectable spawns from the numbered player dots.
+        ctx.fillStyle=choice?'#fff1b7':'#192d38';
+        ctx.fillRect(px-10,py-10,20,20);
+        ctx.strokeStyle='#f3c879';ctx.lineWidth=choice?2:1;ctx.strokeRect(px-10,py-10,20,20);
+        ctx.fillStyle=choice?'#17222b':'#ffd694';ctx.fillText(i+1,px,py);
       }
     }else if(levelOf(observer)===level){
       ctx.save();ctx.translate(x(observer.x),y(observer.z));ctx.rotate(observer.yaw);

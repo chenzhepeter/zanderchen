@@ -22,7 +22,7 @@
       <header class="mast">
         <a href="../index.html">← 返回游戏库</a>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V2.8.2</b> 更新记录
+          <b>V2.9.1</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -32,10 +32,7 @@
         <p class="intro">3 分钟内拆除两处装置，或守住其中一处。<br>六条路线连通两层，回合结束后交换阵营。</p>
         <p id="entry-objectives"></p>
         <p id="entry-spawn-label">阵亡后默认复活点</p>
-        <div id="entry-spawn-choices" role="group" aria-labelledby="entry-spawn-label">
-          <button type="button" data-spawn="0" aria-pressed="true"><span>一楼</span></button>
-          <button type="button" data-spawn="1" aria-pressed="false"><span>二楼</span></button>
-        </div>
+        <div id="entry-spawn-choices" role="group" aria-labelledby="entry-spawn-label"></div>
         <button id="start" class="primary" disabled><span id="start-label">进入大厦</span> <span aria-hidden="true">↗</span></button>
         <p id="support" role="status">正在加载大厦…</p>
       </div>
@@ -48,9 +45,24 @@
         <form method="dialog"><button aria-label="关闭更新记录" autofocus>×</button></form>
       </header>
       <div class="version-log">
+        <p class="release-date"><time datetime="2026-12-16">2026.12.16</time></p>
+        <section>
+          <h3><b>V2.9.1</b> 防守方复活提速 <small>当前版本</small></h3>
+          <ul>
+            <li>防守方玩家和 NPC 的复活时间从 10 秒缩短到 8 秒。进攻方仍为 5 秒。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V2.9</b> 分层复活与自动补位</h3>
+          <ul>
+            <li>攻守双方每层各有 2 个复活点，实际复活位置与两处装置都至少相距 14 米。</li>
+            <li>阵亡后点击地图上的金色方框，或按 1、2 选一楼，按 3、4 选二楼。两方分别记住上次的选择。</li>
+            <li>NPC 会结合各点分工、路线、队友位置和附近威胁选点，优先填补空缺，减少集中复活。</li>
+          </ul>
+        </section>
         <p class="release-date"><time datetime="2026-12-15">2026.12.15</time> · 联合更新</p>
         <section>
-          <h3><b>V2.8.2</b> 手枪平衡与爆炸效果 <small>当前版本</small></h3>
+          <h3><b>V2.8.2</b> 手枪平衡与爆炸效果</h3>
           <ul>
             <li>手枪射速略有提升。近距离命中伤害增加，随距离拉开逐渐回到原值，头部伤害不变。</li>
             <li>手雷爆炸时能看到迅速扩张的火团、飞散的火星和逐渐消散的烟尘。开启「减少动态效果」可减弱特效。</li>
@@ -198,17 +210,14 @@
     <section id="respawn" aria-labelledby="respawn-title" hidden>
       <div class="respawn-panel">
         <header class="respawn-heading"><div><h2 id="respawn-title">选择复活点</h2><p id="spectate"></p></div>
-          <strong id="respawn-count" aria-label="复活倒计时"></strong></header>
+          <strong id="respawn-count" aria-label="复活倒计时" role="timer"></strong></header>
         <div class="respawn-maps">
-          <figure><figcaption>一楼</figcaption><canvas id="spawn-map-1" width="310" height="282" aria-label="一楼队员、装置与复活点"></canvas></figure>
-          <figure><figcaption>二楼</figcaption><canvas id="spawn-map-2" width="310" height="282" aria-label="二楼队员、装置与复活点"></canvas></figure>
+          <figure><figcaption>一楼 · 复活点 1 / 2</figcaption><canvas id="spawn-map-1" width="310" height="282" aria-label="一楼队员、装置与复活点 1 和 2"></canvas></figure>
+          <figure><figcaption>二楼 · 复活点 3 / 4</figcaption><canvas id="spawn-map-2" width="310" height="282" aria-label="二楼队员、装置与复活点 3 和 4"></canvas></figure>
         </div>
         <div class="map-legend"><span class="blue">蓝色 · 进攻</span><span class="rust">橙色 · 防守</span><span>× 上次倒地点</span><span><i class="medical-cross" aria-hidden="true"></i> 医疗包</span><span><i class="ammo-icon" aria-hidden="true"></i> 弹药包</span></div>
-        <div id="spawn-choices" aria-label="两个复活点">
-          <button data-spawn="0" aria-pressed="true"><kbd>1</kbd> <span></span></button>
-          <button data-spawn="1" aria-pressed="false"><kbd>2</kbd> <span></span></button>
-        </div>
-        <p class="spawn-note">点击地图上的编号，或按 1 选一楼、2 选二楼。</p>
+        <div id="spawn-choices" role="group" aria-label="本方四个复活点" aria-describedby="spawn-note"></div>
+        <p id="spawn-note" class="spawn-note">点击地图上的金色方框或按 1–4 选点。未重新选择时，沿用本方上次的复活点。</p>
       </div>
     </section>
 

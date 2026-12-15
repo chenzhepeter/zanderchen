@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DOORWAYS, SOLIDS, UPPER, VARIANTS } from '../tower.js';
+import { DOORWAYS, SOLIDS, UPPER, VARIANTS, surfaces } from '../tower.js';
 import { smokeDensity, smokeGrowth, smokeOpacity, throughSmoke } from '../equipment.js';
-import { GUARD_SPAWN_DISTANCE, RESPAWN_TIME, WEAPONS, alive, createMatch, distance, equip, rayWorld, routeBetween, selectSpawn, selectWeapon, tick } from '../match.js';
+import { SPAWN_DISTANCE, RESPAWN_TIME, WEAPONS, alive, createMatch, distance, equip, rayWorld, routeBetween, selectSpawn, selectWeapon, tick } from '../match.js';
 
 const dt=1/60;
 function advance(game,seconds,input){
@@ -18,12 +18,12 @@ function fixture(){
   return {game,attacker,opponent};
 }
 
-test('a defeated guard revives after ten seconds, at least fourteen meters from both devices',()=>{
+test('a defeated guard revives after eight seconds, at least fourteen meters from both devices',()=>{
   const {game,attacker,opponent}=fixture();
   opponent.hp=1;
   tick(game,dt,{fire:true,aim:true});
   assert.equal(opponent.hp,0);
-  assert.equal(opponent.respawnAt,game.time+10);
+  assert.equal(opponent.respawnAt,game.time+8);
   assert.equal(attacker.killCount,1);
   assert.equal(attacker.damageDealt,1);
   advance(game,RESPAWN_TIME.hostile-dt);
@@ -31,78 +31,98 @@ test('a defeated guard revives after ten seconds, at least fourteen meters from 
   tick(game,dt);
   assert.equal(opponent.hp,100);
   assert.equal(opponent.life,1);
-  assert.ok(game.sites.every(site=>distance(opponent,site)>=GUARD_SPAWN_DISTANCE));
+  assert.ok(game.sites.every(site=>distance(opponent,site)>=SPAWN_DISTANCE));
   assert.ok(opponent.shieldUntil>game.time);
 });
 
-test('each layout places sites and both teams’ spawn options in the requested quadrants',()=>{
+test('both teams have two distinct, reachable respawn points per floor in every layout',()=>{
+  assert.ok(SPAWN_DISTANCE>=14);
   for(const variant of VARIANTS){
     const game=createMatch(variant.id);
     const quadrant=({x,z})=>(x>0?'east':'west')+'-'+(z<-2?'north':'south');
     assert.deepEqual(game.sites.map(quadrant),['east-north','east-south']);
-    assert.deepEqual(game.spawnOptions.hostile.map(quadrant),['east-south','east-north']);
-    assert.deepEqual(game.spawnOptions.unit.map(quadrant),['west-south','west-north']);
+    for(const team of ['unit','hostile']){
+      const points=game.spawnOptions[team],wing=team==='unit'?'west':'east';
+      assert.deepEqual(points.map(p=>p.y),[0,0,UPPER,UPPER]);
+      assert.deepEqual([points[0],points[2]].map(quadrant),[wing+'-south',wing+'-north']);
+      assert.equal(new Set(points.map(p=>p.name)).size,4);
+      for(const p of points){
+        assert.ok(team==='unit'?p.x<0:p.x>0);
+        assert.ok(surfaces(p.x,p.z).includes(p.y));
+        assert.ok(points.every(other=>p===other||distance(p,other)>0));
+        for(const site of game.sites){
+          const label=variant.id+' '+p.name+' → '+site.call;
+          assert.ok(distance(p,site)>=SPAWN_DISTANCE,label);
+          assert.ok(routeBetween(game,p,site).length,label);
+        }
+      }
+    }
   }
 });
 
-test('all layouts can respawn five guards away from both sites',()=>{
-  for(const variant of VARIANTS){
-    const game=createMatch(variant.id);
-    const guards=game.actors.filter(a=>a.team==='hostile');
-    assert.deepEqual(game.spawnOptions.hostile.map(p=>p.y),[0,UPPER]);
-    for(const p of game.spawnOptions.hostile){
-      assert.ok(game.sites.every(site=>distance(p,site)>=GUARD_SPAWN_DISTANCE),variant.id);
-    }
-    for(const a of guards)Object.assign(a,{hp:0,respawnAt:0});
+test('both squads can respawn together without overlapping or landing too close to either site',()=>{
+  for(const variant of VARIANTS)for(const round of [1,2]){
+    const game=createMatch(variant.id,round);
+    for(const a of game.actors)Object.assign(a,{hp:0,respawnAt:0});
     tick(game,dt);
-    for(const a of guards){
+    const arrivals=game.events.filter(e=>e.type==='respawn');
+    assert.equal(arrivals.length,10);
+    for(const {actor:a,index} of arrivals){
       assert.equal(a.life,1,variant.id);
-      assert.ok(game.sites.every(site=>distance(a,site)>=GUARD_SPAWN_DISTANCE),variant.id);
-      assert.ok(guards.every(b=>b===a||distance(a,b)>1.1),variant.id);
+      const point=game.spawnOptions[a.team][index];
+      assert.equal(a.y,point.y);
+      assert.ok(distance(a,point)<3.5);
+      assert.ok(game.sites.every(site=>distance(a,site)>=SPAWN_DISTANCE),variant.id);
+      assert.ok(game.actors.every(b=>b===a||distance(a,b)>1.1),variant.id);
       assert.ok(game.sites.every(site=>routeBetween(game,a,site).length),variant.id);
     }
   }
 });
 
-test('either side can choose a spawn on another floor and reuse it on a later death',()=>{
-  for(const round of [1,2]){
-    const game=createMatch('archive',round,2),p=game.player;
-    game.actors=[p];
-    const options=game.spawnOptions[p.team];
-    assert.deepEqual(options.map(p=>p.y),[0,UPPER]);
-    assert.equal(p.spawnChoice,0);
-    assert.equal(selectSpawn(game,1),false);
-    for(const change of [true,false]){
-      p.hp=0;p.respawnAt=game.time+RESPAWN_TIME[p.team];
-      if(change){
-        assert.ok(selectSpawn(game,1));
-        assert.equal(selectSpawn(game,2),false);
+test('either side can preselect, switch and reuse all four respawn points without changing the timer',()=>{
+  for(const variant of VARIANTS)for(const round of [1,2]){
+    assert.equal(createMatch(variant.id,round,4).player.spawnChoice,0);
+    for(let initial=0;initial<4;initial++){
+      const game=createMatch(variant.id,round,initial),p=game.player;
+      game.actors=[p];
+      const options=game.spawnOptions[p.team],next=(initial+1)%4;
+      assert.equal(p.spawnChoice,initial);
+      assert.equal(selectSpawn(game,next),false);
+      for(const [life,index] of [initial,next,next].entries()){
+        p.hp=0;p.respawnAt=game.time+RESPAWN_TIME[p.team];
+        if(life===1){
+          assert.ok(selectSpawn(game,next));
+          for(const bad of [-1,4,1.5])assert.equal(selectSpawn(game,bad),false);
+        }
+        advance(game,RESPAWN_TIME[p.team]-dt);
+        assert.equal(p.hp,0);
+        tick(game,dt);
+        assert.equal(p.hp,100);
+        assert.equal(game.events.findLast(event=>event.type==='respawn').index,index);
+        assert.equal(p.y,options[index].y);
+        assert.ok(distance(p,options[index])<3.5);
+        assert.ok(game.sites.every(site=>distance(p,site)>=SPAWN_DISTANCE));
       }
-      advance(game,RESPAWN_TIME[p.team]-dt);
-      assert.equal(p.hp,0);
-      tick(game,dt);
-      assert.equal(p.hp,100);
-      assert.equal(game.events.findLast(event=>event.type==='respawn').index,1);
-      assert.equal(p.y,UPPER);
-      assert.ok(distance(p,options[1])<3.5);
     }
   }
 });
 
-test('an attacking bot changes reinforcements when the remaining device changes',()=>{
-  const chosen=[];
-  for(const completed of ['A','B']){
-    const game=createMatch('server',2);
-    const bot=game.actors.find(a=>a.team==='unit');
+test('a lone NPC on either team picks the shortest open route to the last objective',()=>{
+  for(const variant of VARIANTS)for(const round of [1,2])for(const completed of ['A','B']){
+    const game=createMatch(variant.id,round);
+    const bot=game.actors.find(a=>a.team!==game.player.team);
     game.actors=[game.player,bot];
+    game.player.hp=0;
     game.sites.find(site=>site.call===completed).secured=true;
+    const target=game.sites.find(site=>!site.secured);
+    const costs=game.spawnOptions[bot.team].map(p=>routeBetween(game,p,target).length);
     bot.hp=0;bot.respawnAt=dt;
     tick(game,dt);
     assert.equal(bot.hp,100);
-    assert.notEqual(bot.siteCall,completed);
-    chosen.push(game.events.find(event=>event.type==='respawn').index);
+    assert.equal(bot.siteCall,target.call);
+    const chosen=game.events.find(e=>e.type==='respawn'&&e.actor===bot).index;
+    assert.equal(costs[chosen],Math.min(...costs),variant.id+' '+bot.team+' → '+target.call);
   }
-  assert.deepEqual(chosen,[1,0]);
 });
 
 test('team wipe does not cut off the five-second player respawn and equipment refresh',()=>{

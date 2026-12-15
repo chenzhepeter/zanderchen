@@ -104,3 +104,93 @@ test('an empty site takes precedence over reinforcing a busy site, including aft
   advance(game,1);
   assert.ok(game.sites.every(site=>site.responder===null));
 });
+
+function reinforcement(variant,round){
+  const game=createMatch(variant,round);
+  const [bot,...others]=game.actors.filter(a=>a.team!==game.player.team);
+  game.actors=[game.player,bot];
+  game.player.hp=0;
+  bot.hp=0;bot.respawnAt=dt;
+  function arrive(input){
+    tick(game,dt,input);
+    return game.events.find(e=>e.type==='respawn'&&e.actor===bot).index;
+  }
+  return {game,bot,others,arrive};
+}
+
+test('a reinforcement chooses a route for the uncovered site even if its previous duty was elsewhere',()=>{
+  for(const {id} of VARIANTS)for(const round of [1,2])for(const i of [0,1]){
+    const {game,bot,others,arrive}=reinforcement(id,round);
+    const covered=game.sites[i],open=game.sites[1-i];
+    bot.siteCall=covered.call;
+    const teammate=others[0];
+    place(teammate,covered);
+    teammate.siteCall=covered.call;
+    game.actors.push(teammate);
+    const index=arrive();
+    assert.equal(bot.siteCall,open.call);
+    assert.equal(game.spawnOptions[bot.team][index].y,open.y);
+    assert.equal(teammate.siteCall,covered.call);
+  }
+});
+
+test('a returning defender reacts to an ongoing hold on either floor',()=>{
+  for(const {id} of VARIANTS)for(const i of [0,1]){
+    const {game,bot,arrive}=reinforcement(id,1);
+    const site=game.sites[i];
+    place(game.player,site);
+    game.player.hp=100;
+    bot.siteCall=game.sites[1-i].call;
+    bot.respawnAt=.5;
+    advance(game,.5-dt,{interact:true});
+    assert.ok(site.hold>.2);
+    const index=arrive({interact:true});
+    assert.ok(site.hold>.4);
+    assert.equal(game.spawnOptions[bot.team][index].y,site.y);
+    assert.equal(bot.siteCall,site.call);
+  }
+});
+
+test('both teams avoid a contested or crowded entry even with a single objective left',()=>{
+  for(const {id} of VARIANTS)for(const round of [1,2])for(const i of [0,1]){
+    function choose(obstruction){
+      const {game,bot,others,arrive}=reinforcement(id,round);
+      const options=game.spawnOptions[bot.team];
+      game.sites[1-i].secured=true;
+      if(obstruction){
+        const anchor=options[preferred];
+        if(obstruction==='opponent'){
+          game.player.hp=100;
+          place(game.player,{...anchor,x:anchor.x-1.7});
+        }else{
+          for(const [n,ally] of others.slice(0,2).entries()){
+            place(ally,{...anchor,x:anchor.x+(n?1.7:-1.7)});
+            game.actors.push(ally);
+          }
+        }
+      }
+      const index=arrive();
+      assert.equal(bot.siteCall,game.sites[i].call);
+      return index;
+    }
+    const preferred=choose();
+    assert.notEqual(choose('opponent'),preferred,id+' '+round+' contested');
+    assert.notEqual(choose('friends'),preferred,id+' '+round+' crowded');
+  }
+});
+
+test('simultaneous NPC arrivals spread out and stick with their new duties',()=>{
+  for(const {id} of VARIANTS)for(const round of [1,2]){
+    const {game,bot,others}=reinforcement(id,round);
+    game.actors.push(...others);
+    for(const a of others)Object.assign(a,{hp:0,respawnAt:dt});
+    tick(game,dt);
+    const arrivals=game.events.filter(e=>e.type==='respawn');
+    assert.equal(arrivals.length,5);
+    assert.ok(new Set(arrivals.map(e=>e.index)).size>=2);
+    const duties=[bot,...others].map(a=>a.siteCall);
+    assert.ok(game.sites.every(s=>duties.filter(call=>call===s.call).length>=2));
+    advance(game,.85);
+    assert.deepEqual([bot,...others].map(a=>a.siteCall),duties);
+  }
+});

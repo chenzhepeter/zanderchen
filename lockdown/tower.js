@@ -4,11 +4,15 @@ export const UPPER = 4.2;
 export const BOUNDS = { x1: -34, x2: 34, z1: -34, z2: 30 };
 export const ATTACK_SPAWNS = [
   {name:'西南入口',x:-20,y:0,z:24},
-  {name:'西北连廊',x:-23.2,y:UPPER,z:-23.2},
+  {name:'西北货区',x:-23,y:0,z:-15.3},
+  {name:'西北连廊',x:-18.2,y:UPPER,z:-23.5},
+  {name:'西南办公',x:-21,y:UPPER,z:16.4},
 ];
 export const GUARD_SPAWNS = [
   {name:'东南大厅',x:8,y:0,z:25.8},
-  {name:'东北连廊',x:8,y:UPPER,z:-31.5},
+  {name:'中庭东侧',x:8,y:0,z:-1.4},
+  {name:'东北连廊',x:7.2,y:UPPER,z:-30},
+  {name:'南侧连桥',x:5.9,y:UPPER,z:22},
 ];
 export const ROUTES = [
   { id: 'atrium', name: '中庭主梯', x1: -3.4, x2: 3.4, z1: 6, z2: 18, tag: '01' },
