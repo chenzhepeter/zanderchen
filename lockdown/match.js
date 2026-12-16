@@ -1,7 +1,9 @@
 import { profileFor } from './roster.js';
-import { ATTACK_SPAWNS, GUARD_SPAWNS, BOUNDS, UPPER, ROUTES, VARIANTS, SOLIDS, SLAB_SOLIDS, ROUND_TIME, DEFUSE_TIME, MEDKIT_POINTS,
-  AMMO_POINTS, block, routePoint, surfaces } from './tower.js';
+import * as tower from './tower.js';
+import * as port from './port.js';
 import { GADGETS, nearestDoor, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
+
+const { ROUND_TIME, DEFUSE_TIME, block } = tower;
 
 export const WEAPONS = [
   { key:'2', name: '战术冲锋枪', capacity: 26, stock: 104, interval: .118, reload: 1.56, body: 34, head: 100 },
@@ -28,17 +30,13 @@ const GUARD_KITS = [
 const RADIUS = .33;
 const ATTACK_RANGE = 26;
 const FINAL_PUSH = 14;
+const HIT_RECOVERY = .27;
+// A brief claim covers braking and hit recovery, without granting progress.
+const DEFUSE_GRACE = .30;
 const SPACING = 1.12;
-const W = Math.ceil((BOUNDS.x2-BOUNDS.x1)/SPACING);
-const D = Math.ceil((BOUNDS.z2-BOUNDS.z1)/SPACING);
 const DELTAS = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
 const RISE = .29;
-const GLASS = SOLIDS.filter(b=>b.kind==='glass');
 const NAV_RADIUS = .37;
-const STEPS = ROUTES.flatMap(r=>Array.from({length:16},(_,i)=>{
-  const depth=(r.z2-r.z1)/16;
-  return block((r.x1+r.x2)/2,r.z2-(i+.5)*depth,r.x2-r.x1,depth,UPPER*(i+1)/16,0,'step');
-}));
 const BODY_DAMAGE = {chest:1,abdomen:.84,arm:.65,leg:.54,foot:.38};
 const hitbox=(region,x,z,w,d,bottom,height)=>({region,...block(x,z,w,d,height,bottom)});
 const HITBOXES = [false,true].map(crouch=>[
@@ -58,7 +56,8 @@ export const alive = a=>a.hp>0;
 const sameFloor = (a,b)=>Math.abs(a.y-b.y)<.9;
 const stationary = a=>a.grounded&&a.stride<=.1;
 const eye = a=>[a.x,a.y+(a.crouch?1.15:1.64),a.z];
-const extent = (b,x,y,z,r,h)=>Math.abs(x-b.x)<b.w/2+r && Math.abs(z-b.z)<b.d/2+r && y+.035<b.y+b.h && y+h>b.y+.04;
+const footprint = (b,x,z,r)=>Math.abs(x-b.x)<b.w/2+r && Math.abs(z-b.z)<b.d/2+r;
+const extent = (b,x,y,z,r,h)=>footprint(b,x,z,r) && y+.035<b.y+b.h && y+h>b.y+.04;
 
 function rayBox(o,d,b) {
   const x=b.x-o[0], y=b.y+b.h/2-o[1], z=b.z-o[2];
@@ -107,15 +106,30 @@ export function clearLine(game,o,end,{smoke=true,throughGlass=true}={}) {
 
 const visible=(game,a,b)=>clearLine(game,eye(a),[b.x,b.y+(b.crouch?1:1.44),b.z]);
 
-function supported(x,z,y,step) {
+function supported(game,x,z,y,step) {
   let floor=-Infinity;
-  for(const s of surfaces(x,z)) if(s<=y+step && s>floor)floor=s;
+  for(const s of game.map.surfaces(x,z)) if(s<=y+step && s>floor)floor=s;
+  return floor;
+}
+
+// In the port a broken window gives access to the sill and nearby rail.
+// Treat reachable tops as support, even when only the feet overlap them.
+function playerFloor(game,x,z,y,step){
+  let floor=supported(game,x,z,y,step);
+  if(game.map!==port||y<=floor)return floor;
+  const rail=port.stairRailTop(x,z,RADIUS);
+  if(rail<=y+.035)floor=Math.max(floor,rail);
+  for(const b of game.solids){
+    const top=b.y+b.h;
+    if(top>floor&&top<=y+.035&&footprint(b,x,z,RADIUS))floor=top;
+  }
   return floor;
 }
 
 function blocked(game,x,y,z,r,h) {
+  const {BOUNDS}=game.map;
   return !Number.isFinite(y) || x<BOUNDS.x1+r || x>BOUNDS.x2-r || z<BOUNDS.z1+r || z>BOUNDS.z2-r
-    || game.solids.some(b=>extent(b,x,y,z,r,h));
+    || (game.map===port&&y+.035<port.stairRailTop(x,z,r)) || game.solids.some(b=>extent(b,x,y,z,r,h));
 }
 
 function walkClear(game,from,to,r=.36) {
@@ -123,19 +137,22 @@ function walkClear(game,from,to,r=.36) {
   let y=from.y;
   for(let i=1;i<=n;i++){
     const p=i/n, x=from.x+(to.x-from.x)*p, z=from.z+(to.z-from.z)*p;
-    const rise=.21, floor=supported(x,z,y,rise);
+    const rise=.21, floor=supported(game,x,z,y,rise);
     if(y-floor>rise||blocked(game,x,floor,z,r,1.70))return false;
     y=floor;
   }
   return Math.abs(y-to.y)<.2;
 }
 
-function gridCell(x,z) {
+function gridCell({map:{BOUNDS},W,D},x,z) {
   return clamp(Math.floor((x-BOUNDS.x1)/SPACING),0,W-1)
     +clamp(Math.floor((z-BOUNDS.z1)/SPACING),0,D-1)*W;
 }
 
 function makeNavigation(game) {
+  const {map}=game,{BOUNDS,surfaces}=map;
+  const W=Math.ceil((BOUNDS.x2-BOUNDS.x1)/SPACING);
+  const D=Math.ceil((BOUNDS.z2-BOUNDS.z1)/SPACING);
   const grid=Array.from({length:W*D},()=>[]);
   const nodes=[];
   for(let i=0;i<grid.length;i++) {
@@ -155,44 +172,51 @@ function makeNavigation(game) {
       other.links.push(n.id);
     }
   }
-  return {grid,nodes};
+  return {map,W,D,grid,nodes};
 }
 
 // Stable IDs include every potentially walkable node. Closed nodes stay out of
 // the spatial index and have no links. Unmodified cells are shared across rounds.
-let openNavigation, initialNavigation;
-function newNavigation() {
-  if(!initialNavigation){
-    openNavigation=makeNavigation({solids:SOLIDS.filter(b=>b.kind!=='glass')});
-    initialNavigation=patchNavigation(openNavigation,GLASS,GLASS);
-  }
-  return {...initialNavigation,fields:new Map()};
+const terrainCache=new Map();
+function terrainFor(map) {
+  if(terrainCache.has(map))return terrainCache.get(map);
+  const glass=map.SOLIDS.filter(b=>b.kind==='glass');
+  const open=makeNavigation({map,solids:map.SOLIDS.filter(b=>b.kind!=='glass')});
+  const initial=patchNavigation(open,open,glass,glass);
+  const steps=map.ROUTES.flatMap(r=>Array.from({length:16},(_,i)=>{
+    const depth=(r.z2-r.z1)/16;
+    return block((r.x1+r.x2)/2,r.z2-(i+.5)*depth,r.x2-r.x1,depth,map.UPPER*(i+1)/16,0,'step');
+  }));
+  const terrain={open,initial,glass,floors:[...map.SLAB_SOLIDS,...steps]};
+  terrainCache.set(map,terrain);
+  return terrain;
 }
 
-function patchNavigation(current,changed,obstacles) {
+function patchNavigation(open,current,changed,obstacles) {
+  const {map,W,D}=open;
   const dirty=new Set();
   // A pane may intersect a link without covering either endpoint. Include
   // one grid step on both sides so both directions are recalculated.
   const padding=SPACING+NAV_RADIUS;
   for(const b of changed){
-    const low=gridCell(b.x-b.w/2-padding,b.z-b.d/2-padding);
-    const high=gridCell(b.x+b.w/2+padding,b.z+b.d/2+padding);
+    const low=gridCell(open,b.x-b.w/2-padding,b.z-b.d/2-padding);
+    const high=gridCell(open,b.x+b.w/2+padding,b.z+b.d/2+padding);
     for(let row=Math.floor(low/W);row<=Math.floor(high/W);row++){
       for(let col=low%W;col<=high%W;col++)dirty.add(row*W+col);
     }
   }
   const grid=current.grid.slice(),nodes=current.nodes.slice();
-  const dynamic={solids:obstacles};
+  const dynamic={map,solids:obstacles};
   const covered=n=>blocked(dynamic,n.x,n.y,n.z,NAV_RADIUS,1.70);
   for(const i of dirty){
     const cell=[];
-    for(const n of openNavigation.grid[i]){
+    for(const n of open.grid[i]){
       if(covered(n)){
         nodes[n.id]={...n,links:[]};
         continue;
       }
       const links=n.links.filter(id=>{
-        const other=openNavigation.nodes[id];
+        const other=open.nodes[id];
         if(covered(other))return false;
         return n.id<id?walkClear(dynamic,n,other):walkClear(dynamic,other,n);
       });
@@ -201,12 +225,12 @@ function patchNavigation(current,changed,obstacles) {
     }
     grid[i]=cell;
   }
-  return {grid,nodes};
+  return {map,W,D,grid,nodes};
 }
 
 function* localNodes(game,p,radius) {
-  const {grid}=game.nav;
-  const index=gridCell(p.x,p.z), col=index%W,row=Math.floor(index/W);
+  const {grid,W,D}=game.nav;
+  const index=gridCell(game.nav,p.x,p.z), col=index%W,row=Math.floor(index/W);
   for(let dz=-radius;dz<=radius;dz++) for(let dx=-radius;dx<=radius;dx++) {
     if(col+dx<0||col+dx>=W||row+dz<0||row+dz>=D)continue;
     yield* (grid[index+dx+W*dz]??[]);
@@ -275,27 +299,33 @@ function pathStep(game,actor,goal) {
   if(current!==target)for(const i of current.links){
     const n=game.nav.nodes[i], avoid=actor.avoid;
     if((avoid?.graph===game.nav&&avoid.node===n&&avoid.until>game.time)||cost[i]<0||cost[i]>cost[current.id]+1)continue;
-    const rank=cost[i]+.23*distance(actor,n);
+    // Let the next bot use the other side of a dock lane if the shortest
+    // routes tie. Keep this cheaper than taking a whole extra grid step.
+    const taken=game.mapId==='port'&&game.actors.some(b=>b!==actor&&b.team===actor.team&&alive(b)
+      &&(distance(b,n)<1||b.navStep?.graph===game.nav&&b.navStep.node===n));
+    const rank=cost[i]+.23*distance(actor,n)+(taken?.42:0);
     if(rank<best&&walkClear(game,actor,n,RADIUS)){chosen=n;best=rank;}
   }
   actor.navStep={graph:game.nav,goal:target,node:chosen};
   return chosen;
 }
 
-function fixPoint(game,p) {
-  if(!blocked(game,p.x,p.y,p.z,.36,1.65))return p;
+function fixPoint(game,p,fallback=p) {
+  if(!blocked(game,p.x,p.y,p.z,.36,1.65)&&game.map.surfaces(p.x,p.z).includes(p.y))return p;
   const n=nearestNode(game,p);
-  return n?{x:n.x,y:n.y,z:n.z}:p;
+  const {x,y,z}=n??fallback;
+  return {x,y,z};
 }
 
 const ammunition = ()=>WEAPONS.map(w=>({rounds:w.capacity,reserve:w.stock}));
 
-function person(id,team,slot,p,kit) {
+function person(mapId,id,team,slot,p,kit) {
   const profile=profileFor(team,slot,id===0);
   const loadout={...kit,primary:profile.primary??kit.primary};
-  return { id,team,slot,name:profile.name,profile,...p,hp:100,yaw:team==='unit'?0:Math.PI,pitch:0,crouch:false,
+  const yaw=mapId==='port'?(team==='unit'?1:-1)*Math.PI/2:team==='unit'?0:Math.PI;
+  return { id,mapId,team,slot,name:profile.name,profile,...p,hp:100,yaw,pitch:0,crouch:false,
     fallAt:Infinity,shootAt:0,next:0,hitAt:-10,thinkAt:id*.013,target:null,readyAt:Infinity,
-    stride:0,gaitPhase:0,approach:0,route:null,stayUntil:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
+    stride:0,gaitPhase:0,approach:0,route:null,via:null,stayUntil:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
     loadout,kit:{...loadout},weapon:loadout.primary,ammo:ammunition(),
     reloadAt:0,equipAt:0,checkKitAt:3+id*.43,actionUntil:0,action:null,
     respawnAt:Infinity,shieldUntil:0,life:0,killCount:0,deathCount:0,damageDealt:0,
@@ -303,28 +333,33 @@ function person(id,team,slot,p,kit) {
 }
 
 export function createMatch(variantId='server',round=1,spawnChoice=0) {
-  const variant=VARIANTS.find(v=>v.id===variantId)||VARIANTS[0];
+  const portVariant=port.VARIANTS.find(v=>v.id===variantId);
+  const map=portVariant?port:tower,mapId=portVariant?'port':'tower';
+  const {ATTACK_SPAWNS,GUARD_SPAWNS,UPPER,ROUTES,VARIANTS,SOLIDS,MEDKIT_POINTS,AMMO_POINTS,routePoint}=map;
+  const variant=portVariant||VARIANTS.find(v=>v.id===variantId)||VARIANTS[0];
   const layout=VARIANTS.indexOf(variant);
+  const {initial,floors}=terrainFor(map);
   const playerSide=sideForRound(round);
-  const game={variant,round,solids:[...SOLIDS],rays:[...SOLIDS,...SLAB_SOLIDS,...STEPS],
-    time:0,remaining:ROUND_TIME,status:'playing',endReason:'',winner:null,events:[],
+  const game={map,mapId,variant,round,solids:[...SOLIDS],rays:[...SOLIDS,...floors],nav:{...initial,fields:new Map()},
+    time:0,remaining:ROUND_TIME,status:'playing',endReason:'',winner:null,events:[],defuseIntent:null,
     sites:variant.sites.map(site=>({...site,hold:0,defuser:null,runner:null,responder:null,secured:false,securedBy:null})),
     spawnOptions:{unit:ATTACK_SPAWNS,hostile:GUARD_SPAWNS},
     coordinateAt:0,seed:913+layout*137,lastNoise:null,beepAt:0,actors:[],
     devices:[],smokes:[],wedges:[],brokenGlass:new Set(),nextObject:1,
     medkits:MEDKIT_POINTS.map((point,id)=>({...point,id,used:false})),
     ammoPacks:AMMO_POINTS.map((point,id)=>({...point,id,used:false}))};
-  game.nav=newNavigation();
   const playerLoadout={primary:0,grenade:2,smoke:2,decoy:1,trip:1,wedge:1};
   const entry=ATTACK_SPAWNS[0];
   const row=[[0,0],[-2.9,-3.2],[3.1,-3.4],[-7.4,.2],[7.3,.3]];
-  const attackers=row.map(([dx,dz],slot)=>{
+  const starts=map.ATTACK_ENTRY??row.map(([dx,dz])=>({x:entry.x+dx,y:entry.y,z:entry.z+dz}));
+  const attackers=starts.map((spawn,slot)=>{
     const id=slot===0&&playerSide==='hostile'?5:slot;
-    const spawn={x:entry.x+dx,y:entry.y,z:entry.z+dz};
-    const actor=person(id,'unit',slot,spawn,id===0?playerLoadout:FRONT_KITS[(slot+3)%4]);
+    const actor=person(mapId,id,'unit',slot,spawn,id===0?playerLoadout:FRONT_KITS[(slot+3)%4]);
     const site=game.sites[slot%2];
     actor.siteCall=site.call;
-    if(site.y===UPPER){
+    if(map.APPROACHES){
+      if(id!==0)actor.via=map.APPROACHES[slot];
+    }else if(site.y===UPPER){
       const nearest=[...ROUTES].sort((a,b)=>distance(routePoint(a,true),site)-distance(routePoint(b,true),site));
       actor.route=nearest[Math.floor(slot/2)];
     }
@@ -333,8 +368,8 @@ export function createMatch(variantId='server',round=1,spawnChoice=0) {
   const defenders=variant.defenders.map(([x,z],slot)=>{
     const id=slot===0&&playerSide==='hostile'?0:slot+5;
     const site=game.sites[slot%2];
-    const post=fixPoint(game,{x,y:site.y,z});
-    const actor=person(id,'hostile',slot,post,id===0?playerLoadout:GUARD_KITS[slot]);
+    const post=fixPoint(game,{x,y:site.y,z},site);
+    const actor=person(mapId,id,'hostile',slot,post,id===0?playerLoadout:GUARD_KITS[slot]);
     actor.post=post;
     actor.siteCall=site.call;
     return actor;
@@ -352,7 +387,7 @@ function move(game,a,dx,dz,dt) {
   for(const [u,v] of [[dx,0],[0,dz]]) {
     if(!u&&!v)continue;
     const x=a.x+u,z=a.z+v;
-    const floor=supported(x,z,a.y,RISE);
+    const floor=player?playerFloor(game,x,z,a.y,RISE):supported(game,x,z,a.y,RISE);
     if(!Number.isFinite(floor))continue;
     const below=a.y-floor;
     if(!player && below>.56)continue;
@@ -507,19 +542,20 @@ function respawn(game,a) {
   });
   if(a===game.player)Object.assign(a,{vx:0,vz:0,vy:0,recoil:0,grounded:true,body:1.7,fallFrom:p.y,killer:null,sprinting:false});
   if(a!==game.player){
-    a.route=null;a.siteCall=site.call;a.stayUntil=0;
+    a.route=null;a.via=null;a.siteCall=site.call;a.stayUntil=0;
     game.coordinateAt=0;
   }
   game.events.push({type:'respawn',actor:a,index:p.index});
 }
 
 function rebuild(game,changed){
-  game.solids=[...SOLIDS.filter(b=>!game.brokenGlass.has(b)),...game.wedges];
-  game.rays=[...game.solids,...SLAB_SOLIDS,...STEPS];
-  const obstacles=[...GLASS.filter(b=>!game.brokenGlass.has(b)),...game.wedges];
+  const {open,floors,glass}=terrainFor(game.map);
+  game.solids=[...game.map.SOLIDS.filter(b=>!game.brokenGlass.has(b)),...game.wedges];
+  game.rays=[...game.solids,...floors];
+  const obstacles=[...glass.filter(b=>!game.brokenGlass.has(b)),...game.wedges];
   // Route plans and cached steps key off graph identity. No prior distance
   // field is safe after adding or removing a shortcut, even far from the edit.
-  game.nav={...patchNavigation(game.nav,changed,obstacles),fields:new Map()};
+  game.nav={...patchNavigation(open,game.nav,changed,obstacles),fields:new Map()};
 }
 
 const equipmentWorld={supported,blocked,ray:rayWorld,normal:faceNormal,rebuild,damage};
@@ -672,7 +708,7 @@ function updatePlayer(game,dt,input) {
   if(!p.grounded){
     p.vy-=17.8*dt;
     const y=p.y+p.vy*dt;
-    const floor=supported(p.x,p.z,p.y,.015);
+    const floor=playerFloor(game,p.x,p.z,p.y,.015);
     if(y<=floor && p.vy<=0){
       const impact=Math.round((p.fallFrom-floor-1.65)*15);
       p.y=floor;p.vy=0;p.grounded=true;
@@ -712,7 +748,7 @@ function coverPoint(game,a) {
   const angle=a.slot===0?1.11:(a.slot-1)*Math.PI/2+.37;
   const site=assignedSite(game,a);
   const spot={x:site.x+Math.cos(angle)*4.2,y:site.y,z:site.z+Math.sin(angle)*4.2};
-  return fixPoint(game,spot);
+  return fixPoint(game,spot,site);
 }
 
 function botGoal(game,a,b) {
@@ -724,6 +760,13 @@ function botGoal(game,a,b) {
   }
   const lead=b.runner===a.id&&b.defuser===null;
   if(!lead&&a.heard?.decoy&&a.heard.until>game.time)return a.heard;
+  // Initial dock waypoints spread five teammates across both decks. They
+  // expire after the opening even if a doorway was blocked or a fight delayed them.
+  if(a.via){
+    if(game.time<18&&distance(a,a.via)>1.4&&distance(a,b)>9)return a.via;
+    a.via=null;
+  }
+  const {UPPER,routePoint}=game.map;
   if(a.y>=UPPER-.03)a.approach=2;
   if(b.y===UPPER&&a.approach<2&&a.route){
     const via=routePoint(a.route,a.approach===1);
@@ -958,7 +1001,7 @@ function closestBot(game,group,site,incumbent=null){
 
 function transfer(game,a,site){
   a.siteCall=site.call;a.stayUntil=game.time+8;
-  a.route=null;a.approach=0;a.plan=null;a.navStep=null;a.avoid=null;a.heard=null;
+  a.route=null;a.via=null;a.approach=0;a.plan=null;a.navStep=null;a.avoid=null;a.heard=null;
 }
 
 // A public site alert outranks recent contacts. Two reports of the same
@@ -1012,14 +1055,23 @@ function coordinateTeams(game){
 
 function chooseDefusers(game,input) {
   const p=game.player,choices=new Map();
-  const humanSite=input.interact&&stationary(p)&&game.time-p.hitAt>.27?nearbySite(game,p):null;
+  const requested=input.interact&&p.grounded?nearbySite(game,p):null;
+  const ready=requested&&stationary(p)&&game.time-p.hitAt>HIT_RECOVERY;
+  if(!requested)game.defuseIntent=null;
+  else if(requested!==game.defuseIntent?.site)game.defuseIntent={site:requested,until:game.time+DEFUSE_GRACE};
+  else if(ready)game.defuseIntent.until=game.time+DEFUSE_GRACE;
   for(const site of game.sites){
     if(site.secured)continue;
-    if(site===humanSite){choices.set(site,p);continue;}
+    if(site===requested){
+      if(ready){choices.set(site,p);continue;}
+      // Do not start a transient NPC hold while E is still down. An ally
+      // already working here continues until the player can actually take over.
+      if(game.time<game.defuseIntent.until&&(site.defuser===null||site.defuser===p.id))continue;
+    }
     // An assignment alone never starts a hold or silences a moving NPC.
     let chosen=null;
     for(const a of game.actors){
-      if(a===p||game.time-a.hitAt<=.27||!canDefuse(game,a,site))continue;
+      if(a===p||game.time-a.hitAt<=HIT_RECOVERY||!canDefuse(game,a,site))continue;
       if(a.id===site.defuser){chosen=a;break;}
       // Wait for a break in recent contact before starting, but finish an
       // existing hold and give the objective priority as the clock runs out.
@@ -1036,7 +1088,7 @@ function chooseDefusers(game,input) {
 
 function defuseBlocked(game,site,actor,input) {
   if(!actor||!alive(actor))return '拆弹队员阵亡';
-  if(game.time-actor.hitAt<=.27)return '受到攻击';
+  if(game.time-actor.hitAt<=HIT_RECOVERY)return '受到攻击';
   if(!sameFloor(actor,site)||distance(actor,site)>=2.05)return '离开拆弹范围';
   if(!canDefuse(game,actor,site))return '装置被遮挡';
   if(actor===game.player){
@@ -1047,6 +1099,7 @@ function defuseBlocked(game,site,actor,input) {
 }
 
 function interruptDefuse(game,site,actor,input) {
+  site.defuser=null;
   if(site.hold<=0)return;
   site.hold=0;
   game.events.push({type:'defuseInterrupted',actor,site,reason:defuseBlocked(game,site,actor,input)??'拆弹队员切换'});
@@ -1083,11 +1136,16 @@ export function tick(game,dt,input={}) {
   if(game.time>=game.coordinateAt)coordinateTeams(game);
   for(const a of game.actors.slice(1))updateBot(game,a,dt);
   for(const [site,actor] of choices){
-    if(defuseBlocked(game,site,actor,input)){interruptDefuse(game,site,actor,input);continue;}
+    if(defuseBlocked(game,site,actor,input)){
+      interruptDefuse(game,site,actor,input);
+      if(actor===game.player&&!canDefuse(game,actor,site))game.defuseIntent=null;
+      continue;
+    }
     if(!site.hold)game.events.push({type:'defuseStart',actor,site});
     site.hold+=dt;
     if(site.hold+1e-6<DEFUSE_TIME)continue;
     site.hold=DEFUSE_TIME;site.secured=true;site.securedBy=actor.id;site.defuser=null;
+    if(game.defuseIntent?.site===site)game.defuseIntent=null;
     site.runner=site.responder=null;game.coordinateAt=0;
     game.events.push({type:'siteSecured',actor,site});
   }

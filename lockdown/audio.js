@@ -1,9 +1,10 @@
 import { DEFUSE_TIME, stairsAt, UPPER } from './tower.js';
-import { blastSample, createSoundscape, glassSample, soundPath } from './soundscape.js';
+import { blastSample, createSoundscape, glassSample, hornSample, portSurface, soundPath } from './soundscape.js';
 
 let ctx,output,mix,noise,glass,blast,music,room,space,nextBeat=0,beat=0,lastCombat=-10,audible=false;
 let nextBreath=0,effort=0,lastUpdate=0,nextImpact=0;
 let lastBlast=0,blastLoad=0;
+let horn,nextHorn=0;
 const steps=new Map();
 const alerts=new Map();
 const voices=new Map();
@@ -36,7 +37,7 @@ export function volume(v) {
   if(!audible){
     audible=true;
     ctx.resume().catch(()=>{});
-    nextBeat=now+.02;beat=0;lastCombat=-10;nextImpact=0;
+    nextBeat=now+.02;beat=0;lastCombat=-10;nextImpact=0;nextHorn=now+9;
     nextBreath=effort=0;lastUpdate=now-.12;steps.clear();alerts.clear();
   }
   output.gain.setTargetAtTime(Math.min(1,v)*.82,now+.012,.035);
@@ -70,7 +71,7 @@ function canPlay(amount,bus){
 function voice(src,seconds,amount,pan,filter,when,bus){
   const now=when??ctx.currentTime,g=ctx.createGain(),side=ctx.createStereoPanner();
   side.pan.value=pan;
-  if(src.buffer===glass||src.buffer===blast)g.gain.setValueAtTime(amount,now);
+  if(src.buffer&&src.buffer!==noise)g.gain.setValueAtTime(amount,now);
   else{
     g.gain.setValueAtTime(.0001,now);g.gain.exponentialRampToValueAtTime(amount,now+.005);
     g.gain.exponentialRampToValueAtTime(.0001,now+seconds);
@@ -96,7 +97,8 @@ function knock(freq,d,g,p=0,{type='lowpass',when,bus}={}){
   src.buffer=noise;f.type=type;f.frequency.value=freq;voice(src,d,g,p,f,when,bus);
 }
 
-export function stepSurface(p){
+export function stepSurface(p,mapId=p.mapId){
+  if(mapId==='port')return portSurface(p);
   if(stairsAt(p.x,p.z))return 'stairs';
   const x=Math.abs(p.x);
   const carpet=x>15.1&&(p.y>UPPER*.5||(x<32.9&&p.z>-33.4&&p.z<29.4));
@@ -106,6 +108,8 @@ const textures={
   stone:{sole:155,grit:2140,volume:1,tail:.115},
   carpet:{sole:96,grit:870,volume:.72,tail:.085},
   stairs:{sole:202,grit:2960,volume:1.08,tail:.15},
+  wet:{sole:129,grit:3450,volume:.94,tail:.105},
+  metal:{sole:251,grit:2760,volume:.93,tail:.185},
 };
 
 function footstep(game,event,observer){
@@ -115,15 +119,17 @@ function footstep(game,event,observer){
   steps.set(a.id,game.time+.12);
   const self=a===observer;
   const {d,pan,gain,damp}=soundPath(game,observer,at,.35);
-  const material=textures[stepSurface(at)];
+  const surface=stepSurface(at,game.mapId),material=textures[surface];
   const volume=material.volume*(event.sprint?1.3:event.soft?.48:1);
   const level=volume*(self?1:gain*.82*(1-d/18)/(1+d*.16));
   if(level<.025)return;
   const pitch=.93+Math.random()*.14;
   const side=self?(Math.cos(a.gaitPhase)>0?.09:-.09):pan;
   knock(material.sole*3*pitch,material.tail,.104*level,side);
-  tone(material.sole*pitch,material.tail,.045*level,side,{end:material.sole*.35});
-  knock(material.grit*damp*pitch,.09,.058*level*damp,side,{type:'bandpass',when:ctx.currentTime+.034});
+  const ring=surface==='metal';
+  tone(material.sole*pitch,material.tail,.045*level,side,
+    {end:material.sole*(ring?.91:.35),type:ring?'triangle':'sine'});
+  knock(material.grit*damp*pitch,surface==='wet'?.16:.09,.058*level*damp,side,{type:'bandpass',when:ctx.currentTime+.034});
 }
 
 function sample(buffer,gain,pan,cutoff,rate,delay=0){
@@ -147,9 +153,10 @@ function impact(game,event,observer){
   if(level<.12)return;
   nextImpact=ctx.currentTime+.042;
   const kind=event.surface;
-  const metal=['rail','frame','brace','shelf','server','step'].includes(kind);
+  const metal=['rail','frame','brace','shelf','server','step','container','reefer','tunnel','truck','forklift'].includes(kind)
+    ||kind==='slab'&&game.mapId==='port';
   const wood=['desk','table','kiosk','crate','case'].includes(kind);
-  const soft=kind==='sofa'||(kind==='floor'||kind==='slab')&&stepSurface({x,y,z})==='carpet';
+  const soft=kind==='sofa'||(kind==='floor'||kind==='slab')&&stepSurface({x,y,z},game.mapId)==='carpet';
   const pitch=.92+Math.random()*.16;
   const when=ctx.currentTime+.022;
   knock((metal?4660:wood?1170:soft?540:2460)*damp*pitch,soft?.08:.13,
@@ -166,7 +173,12 @@ export function score(game,observer=game.player){
   const now=ctx.currentTime;
   const busy=game.time-lastCombat<1.3;
   if(now>=lastUpdate+.12){
-    space.update(observer,now,busy);
+    const zone=space.update(observer,now,busy,game.mapId);
+    if(zone.horn&&now>=nextHorn&&!busy&&game.remaining>30&&!game.sites.some(s=>s.hold&&!s.secured)){
+      horn??=hornSample(ctx);
+      sample(horn,zone.horn,zone.pan,1050,1);
+      nextHorn=now+43;
+    }
     effort=Math.max(0,Math.min(1,effort+Math.min(.3,now-lastUpdate)*(observer.sprinting?.35:-.25)));
     lastUpdate=now;
     if(now>nextBreath&&observer===game.player&&observer.hp>0&&effort>.44){

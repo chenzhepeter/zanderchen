@@ -3,16 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="恒屿中心 5v5 单人战术拆弹游戏。两层装置、六条楼层路线与分层复活点。">
-  <title>封楼倒计时 · 恒屿中心</title>
+  <meta name="description" content="中心大厦与潮汐港双场景 5v5 单人拆弹游戏。三分钟双点攻防，每局换边。">
+  <title>拆弹倒计时 · 中心大厦与潮汐港</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=3.0.2">
   <script defer src="../twowaters/vendor/three.min.js"></script>
-  <script type="module" src="main.js"></script>
+  <script>
+    // Keep nested imports on the same release as the entry point, even
+    // when the browser still has older dependencies in its HTTP cache.
+    {
+      const revision='3.0.2';
+      const modules=[
+        'main','view-state','match','rounds','tower','port','equipment','roster','graphics',
+        'audio','soundscape','presentation','characters','contacts','nameplates','firstperson',
+        'explosion','model','scenery','finishes','wayfinding','skylight','port-scene','port-materials','harbor'
+      ];
+      const imports={};
+      for(const name of modules)imports['./'+name+'.js']='./'+name+'.js?v='+revision;
+      const map=document.createElement('script');
+      map.type='importmap';
+      map.textContent=JSON.stringify({imports});
+      document.head.appendChild(map);
+    }
+  </script>
+  <script type="module">import './main.js';</script>
 </head>
 <body>
   <main id="game">
-    <canvas id="view" aria-label="恒屿中心 3D 游戏画面"></canvas>
+    <canvas id="view" aria-label="拆弹倒计时 3D 游戏画面"></canvas>
     <div id="vignette" aria-hidden="true"></div>
     <div id="hurt" aria-hidden="true"></div>
     <div id="mist" aria-hidden="true"></div>
@@ -22,32 +40,70 @@
       <header class="mast">
         <a href="../index.html">← 返回游戏库</a>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V2.9.1</b> 更新记录
+          <b>V3.0.2</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
       <div class="brief">
-        <p class="eyebrow">恒屿中心 <b>／</b> 5V5 拆弹 <b>／</b> 桌面键鼠</p>
-        <h1>封楼倒计时</h1>
-        <p class="intro">3 分钟内拆除两处装置，或守住其中一处。<br>六条路线连通两层，回合结束后交换阵营。</p>
-        <p id="entry-objectives"></p>
+        <p class="eyebrow">5V5 拆弹 <b>／</b> 单人模式 <b>／</b> 桌面键鼠</p>
+        <h1>拆弹倒计时</h1>
+        <p class="intro">3 分钟内拆除两处装置，或守住其中一处。每局换边。</p>
+        <div id="scene-picker" role="group" aria-label="左右滑动或按方向键选择场景">
+          <button type="button" data-turn="-1" aria-label="上一个场景" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+          <button type="button" data-scene="tower" aria-pressed="true" aria-label="中心大厦">
+            <svg viewBox="0 0 48 44" aria-hidden="true"><path d="M3 40h42M7 40V18l9-3m0 25V8l15-5v37m0-23 10 3v20M21 12v23m5-25v25m10-11v11M11 22v13"/></svg>
+            <span><small>01　HENGYU</small>中心大厦</span>
+          </button>
+          <button type="button" data-scene="port" aria-pressed="false" aria-label="潮汐港">
+            <svg viewBox="0 0 48 44" aria-hidden="true"><path d="M3 39h42M7 38l7-24h10l6 24M11 26h16M5 14h39V11H5zM9 11l7-8h5l19 8M19 4v7M38 14v8m-3 3 3-3 4 3M32 25h12v8H32zm3 2v4m5-4v4"/></svg>
+            <span><small>02　TIDEPORT</small>潮汐港</span>
+          </button>
+          <button type="button" data-turn="1" aria-label="下一个场景" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+        </div>
+        <p id="entry-objectives" aria-live="polite"></p>
         <p id="entry-spawn-label">阵亡后默认复活点</p>
         <div id="entry-spawn-choices" role="group" aria-labelledby="entry-spawn-label"></div>
-        <button id="start" class="primary" disabled><span id="start-label">进入大厦</span> <span aria-hidden="true">↗</span></button>
-        <p id="support" role="status">正在加载大厦…</p>
+        <button id="start" class="primary" disabled><span id="start-label">开始对局</span> <span aria-hidden="true">↗</span></button>
+        <p id="support" role="status">正在加载场景…</p>
       </div>
-      <footer class="entry-controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>Shift</kbd> 加速跑</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 拾取补给 / 长按拆弹</span><span><kbd>M</kbd> 地图</span><span><kbd>Tab</kbd> 战绩</span></footer>
+      <footer class="entry-controls"><span><kbd>← →</kbd> 切换场景</span><span><kbd>W A S D</kbd> 移动</span><span><kbd>Shift</kbd> 加速跑</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 拾取补给 / 长按拆弹</span><span><kbd>M</kbd> 地图</span><span><kbd>Tab</kbd> 战绩</span></footer>
     </section>
 
     <dialog id="versions" aria-labelledby="versions-title">
       <header>
-        <div><p class="eyebrow">封楼倒计时 <b>／</b> 恒屿中心</p><h2 id="versions-title">更新记录</h2></div>
+        <div><p class="eyebrow">拆弹倒计时 <b>／</b> 双场景</p><h2 id="versions-title">更新记录</h2></div>
         <form method="dialog"><button aria-label="关闭更新记录" autofocus>×</button></form>
       </header>
       <div class="version-log">
+        <p class="release-date"><time datetime="2026-12-17">2026.12.17</time></p>
+        <section>
+          <h3><b>V3.0.2</b> 拆弹倒计时 <small>当前版本</small></h3>
+          <ul>
+            <li>游戏更名为《拆弹倒计时》，原有入口和个人设置保持不变。</li>
+            <li>修复潮汐港楼梯扶手可以穿过的问题，避免从侧面跌落或卡在货柜上方。</li>
+            <li>调度室破窗后可在窗台落脚。检修台 B 点向东微调约 1 米，标记圈不再悬出栈桥。</li>
+            <li>按 F 查看另一层后，换层和复活时小地图会自动跟回当前楼层。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V3.0.1</b> 港区地面与拆弹交接</h3>
+          <ul>
+            <li>调低潮汐港路面迎光时的高光强度，消除积水倒影中的密集碎斑。</li>
+            <li>按住 E 受击或短暂移动时，队友会稍等再接手。进度重置后仍需站定 5 秒。</li>
+            <li>中央进度条跟随你正在操作的点位。队友在另一处中断时，不再打扰你的拆弹提示。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V3.0</b> 潮汐港 · 07 号泊位</h3>
+          <ul>
+            <li>首页可左右滑动、点击场景或按左右方向键，在中心大厦与潮汐港之间选择。下一局仍然交换阵营。</li>
+            <li>从地面穿过集装箱和检修棚，或从上层连桥前往岸桥调度台。六处开放梯道连接两层。</li>
+            <li>港口加入清晨海雾、雨后积水、货轮与工业环境声。每张地图分别记住攻守双方的复活点。</li>
+          </ul>
+        </section>
         <p class="release-date"><time datetime="2026-12-16">2026.12.16</time></p>
         <section>
-          <h3><b>V2.9.1</b> 防守方复活提速 <small>当前版本</small></h3>
+          <h3><b>V2.9.1</b> 防守方复活提速</h3>
           <ul>
             <li>防守方玩家和 NPC 的复活时间从 10 秒缩短到 8 秒。进攻方仍为 5 秒。</li>
           </ul>
@@ -168,7 +224,7 @@
           <button id="map-switch" aria-label="切换地图楼层"><kbd>F</kbd></button>
           <button id="map-toggle" aria-label="展开地图"><kbd>M</kbd></button>
         </div>
-        <canvas id="map" width="280" height="265" aria-label="建筑平面图"></canvas>
+        <canvas id="map" width="280" height="265" aria-label="当前场景平面图"></canvas>
         <span id="map-caption"></span>
         <aside id="performance" aria-label="性能统计" hidden>
           <header><strong data-quality></strong><kbd>F3</kbd></header>
@@ -239,7 +295,7 @@
 
     <section id="overlay" class="overlay" aria-labelledby="panel-title" hidden>
       <div class="panel">
-        <p class="eyebrow">恒屿中心 <b>／</b> 5V5 拆弹</p>
+        <p class="eyebrow"><span id="panel-location">中心大厦</span> <b>／</b> 5V5 拆弹</p>
         <div class="panel-heading">
           <h2 id="panel-title"></h2>
           <span id="result-clock" hidden>剩余时间 <b id="result-time"></b></span>

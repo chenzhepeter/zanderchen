@@ -1,9 +1,14 @@
-import { stairsAt, UPPER, MEDKIT_POINTS, AMMO_POINTS, BOUNDS, SOLIDS, ROUTES, holes } from './tower.js';
+import * as tower from './tower.js';
 
+const {UPPER}=tower;
 const T=globalThis.THREE;
-const staticBounds=SOLIDS.filter(b=>b.h>.15&&b.kind!=='rail').map(b=>({
-  x1:b.x-b.w/2,x2:b.x+b.w/2,z1:b.z-b.d/2,z2:b.z+b.d/2,block:b,
-}));
+const cache=new WeakMap();
+function staticBounds(map){
+  if(!cache.has(map))cache.set(map,map.SOLIDS.filter(b=>b.h>.15&&b.kind!=='rail').map(b=>({
+    x1:b.x-b.w/2,x2:b.x+b.w/2,z1:b.z-b.d/2,z2:b.z+b.d/2,block:b,
+  })));
+  return cache.get(map);
+}
 
 // Restrict each projected silhouette to the connected floor at the actor.
 // At corners, clipping to the nearer face is deliberately conservative.
@@ -22,9 +27,11 @@ function exclude(bounds,x,z,r){
 }
 
 function floorBounds(bounds,x,z,y,game){
+  const map=game.map??tower;
+  const {BOUNDS,holes,ROUTES}=map;
   bounds.set(BOUNDS.x1,BOUNDS.z1,BOUNDS.x2,BOUNDS.z2);
   for(const r of y===UPPER?holes:ROUTES)exclude(bounds,x,z,r);
-  for(const r of staticBounds){
+  for(const r of staticBounds(map)){
     const b=r.block;
     if(b.y>y+.12||b.y+b.h<y+.04||game.brokenGlass?.has(b))continue;
     exclude(bounds,x,z,r);
@@ -38,7 +45,7 @@ function floorBounds(bounds,x,z,y,game){
 // Two footprints per actor, with ten additional low-cost silhouette segments
 // on higher settings. All characters and floor props still share one draw.
 export function contactShadows(scene){
-  const capacity=12*10+MEDKIT_POINTS.length+AMMO_POINTS.length+2;
+  const capacity=12*10+tower.MEDKIT_POINTS.length+tower.AMMO_POINTS.length+2;
   const density=new T.InstancedBufferAttribute(new Float32Array(capacity),1);
   const clip=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4);
   const plane=new T.PlaneGeometry().rotateX(-Math.PI/2);
@@ -78,11 +85,7 @@ export function contactShadows(scene){
   const pose=new T.Object3D(),floor=new T.Vector4(),tread=new T.Vector4();
   const unbounded=new T.Vector4(-100,-100,100,100);
   const start=new T.Vector3(),end=new T.Vector3();
-  const sunlight=scene.children.find(node=>node.isDirectionalLight&&node.castShadow);
-  // Ray direction per metre of vertical drop. Tests also construct a bare scene.
-  const drop=sunlight?sunlight.position.y-sunlight.target.position.y:52;
-  const dx=sunlight?(sunlight.target.position.x-sunlight.position.x)/drop:.5;
-  const dz=sunlight?(sunlight.target.position.z-sunlight.position.z)/drop:-24/52;
+  let dx,dz;
   let count=0;
 
   function stamp(x,y,z,angle,w,d,alpha,limit){
@@ -104,6 +107,11 @@ export function contactShadows(scene){
   }
 
   return (figures,game,options={})=>{
+    const {stairsAt,ROUTES}=game.map??tower;
+    const sun=(scene.parent||scene).children.find(node=>node.isDirectionalLight&&node.castShadow);
+    const drop=sun?sun.position.y-sun.target.position.y:52;
+    dx=sun?(sun.target.position.x-sun.position.x)/drop:.5;
+    dz=sun?(sun.target.position.z-sun.position.z)/drop:-24/52;
     count=0;
     for(const actor of game.actors){
       const v=figures.get(actor.id);

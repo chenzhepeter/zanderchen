@@ -373,7 +373,7 @@ function glassFragments(scene){
       const flight=floor=>(p.vy+Math.sqrt(p.vy*p.vy+19.6*Math.max(0,p.y-floor)))/9.8;
       p.floor=(pane.y>=UPPER?UPPER:0)+.023;
       p.hit=flight(p.floor);
-      if(p.floor>UPPER&&!upperAt(p.x+p.vx*p.hit,p.z+p.vz*p.hit)){
+      if(p.floor>UPPER&&!(game.map?.upperAt??upperAt)(p.x+p.vx*p.hit,p.z+p.vz*p.hit)){
         p.floor=.023;p.hit=flight(p.floor);
       }
     }

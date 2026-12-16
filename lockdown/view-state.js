@@ -1,3 +1,32 @@
+// F previews the opposite floor only for the current observer and life.
+export function minimapLayer(){
+  let preview=null;
+  return (actor,level,toggle=false)=>{
+    if(preview&&(preview.actor!==actor||preview.life!==actor.life||preview.from!==level))preview=null;
+    if(toggle)preview=preview?null:{actor,life:actor.life,from:level};
+    return preview?1-level:level;
+  };
+}
+
+// While holding E, keep the centre of the HUD on the requested site even
+// when its progress has just reset. The top bar still tracks both sites.
+export function defuseProgress(game,nearby){
+  const active=site=>site&&!site.secured&&site.hold>0;
+  const requested=game.defuseIntent?.site;
+  if(requested)return active(requested)?requested:null;
+  if(active(nearby))return nearby;
+  return game.sites.find(active)??null;
+}
+
+export function defuseNotice(game,event){
+  const {site,actor,reason}=event,p=game.player;
+  if(p.team!=='unit')return null;
+  if(actor===p)return site.call+' 点 · 你的拆弹进度已重置 · '+reason;
+  if(site.defuser===p.id)return site.call+' 点 · 你已接手 '+actor.name+' 的拆弹，重新计时';
+  if(game.defuseIntent)return null;
+  return site.call+' 点 · '+actor.name+' 拆弹中断 · '+reason;
+}
+
 // Real display intervals only. Simulation time is capped and can run several
 // ticks per frame, so it cannot measure display throughput.
 export function frameCounter() {

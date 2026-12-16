@@ -1,5 +1,3 @@
-import { DOORWAYS } from './tower.js';
-
 export const GADGETS = {
   grenade: { key: 'G', name: '手雷', color: 0xeac387 },
   smoke: { key: '4', name: '烟雾弹', color: 0xa9ced7 },
@@ -16,7 +14,7 @@ const SMOKE_DURATION = 13;
 
 export function nearestDoor(game, actor) {
   let nearest=null, best=3.05;
-  for(const d of DOORWAYS){
+  for(const d of game.map.DOORWAYS){
     if(Math.abs(d.y-actor.y)>.55||game.wedges.some(w=>w.id===d.id))continue;
     const delta=dist(actor,d);
     if(delta>=best)continue;
@@ -50,7 +48,7 @@ export function useEquipment(game,a,key,view,world,foeDistance=0){
   } else if(placeable){
     if(game.devices.filter(d=>d.key===key&&d.owner.team===a.team).length>=3)return reject('本队的同类装置已达上限');
     const x=a.x+ux*1.18,z=a.z+uz*1.18;
-    const y=world.supported(x,z,a.y,.22);
+    const y=world.supported(game,x,z,a.y,.22);
     if(!Number.isFinite(y)||Math.abs(y-a.y)>.39||world.blocked(game,x,y,z,.26,.34))
       return reject('前方地面无法布置');
     const e={x,y,z,key,owner:a,serial:game.nextObject++,armAt:game.time+.63,until:game.time+52,signalAt:0};
@@ -131,7 +129,7 @@ function arc(game,d,dt,world) {
   }else{
     d.x+=d.vx*dt;d.y+=d.vy*dt;d.z+=d.vz*dt;
   }
-  const y=world.supported(d.x,d.z,d.y,.14);
+  const y=world.supported(game,d.x,d.z,d.y,.14);
   if(Number.isFinite(y)&&d.y<y+.16){d.y=y+.16;d.vy=Math.abs(d.vy)*.31;d.vx*=.67;d.vz*=.67;}
 }
 
@@ -164,7 +162,7 @@ export function updateEquipment(game,dt,world){
       arc(game,d,dt,world);
       if(d.until>game.time){live.push(d);continue;}
       if(d.key==='smoke'){
-        const support=world.supported(d.x,d.z,d.y,.13);
+        const support=world.supported(game,d.x,d.z,d.y,.13);
         const y=Number.isFinite(support)&&d.y-support<1.3?support:d.y;
         game.smokes.push({x:d.x,y,z:d.z,serial:d.serial,born:game.time,until:game.time+SMOKE_DURATION,radius:SMOKE_RADIUS});
         game.events.push({type:'fog',x:d.x,y,z:d.z});

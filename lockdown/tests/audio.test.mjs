@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { play, score, startAudio, volume } from '../audio.js';
-import { blastSample, glassSample, listenerZone, soundPath } from '../soundscape.js';
+import { play, score, startAudio, stepSurface, volume } from '../audio.js';
+import { blastSample, glassSample, hornSample, listenerZone, soundPath } from '../soundscape.js';
 import { block, UPPER } from '../tower.js';
 
 const listener={x:0,y:0,z:0,yaw:0,id:0,hp:100,team:'unit'};
@@ -16,6 +16,24 @@ test('the office transition is continuous and city noise follows the facade',()=
   assert.ok(office.air>center.air);
   assert.ok(nearWindow.city>office.city);
   assert.ok(nearWindow.pan>0&&listenerZone({...edge,yaw:Math.PI},2).pan<0);
+});
+
+test('harbor sound follows the quay, overhead cover and cold storage',()=>{
+  const zone=(x,z,y=0,yaw=0)=>listenerZone({x,y,z,yaw,mapId:'port'},2);
+  const gate=zone(-34,0),pier=zone(0,23),shed=zone(-7,-20);
+  const bridge=zone(-8,0),tunnel=zone(-14,0),cabin=zone(18,14,UPPER);
+  assert.ok(pier.sea>gate.sea&&pier.horn>gate.horn);
+  assert.ok(pier.pan>0&&zone(0,23,0,Math.PI).pan<0);
+  assert.ok(shed.hall>gate.hall&&tunnel.room>gate.room&&cabin.room>gate.room);
+  assert.ok(gate.air>bridge.air&&bridge.air>tunnel.air);
+  assert.ok(gate.airCutoff>shed.airCutoff);
+  assert.ok(zone(18,-19).motor>0&&pier.motor===0);
+  const step=(x,z,y=0)=>stepSurface({x,y,z},'port');
+  assert.equal(step(-34,0),'wet');
+  assert.equal(step(-7,-20),'stone');
+  assert.equal(step(-8,0),'stone');
+  assert.equal(step(-8,0,UPPER),'metal');
+  assert.equal(step(-22,-8,2),'metal');
 });
 
 test('a slab muffles a source more than an open atrium, glass less than a wall',()=>{
@@ -37,6 +55,16 @@ function makeBuffer(channels,frames,sampleRate){
   const data=Array.from({length:channels},()=>new Float32Array(frames));
   return {duration:frames/sampleRate,getChannelData:i=>data[i]};
 }
+
+test('the distant horn fades in and out without a sharp transient',()=>{
+  const buffer=hornSample({sampleRate:48000,createBuffer:makeBuffer});
+  const data=buffer.getChannelData(0);
+  assert.equal(buffer.duration,2);
+  assert.ok(data.length<=24000&&data.every(v=>Math.abs(v)<.82));
+  assert.ok(data.subarray(0,600).every(v=>Math.abs(v)<.04));
+  assert.ok(data.subarray(4000,9000).some(v=>Math.abs(v)>.5));
+  assert.ok(data.subarray(-1200).every(v=>Math.abs(v)<.01));
+});
 
 test('the glass sample has a bounded transient and a quieter, audible tail',()=>{
   const sample=glassSample({sampleRate:48000,createBuffer:makeBuffer});
@@ -196,4 +224,30 @@ test('rounds share the audio graph, silence cancels queued notes, and alerts hav
   await Promise.resolve();
   assert.equal(ctx.state,'running');
   delete ctx.suspend;
+
+  await t.test('harbor shares the two noise loops, yields to alerts and stops the reefer on map change',()=>{
+    const dock={...game,mapId:'port',player:{...listener,x:18,z:-19},sites:[{hold:1}]};
+    startAudio(.6);
+    ctx.currentTime+=10;
+    score(dock);
+    const motor=active().find(s=>s.frequency?.value===91);
+    assert.ok(motor);
+    assert.equal(ctx.buffers.length,3);
+    dock.sites[0].hold=0;
+    ctx.currentTime+=.2;
+    score(dock);
+    const horn=ctx.buffers[3];
+    assert.ok(horn&&active().some(s=>s.buffer===horn));
+    ctx.currentTime+=1;
+    score(dock);
+    assert.equal(active().filter(s=>s.buffer===horn).length,1);
+    assert.equal(loops().length,2);
+    startAudio(.6);
+    assert.equal(motor.outputs.size,0);
+    assert.equal(active().length,0);
+    ctx.currentTime+=10;
+    score(game);
+    assert.equal(loops().length,2);
+    assert.ok(!active().some(s=>s.buffer===horn||s.frequency?.value===91));
+  });
 });

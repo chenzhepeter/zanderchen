@@ -132,7 +132,7 @@ export function buildTower(scene,renderer){
     rooftop:basic(0x405566),
     glass:glazing(0x96bace,.21),
     rail:safetyGlass(true),
-    led:basic(0xc0edf6), warm:basic(0xffdfaf), green:basic(0x6ce3b1), red:basic(0xe8765c),
+    led:basic(0xc0edf6),warm:basic(0xffdfaf),
   };
   for(const mat of [m.brass,m.fittings,m.rooftop])mat.userData.decor=true;
   for(const mat of [m.fittings,m.rooftop])mat.userData.optional=true;
@@ -464,23 +464,8 @@ export function buildTower(scene,renderer){
   leaf.setIndex([0,1,2,0,2,3,1,4,2,2,4,5,2,5,3,3,5,6,4,7,5,5,7,6]);
   leaf.computeVertexNormals();
   instances(scene,leaf,m.leaf,leaves);
-  const panes=instances(scene,unitBox,safetyGlass(),windows.map(b=>[b.x,b.y+b.h/2,b.z,b.w,b.h,b.d]),false);
-  panes.computeBoundingSphere();
-  const paneMatrix=new T.Matrix4();
+  const updateFixtures=siteFixtures(scene,windows);
   const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const devices=Array.from({length:2},()=>{
-    const bomb=new T.Group();scene.add(bomb);
-    detail(bomb,m.trim,unitBox,0,.185,0,.82,.37,.55).receiveShadow=true;
-    detail(bomb,m.anodized,unitBox,0,.377,0,.89,.075,.61).receiveShadow=true;
-    const alarm=detail(bomb,m.red,unitBox,.19,.424,-.02,.16,.04,.13);
-    const display=detail(bomb,m.led,unitBox,-.16,.422,-.01,.25,.027,.12);
-    const indicator=new T.PointLight(0xf85035,0,5,1.8);bomb.add(indicator);indicator.position.set(0,.58,0);
-    const ring=detail(bomb,new T.MeshBasicMaterial({color:0xffaa6c,side:T.DoubleSide,transparent:true,opacity:.60,depthWrite:false}),
-      new T.RingGeometry(1.63,1.70,72),0,.016,0,1,1,1);
-    ring.rotation.x=-Math.PI/2;
-    return {bomb,alarm,display,indicator,ring};
-  });
-  let previousGlass,brokenCount=-1;
   return {
     rebind(nextRenderer){
       environment.dispose();
@@ -495,32 +480,61 @@ export function buildTower(scene,renderer){
       configureShadows(profile);
       for(const mesh of optional)mesh.visible=profile.details;
       dome.position.copy(camera.position);
-      // Compact only on shatter or round reset. No per-frame matrix uploads.
-      if(previousGlass!==game.brokenGlass||brokenCount!==game.brokenGlass.size){
-        previousGlass=game.brokenGlass;brokenCount=previousGlass.size;
-        panes.count=0;
-        for(const pane of windows){
-          if(previousGlass.has(pane))continue;
-          paneMatrix.makeScale(pane.w,pane.h,pane.d);
-          paneMatrix.setPosition(pane.x,pane.y+pane.h/2,pane.z);
-          panes.setMatrixAt(panes.count++,paneMatrix);
-        }
-        panes.instanceMatrix.needsUpdate=true;
-      }
+      updateFixtures(game);
       // Keep narrow strips steady. Only the broad floor wash pulses.
       const alert=T.MathUtils.smoothstep(30-game.remaining,0,6);
       const pulse=reduced?1:.88+.12*Math.sin(game.time*3.6);
       m.escape.color.copy(safe).lerp(danger,alert);
       for(const mat of floors)mat.emissiveIntensity=alert*pulse*.17;
-      for(const [i,device] of devices.entries()){
-        const site=game.sites[i];
-        const {bomb,alarm,display,indicator,ring}=device;
-        bomb.position.set(site.x,site.y,site.z);
-        alarm.visible=!site.secured&&Math.sin(game.time*(game.remaining<15?16:7)+i)>-.30;
-        indicator.intensity=alarm.visible?9:0;
-        ring.material.color.setHex(site.secured?0x79dfb3:0xffaa6c);
-        display.material=site.secured?m.green:m.led;
-      }
     },
+  };
+}
+
+// Both maps use the same dynamic panes, site indicators and completion state.
+// Only intact panes occupy instance slots, including after a rematch.
+export function siteFixtures(scene,windows){
+  const m={
+    trim:surface(0x25333a,.48,.43),anodized:surface(0x344b54,.39,.56),
+    led:basic(0xc0edf6),green:basic(0x6ce3b1),red:basic(0xe8765c),
+  };
+  const panes=instances(scene,unitBox,safetyGlass(),windows.map(b=>[b.x,b.y+b.h/2,b.z,b.w,b.h,b.d]),false);
+  panes.computeBoundingSphere();
+  const paneMatrix=new T.Matrix4();
+  const devices=Array.from({length:2},()=>{
+    const bomb=new T.Group();scene.add(bomb);
+    detail(bomb,m.trim,unitBox,0,.185,0,.82,.37,.55).receiveShadow=true;
+    detail(bomb,m.anodized,unitBox,0,.377,0,.89,.075,.61).receiveShadow=true;
+    const alarm=detail(bomb,m.red,unitBox,.19,.424,-.02,.16,.04,.13);
+    const display=detail(bomb,m.led,unitBox,-.16,.422,-.01,.25,.027,.12);
+    const indicator=new T.PointLight(0xf85035,0,5,1.8);bomb.add(indicator);indicator.position.set(0,.58,0);
+    const ring=detail(bomb,new T.MeshBasicMaterial({color:0xffaa6c,side:T.DoubleSide,transparent:true,opacity:.60,depthWrite:false}),
+      new T.RingGeometry(1.63,1.70,72),0,.016,0,1,1,1);
+    ring.rotation.x=-Math.PI/2;
+    return {bomb,alarm,display,indicator,ring};
+  });
+  let previousGlass,brokenCount=-1;
+  return game=>{
+    // Compact only on shatter or round reset. No per-frame matrix uploads.
+    if(previousGlass!==game.brokenGlass||brokenCount!==game.brokenGlass.size){
+      previousGlass=game.brokenGlass;brokenCount=previousGlass.size;
+      panes.count=0;
+      for(const pane of windows){
+        if(previousGlass.has(pane))continue;
+        paneMatrix.makeScale(pane.w,pane.h,pane.d);
+        paneMatrix.setPosition(pane.x,pane.y+pane.h/2,pane.z);
+        panes.setMatrixAt(panes.count++,paneMatrix);
+      }
+      panes.instanceMatrix.needsUpdate=true;
+    }
+    for(const [i,device] of devices.entries()){
+      const site=game.sites[i];
+      const {bomb,alarm,display,indicator,ring}=device;
+      bomb.position.set(site.x,site.y,site.z);
+      ring.scale.setScalar((site.ringRadius??1.70)/1.70);
+      alarm.visible=!site.secured&&Math.sin(game.time*(game.remaining<15?16:7)+i)>-.30;
+      indicator.intensity=alarm.visible?9:0;
+      ring.material.color.setHex(site.secured?0x79dfb3:0xffaa6c);
+      display.material=site.secured?m.green:m.led;
+    }
   };
 }

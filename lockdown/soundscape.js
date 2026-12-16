@@ -1,9 +1,11 @@
 import { BOUNDS, UPPER } from './tower.js';
+import * as port from './port.js';
 import { clamp, rayWorld } from './match.js';
 
 // Crossfade across the two office door lines instead of changing rooms at a
 // single coordinate. The city is most audible beside the outside facade.
-export function listenerZone(p,time){
+export function listenerZone(p,time,mapId=p.mapId){
+  if(mapId==='port')return harborZone(p,time);
   const hall=clamp((15.5-Math.abs(p.x))/5,0,1);
   const edge=Math.min(p.x-BOUNDS.x1,BOUNDS.x2-p.x,p.z-BOUNDS.z1,BOUNDS.z2-p.z);
   const windows=clamp(1-edge/11,0,1);
@@ -15,6 +17,47 @@ export function listenerZone(p,time){
     city:.007+windows*(.035+.028*traffic),
     tone:270+windows*(170+220*traffic),
     pan:clamp(side*.66+Math.sin(time*.43)*.15,-.8,.8),
+  };
+}
+
+// Sample the same covered areas used by the wet ground and the port geometry.
+const tunnels=port.PROPS.filter(b=>b.kind==='tunnel'&&b.y>2);
+const chillers=port.PROPS.filter(b=>b.kind==='reefer'&&b.y===0);
+const shed={x:-7,z:-20,w:24,d:12},cabin={x:18,z:14,w:10,d:8};
+const margin=(p,b)=>Math.min(b.w/2-Math.abs(p.x-b.x),b.d/2-Math.abs(p.z-b.z));
+const indoors=(p,b)=>clamp(.5+margin(p,b)/2,0,1);
+
+export function portSurface(p){
+  if(p.y>=UPPER-.05||port.stairsAt(p.x,p.z)||tunnels.some(b=>margin(p,b)>0))return 'metal';
+  return port.upperAt(p.x,p.z)||margin(p,shed)>0?'stone':'wet';
+}
+
+function harborZone(p,time){
+  const ground=p.y<UPPER/2;
+  const workshop=ground?indoors(p,shed):0;
+  const room=ground?Math.max(...tunnels.map(b=>indoors(p,b))):indoors(p,cabin);
+  const inside=Math.max(workshop,room);
+  const underDeck=ground&&port.upperAt(p.x,p.z);
+  const exposure=1-Math.max(inside*.88,underDeck?.57:0);
+  const offshore=clamp(1-(port.BOUNDS.z2-p.z)/36,0,1);
+  const swell=(.5+.5*Math.sin(1.19*time+.55*Math.sin(.86*time)))**2;
+  const gust=.5+.5*Math.sin(time*.44+Math.sin(time*.19));
+  // The freighter is south of the working quay. Blend nearby reefer motors
+  // into one quiet, slowly panned loop instead of one graph per container.
+  const side=(x,z)=>(x*Math.cos(p.yaw)+z*Math.sin(p.yaw))/Math.max(1,Math.hypot(x,z));
+  let weight=0,pan=0,motor=0;
+  for(const b of chillers){
+    const x=b.x-p.x,z=b.z-p.z;
+    const level=clamp(1-Math.hypot(x,z,p.y)/13,0,1);
+    weight+=level;pan+=level*side(x,z);
+    motor=Math.max(motor,level);
+  }
+  return {
+    hall:.13+.72*workshop,room:.12+.78*room,
+    air:(.014+.007*gust)*exposure,airCutoff:680+exposure*(2100+840*gust),
+    sea:(.006+offshore*(.022+.039*swell))*(1-.7*inside),tone:300+660*swell,
+    pan:side(8-p.x,53-p.z)*.68,horn:(.015+.015*offshore)*(1-.65*inside),
+    motor:motor*.012*(1-.6*inside),motorPan:weight?.74*pan/weight:0,
   };
 }
 
@@ -65,28 +108,57 @@ export function createSoundscape(ctx,noise,room,mix){
     source.start();
     return {gain:level.gain,pan:side.pan,frequency:lp.frequency};
   }
-  const air=bed(.83,95,540,-.19),city=bed(.57,54,350,0);
-  let clearAt=0;
+  const air=bed(.83,95,540,-.19),outside=bed(.57,54,350,0);
+  let clearAt=0,motor=null;
   return {
     silence(){
       const now=ctx.currentTime;
-      for(const gain of [hall,office,air.gain,city.gain]){
+      if(motor){
+        motor.src.stop(now);
+        motor.src.disconnect();motor.side.disconnect();motor.gain.disconnect();
+        motor=null;
+      }
+      for(const gain of [hall,office,air.gain,outside.gain]){
         gain.cancelScheduledValues(now);gain.setValueAtTime(0,now);
       }
       clearAt=now+.14;
     },
-    update(observer,now,busy){
-      const zone=listenerZone(observer,now),level=busy?.57:1;
+    update(observer,now,busy,mapId){
+      const zone=listenerZone(observer,now,mapId),level=busy?.57:1;
       if(now>=clearAt){
         hall.setTargetAtTime(zone.hall,now,.18);
-        office.setTargetAtTime(1-zone.hall,now,.18);
+        office.setTargetAtTime(zone.room??1-zone.hall,now,.18);
       }
       air.gain.setTargetAtTime(zone.air*level,now,.42);
-      city.gain.setTargetAtTime(zone.city*level,now,.57);
-      city.frequency.setTargetAtTime(zone.tone,now,.58);
-      city.pan.setTargetAtTime(zone.pan,now,.26);
+      air.frequency.setTargetAtTime(zone.airCutoff??540,now,.32);
+      outside.gain.setTargetAtTime((zone.sea??zone.city)*level,now,.57);
+      outside.frequency.setTargetAtTime(zone.tone,now,zone.sea?.35:.58);
+      outside.pan.setTargetAtTime(zone.pan,now,.26);
+      if(zone.motor&&!motor){
+        const src=ctx.createOscillator(),side=ctx.createStereoPanner(),gain=ctx.createGain();
+        src.type='triangle';src.frequency.value=91;gain.gain.value=0;
+        src.connect(side).connect(gain).connect(mix);src.start();
+        motor={src,side,gain};
+      }
+      if(motor){
+        motor.gain.gain.setTargetAtTime((zone.motor??0)*level,now,.34);
+        motor.side.pan.setTargetAtTime(zone.motorPan??0,now,.22);
+      }
+      return zone;
     },
   };
+}
+
+// A soft, detuned pair of ship horns in a single low-rate voice.
+export function hornSample(ctx){
+  const rate=Math.min(ctx.sampleRate,12000),buffer=ctx.createBuffer(1,2*rate,rate);
+  const pcm=buffer.getChannelData(0);
+  for(let i=0;i<pcm.length;i++){
+    const t=i/rate,phase=2*Math.PI*(103*t+.17*Math.sin(t*3.2));
+    const envelope=Math.min(1,t/.25)**2*Math.min(1,(2-t)/1.08)**2;
+    pcm[i]=envelope*(.42*Math.sin(phase)+.25*Math.sin(phase*1.337)+.14*Math.sin(2*phase));
+  }
+  return buffer;
 }
 
 // Bake the layers into one mono cue so overlapping blasts only need one

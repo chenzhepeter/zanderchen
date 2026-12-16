@@ -1,8 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { frameCounter, firstPersonView, primaryButton } from '../view-state.js';
+import { frameCounter, firstPersonView, minimapLayer, primaryButton } from '../view-state.js';
 import { stepSurface } from '../audio.js';
 import { UPPER } from '../tower.js';
+
+test('minimap resumes following after a second F, changing levels, respawning or spectating',()=>{
+  const floor=minimapLayer(),player={life:0},ally={life:0};
+  assert.equal(floor(player,0,true),1);
+  assert.equal(floor(player,0),1);
+  assert.equal(floor(player,0,true),0);
+  assert.equal(floor(player,1),1);
+  assert.equal(floor(player,1,true),0);
+  assert.equal(floor(player,0),0);
+  assert.equal(floor(player,1),1);
+  assert.equal(floor(player,1,true),0);
+  player.life++;
+  assert.equal(floor(player,1),1);
+  assert.equal(floor(player,1,true),0);
+  assert.equal(floor(ally,1),1);
+  assert.equal(floor(player,0),0);
+});
 
 test('FPS counts displayed intervals including a long frame and excludes pauses', () => {
   const fps = frameCounter();

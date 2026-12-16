@@ -1,6 +1,6 @@
 import { Model, cloth, enamel, bevel } from './model.js';
 import { clamp, alive, WEAPONS } from './match.js';
-import { UPPER, stairsAt } from './tower.js';
+import { UPPER, stairsAt as towerStairs } from './tower.js';
 
 const T=globalThis.THREE;
 const black=0x30383e, rubber=0x191d22, trim=0x6f7a82, webbing=0x525756;
@@ -360,7 +360,7 @@ function ease(x,lo,hi){
   return t*t*(3-2*t);
 }
 
-function treadHeight(x,z,base){
+function treadHeight(x,z,base,stairsAt){
   const stair=stairsAt(x,z);
   if(!stair)return base>UPPER-.3?UPPER:base<.3?0:base;
   const top=UPPER/16*Math.ceil(16*(stair.z2-z)/(stair.z2-stair.z1));
@@ -369,7 +369,7 @@ function treadHeight(x,z,base){
 
 // Each foot stores a world-space plant for the loaded part of the stride.
 // Blend in and out of that constraint, leaving the heel and toe free to roll.
-function feet(v,a,dt,reset,fall){
+function feet(v,a,dt,reset,fall,stairsAt){
   const cos=Math.cos(a.yaw),sin=Math.sin(a.yaw);
   const pace=Math.min(.382,v.step*.121)*(1-.21*v.crouch);
   const stride=Math.cos(v.phase)*pace,swing=Math.sin(v.phase);
@@ -396,7 +396,7 @@ function feet(v,a,dt,reset,fall){
     const z=(pz-a.z)*cos-(px-a.x)*sin-sit;
     // Sample the centre of the sole, shared with the contact renderer.
     const footX=px+.047*sin,footZ=pz-.047*cos;
-    const floor=treadHeight(footX,footZ,a.y);
+    const floor=treadHeight(footX,footZ,a.y,stairsAt);
     const swingUp=Math.max(0,-s*swing);
     const lift=swingUp*pace*.42;
     let target=floor+lift;
@@ -404,7 +404,7 @@ function feet(v,a,dt,reset,fall){
       // Clear the next riser during swing instead of snapping up a full step.
       const advance=reset?0:clamp((side.lastZ-footZ)*4.3,0,.32);
       const ahead=footZ-Math.max(advance,-dz*moving*clamp(travel+s*lead,.035,.56));
-      const next=treadHeight(footX,ahead,a.y);
+      const next=treadHeight(footX,ahead,a.y,stairsAt);
       if(next>floor)target=Math.max(target,next+.016+lift*.37);
     }
     side.lastZ=footZ;
@@ -456,6 +456,7 @@ export function updateCharacter(v,a,game,dt,observer,visible,options={}){
   // Centre-screen silhouettes, especially those magnified by the lens, need
   // full-rate animation. Only skip expensive solves at distance or behind us.
   const focus=options.scoped?ease(front,.94,.976):ease(front,.5,.89);
+  const stairsAt=game.map?.stairsAt??towerStairs;
   const interval=stairsAt(a.x,a.z)?0:ease(range,14,33)*(1-focus)*.05;
   skin.visible=visible;
   skin.position.set(a.x,a.y,a.z);skin.rotation.y=-a.yaw;
@@ -480,7 +481,7 @@ export function updateCharacter(v,a,game,dt,observer,visible,options={}){
   v.crouch=damp(v.crouch,Number(a.crouch),17,elapsed);
   const fall=standing?0:clamp((now-a.fallAt)/.49,0,1);
   const impact=1-(1-fall)**2;
-  feet(v,a,elapsed,reset,impact);
+  feet(v,a,elapsed,reset,impact,stairsAt);
   const motion=options.reduced?.35:1;
   const wave=Math.sin(v.phase)*v.step*.22*motion;
   const breathing=standing?Math.sin(now*2.3+a.id)*.006*motion:0;
