@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as port from '../port.js';
 import * as tower from '../tower.js';
 import { canDefuse, clearLine, createMatch, distance, equip, routeBetween, SPAWN_DISTANCE, tick } from '../match.js';
+import { createLiveMatch, verifyUnopposedAttack } from './match-fixture.mjs';
 import { nearestDoor } from '../equipment.js';
 
 const dt=1/60;
@@ -11,7 +12,7 @@ function advance(game,seconds,input){
 }
 
 test('switching maps keeps geometry, route caches and temporary doors independent',()=>{
-  const office=createMatch(),dock=createMatch('port',2),other=createMatch('port',3);
+  const office=createMatch(),dock=createLiveMatch('port',2),other=createMatch('port',3);
   assert.equal(office.map,tower);
   assert.equal(dock.map,port);
   assert.equal(dock.player.team,'hostile');
@@ -32,13 +33,42 @@ test('switching maps keeps geometry, route caches and temporary doors independen
   assert.equal(other.nav.grid,initial.grid);
   assert.ok(!other.wedges.length&&!office.wedges.length);
   assert.ok(routeBetween(office,...office.sites).length);
-  advance(dock,14.1);
+  advance(dock,90-dt);
+  assert.equal(dock.wedges.length,1);
+  tick(dock,dt);
   assert.ok(!dock.wedges.length);
   assert.deepEqual(routeBetween(dock,...dock.sites).map(p=>p.id),crossing.map(p=>p.id));
 });
 
+test('three braced control room doors allow both teams to respawn and attackers to breach',()=>{
+  const g=createLiveMatch('port',2),p=g.player,[a,b]=g.sites;
+  const bot=g.actors.find(actor=>actor.team==='unit'&&actor.slot===1);
+  g.actors=[p];
+  for(const door of port.DOORWAYS.filter(d=>d.y===port.UPPER)){
+    Object.assign(p,{x:door.x+(door.w<door.d?1.6:0),y:door.y,z:door.z+(door.w<door.d?0:1.6)});
+    p.kit.wedge=1;
+    assert.ok(equip(g,'wedge'));
+    advance(g,1);
+  }
+  assert.equal(g.wedges.length,3);
+  assert.ok([...port.ATTACK_SPAWNS,...port.GUARD_SPAWNS].every(spawn=>!routeBetween(g,spawn,b).length));
+  a.secured=true;
+  g.actors.push(bot);
+  for(const actor of g.actors){actor.hp=0;actor.respawnAt=g.time+dt;}
+  tick(g,dt);
+  assert.ok(g.actors.every(actor=>actor.hp===100&&actor.life===1));
+  // Remove the guard so we can observe the attacker's route and gunfire alone.
+  p.hp=0;p.respawnAt=Infinity;
+  advance(g,40);
+  assert.equal(g.events.filter(e=>e.type==='braceBroken').length,1);
+  assert.ok(g.events.some(e=>e.type==='shot'&&e.actor===bot&&e.surface==='brace'));
+  assert.equal(g.wedges.length,2);
+  assert.equal(b.securedBy,bot.id);
+  assert.equal(g.winner,'unit');
+});
+
 test('each port stair works both ways at walking speed with no jump or fall',()=>{
-  const game=createMatch('port'),p=game.player;
+  const game=createLiveMatch('port'),p=game.player;
   game.actors=[p];
   for(const r of port.ROUTES){
     const foot=port.routePoint(r,false),top=port.routePoint(r,true);
@@ -55,7 +85,7 @@ test('each port stair works both ways at walking speed with no jump or fall',()=
 });
 
 test('both sides of every port stair stop lateral movement without a fall',()=>{
-  const game=createMatch('port'),p=game.player;
+  const game=createLiveMatch('port'),p=game.player;
   game.actors=[p];
   for(const r of port.ROUTES)for(const side of [-1,1]){
     const x=(r.x1+r.x2)/2,z=r.z1+1.8,y=port.surfaces(x,z)[0];
@@ -69,7 +99,7 @@ test('both sides of every port stair stop lateral movement without a fall',()=>{
 });
 
 test('a broken control room window leaves a walkable sill and the nearby rail supports landing',()=>{
-  const game=createMatch('port'),p=game.player;
+  const game=createLiveMatch('port'),p=game.player;
   game.actors=[p];
   const pane=game.solids.find(b=>b.kind==='glass'&&b.z===18&&Math.abs(b.x-16.8)<.1);
   assert.ok(pane);
@@ -94,7 +124,7 @@ test('a broken control room window leaves a walkable sill and the nearby rail su
 });
 
 test('a solid deck separates the two floors even at identical plan coordinates',()=>{
-  const game=createMatch('port'),p=game.player,b=game.sites[1];
+  const game=createLiveMatch('port'),p=game.player,b=game.sites[1];
   assert.equal(clearLine(game,[b.x,1,b.z],[b.x,b.y+1,b.z]),false);
   Object.assign(p,{x:b.x,y:0,z:b.z});
   assert.equal(canDefuse(game,p,b),false);
@@ -104,7 +134,7 @@ test('a solid deck separates the two floors even at identical plan coordinates',
 
 test('both port layouts support a simultaneous full respawn and all four player choices',()=>{
   for(const {id} of port.VARIANTS)for(const round of [1,2])for(let i=0;i<4;i++){
-    const g=createMatch(id,round,i);
+    const g=createLiveMatch(id,round,i);
     for(const a of g.actors)Object.assign(a,{hp:0,respawnAt:0});
     tick(g,dt);
     const arrivals=g.events.filter(e=>e.type==='respawn');
@@ -124,18 +154,5 @@ test('both port layouts support a simultaneous full respawn and all four player 
 });
 
 test('dock bots take distinct approaches and finish both unattended objectives',()=>{
-  for(const {id} of port.VARIANTS){
-    const g=createMatch(id,2);
-    const team=g.actors.filter(a=>a.team==='unit');
-    g.player.hp=0;
-    g.actors=[g.player,...team];
-    const reached=new Set();
-    for(let i=0;i<40*60&&g.status==='playing';i++){
-      tick(g,dt);
-      for(const a of team)if(distance(a,port.APPROACHES[a.slot])<1.6)reached.add(a.slot);
-    }
-    assert.equal(reached.size,5,id);
-    assert.equal(g.winner,'unit',id);
-    assert.ok(g.sites.every(site=>site.securedBy>0));
-  }
+  for(const {id} of port.VARIANTS)verifyUnopposedAttack(id,40);
 });

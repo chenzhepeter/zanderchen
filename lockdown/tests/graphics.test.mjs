@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pixelDensity, profiles, resolutionControl, summarize } from '../graphics.js';
-import { createMatch, tick } from '../match.js';
+import { PREP_TIME, createMatch, tick } from '../match.js';
+import { createOpeningMatch } from './match-fixture.mjs';
 import { displayMotion } from '../view-state.js';
 
 test('physical pixel and scale limits apply on large and high density displays',()=>{
@@ -82,8 +83,8 @@ test('new lives, observation changes, teleports and round resets never glide acr
 });
 
 test('the display layer cannot feed back into simulation state',()=>{
-  const game=createMatch(),other=createMatch(),motion=displayMotion();
-  for(let i=0;i<240;i++){
+  const game=createOpeningMatch(),other=createOpeningMatch(),motion=displayMotion();
+  for(let i=-60*PREP_TIME;i<240;i++){
     const input={forward:1,side:i%91<10?1:0,sprint:i<100};
     motion.capture(game);tick(game,1/60,input);tick(other,1/60,input);
     for(const fraction of [0,.5,1])motion.sample(game,game.player,fraction);

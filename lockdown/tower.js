@@ -10,9 +10,9 @@ export const ATTACK_SPAWNS = [
 ];
 export const GUARD_SPAWNS = [
   {name:'东南大厅',x:8,y:0,z:25.8},
-  {name:'中庭东侧',x:8,y:0,z:-1.4},
+  {name:'中庭东侧',x:7,y:0,z:-11.6},
   {name:'东北连廊',x:7.2,y:UPPER,z:-30},
-  {name:'南侧连桥',x:5.9,y:UPPER,z:22},
+  {name:'中庭南桥',x:4,y:UPPER,z:4},
 ];
 export const ROUTES = [
   { id: 'atrium', name: '中庭主梯', x1: -3.4, x2: 3.4, z1: 6, z2: 18, tag: '01' },
@@ -27,20 +27,20 @@ export const VARIANTS = [
   {id:'server',name:'货运库与会议厅',sites:[
     {call:'A',name:'东北货运库',x:21,y:0,z:-25.5},
     {call:'B',name:'玻璃会议厅',x:18,y:UPPER,z:12},
-  ],defenders:[[20,-29],[19,10],[25,-25],[23,14],[17,-20]]},
-  {id:'archive',name:'库房与南走廊',sites:[
-    {call:'A',name:'东北库房',x:24.8,y:0,z:-20.5},
-    {call:'B',name:'东南走廊',x:23.6,y:UPPER,z:22.7},
-  ],defenders:[[24,-23],[20,21],[22.5,-18],[26,24],[18.5,-20]]},
-  {id:'meeting',name:'收发区与休息区',sites:[
-    {call:'A',name:'东翼收发区',x:21.6,y:0,z:-14.5},
-    {call:'B',name:'东南休息区',x:29.3,y:UPPER,z:25.6},
-  ],defenders:[[23,-17],[26.2,22],[19.4,-11.5],[31,24],[23,-20]]},
+  ],posts:[[20,-29],[19,10],[25,-25],[22.6,14.8],[17,-20]]},
+  {id:'archive',name:'展厅与档案室',sites:[
+    {call:'A',name:'东翼展厅',x:21,y:0,z:9},
+    {call:'B',name:'东北档案室',x:21.8,y:UPPER,z:-23.2},
+  ],posts:[[19,12],[23,-25],[23,5],[17.5,-21],[24,14]],
+    // The exhibition and archive entrances share a direct line down each
+    // wing. Split the pairs at the stairs and the north bridge for a flank.
+    approaches:[{x:5,z:13,y:0},{x:1,z:-26,y:UPPER},{x:-3,z:.2,y:0},
+      {x:-4,z:-10,y:UPPER},{x:6,z:23.5,y:0}]},
 ];
 
 export const MEDKIT_POINTS = [
-  [-21,0,8], [23,0,8], [-24.8,0,-10.1], [3.7,0,-14.6], [22,0,-30.8],
-  [-23,UPPER,-24], [21,UPPER,-24], [17,UPPER,15], [-21,UPPER,22], [-4,UPPER,-10.25], [31.5,UPPER,20.5],
+  [-21,0,8], [23,0,4.8], [-24.8,0,-10.1], [3.7,0,-14.6], [22,0,-30.8],
+  [-23,UPPER,-24], [20,UPPER,-28], [16.2,UPPER,16], [-21,UPPER,22], [-4,UPPER,-10.25], [31.5,UPPER,20.5],
 ].map(([x,y,z])=>({x,y,z}));
 
 // One supply case per wing and one in the centre on each floor.

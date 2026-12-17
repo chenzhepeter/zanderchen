@@ -30,7 +30,7 @@ function floorBounds(bounds,x,z,y,game){
   const map=game.map??tower;
   const {BOUNDS,holes,ROUTES}=map;
   bounds.set(BOUNDS.x1,BOUNDS.z1,BOUNDS.x2,BOUNDS.z2);
-  for(const r of y===UPPER?holes:ROUTES)exclude(bounds,x,z,r);
+  for(const r of y>UPPER*.5?holes:ROUTES)exclude(bounds,x,z,r);
   for(const r of staticBounds(map)){
     const b=r.block;
     if(b.y>y+.12||b.y+b.h<y+.04||game.brokenGlass?.has(b))continue;
@@ -88,11 +88,18 @@ export function contactShadows(scene){
   let dx,dz;
   let count=0;
 
-  function stamp(x,y,z,angle,w,d,alpha,limit){
+  function stamp(x,y,z,angle,w,d,alpha,limit,slopeX=0,slopeZ=0){
     pose.position.set(x,y+.017,z);
     pose.rotation.y=angle;
     pose.scale.set(w,1,d);
     pose.updateMatrix();
+    if(slopeX||slopeZ){
+      // Shear the XZ footprint onto its tangent plane, preserving the
+      // horizontal dimensions used by the bounds clipping shader.
+      const e=pose.matrix.elements;
+      e[1]=slopeX*e[0]+slopeZ*e[2];
+      e[9]=slopeX*e[8]+slopeZ*e[10];
+    }
     batch.setMatrixAt(count,pose.matrix);
     clip.setXYZW(count,limit.x,limit.y,limit.z,limit.w);
     density.setX(count++,alpha);
@@ -107,7 +114,8 @@ export function contactShadows(scene){
   }
 
   return (figures,game,options={})=>{
-    const {stairsAt,ROUTES}=game.map??tower;
+    const map=game.map??tower;
+    const {stairsAt,ROUTES}=map;
     const sun=(scene.parent||scene).children.find(node=>node.isDirectionalLight&&node.castShadow);
     const drop=sun?sun.position.y-sun.target.position.y:52;
     dx=sun?(sun.target.position.x-sun.position.x)/drop:.5;
@@ -119,29 +127,29 @@ export function contactShadows(scene){
       const root=v.skin.position,yaw=-v.skin.rotation.y,cos=Math.cos(yaw),sin=Math.sin(yaw);
       const down=actor.hp<=0;
       const fall=down?Math.min(1,((game.effectTime??game.time)-actor.fallAt)/.45):0;
-      const level=root.y>UPPER/2?UPPER:0;
+      const upper=root.y>UPPER/2;
+      const height=upper?map.upperHeight:map.groundHeight;
+      const level=height?height(root.x,root.z):upper?UPPER:0;
       const stairs=stairsAt(root.x,root.z);
       if(!stairs)floorBounds(floor,root.x,root.z,level,game);
       for(const side of v.sides){
         const x=side.hip.position.x+side.x;
         const z=v.pelvis.position.z+side.z-.047;
         const px=root.x+x*cos-z*sin,pz=root.z+x*sin+z*cos;
-        const step=stairsAt(px,pz);
+        const step=side.tread;
         let limits=floor;
         if(step){
           const depth=(step.z2-step.z1)/16;
-          const index=Math.ceil(16*(step.z2-pz)/(step.z2-step.z1));
-          const top=step.z2-index*depth;
-          limits=tread.set(step.x1,top,step.x2,top+depth);
+          limits=tread.set(step.x1,side.treadZ,step.x2,side.treadZ+depth);
         }else{
           // Beyond a stair edge the solved ankle can be over an open shaft.
-          if(Math.abs(side.floor-level)>.03)continue;
+          if(Math.abs(side.floor-(height?height(px,pz):level))>.03)continue;
           if(stairs)limits=unbounded;
         }
         // The solver already determined the support height; sampling again at
         // another point on the shoe would let contact and sole disagree.
         const opacity=down?.24:.54*Math.max(.08,1-side.lift*5);
-        stamp(px,side.floor,pz,-yaw,.51+fall*.34,step?.53:.73+fall*.34,opacity,limits);
+        stamp(px,side.floor,pz,-yaw,.51+fall*.34,step?.53:.73+fall*.34,opacity,limits,side.slopeX,side.slopeZ);
       }
       // A long projection would float over the step below. Fade into just
       // the two clipped footprints as the character approaches the stairs.
@@ -152,6 +160,18 @@ export function contactShadows(scene){
         weight*=Math.min(1,margin/.58);
       }
       if(weight<=.01)continue;
+      if(height){
+        // Stop long sunset shadows before they float off a raised deck or
+        // stretch over water. The short shoe contacts above follow slopes.
+        for(let t=.12;t<2.1;t+=.12){
+          const x=root.x+dx*t,z=root.z+dz*t;
+          if(Math.abs(height(x,z)-level)<.03&&(upper?map.upperAt(x,z):map.onDeck(x,z)))continue;
+          if(Math.abs(dx)>Math.abs(dz)){
+            if(dx<0)floor.x=Math.max(floor.x,x);else floor.z=Math.min(floor.z,x);
+          }else if(dz<0)floor.y=Math.max(floor.y,z);else floor.w=Math.min(floor.w,z);
+          break;
+        }
+      }
       v.skin.updateMatrixWorld(true);
       segment(v.pelvis,v.head,level,.69,.27*weight);
       segment(v.head,v.head,level,.43,.23*weight);

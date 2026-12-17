@@ -225,6 +225,37 @@ test('rounds share the audio graph, silence cancels queued notes, and alerts hav
   assert.equal(ctx.state,'running');
   delete ctx.suspend;
 
+  await t.test('preparation ticks are distinct from the two-note start signal and obey mute',()=>{
+    startAudio(.6);
+    play(game,{type:'prepCount',seconds:1});
+    const [tick]=active();
+    assert.ok(tick.frequency.value>0);
+    ctx.currentTime++;
+    play(game,{type:'roundLive'});
+    const [,low,high]=active();
+    assert.ok(low.frequency.value>tick.frequency.value&&high.frequency.value>low.frequency.value);
+    assert.ok(low.startAt===ctx.currentTime&&high.startAt>low.startAt);
+    volume(0);
+    play(game,{type:'roundLive'});
+    assert.equal(active().length,0);
+  });
+
+  await t.test('a disabled trap gives a short metallic cue at the device, not the shooter',()=>{
+    startAudio(.6);
+    const trap={type:'trapBroken',key:'trip',x:4,y:.13,z:0,actor:{...listener,x:-2}};
+    play(game,{...trap,x:24});
+    assert.equal(active().length,0);
+    play(game,trap);
+    assert.equal(active().length,2);
+    for(const source of active()){
+      const [out]=source.outputs,pan=out.pan??[...out.outputs][0].pan;
+      assert.ok(pan.value>0);
+      assert.ok(source.stopAt-source.startAt<.2);
+      assert.notEqual(source.buffer,ctx.buffers[2]);
+    }
+    volume(0);
+  });
+
   await t.test('harbor shares the two noise loops, yields to alerts and stops the reefer on map change',()=>{
     const dock={...game,mapId:'port',player:{...listener,x:18,z:-19},sites:[{hold:1}]};
     startAudio(.6);

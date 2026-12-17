@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, tick } from '../match.js';
+import { createLiveMatch } from './match-fixture.mjs';
 import { VARIANTS } from '../tower.js';
 
 test('ten named NPC slots persist across layouts and the player replaces only their captain',()=>{
@@ -23,7 +24,7 @@ test('ten named NPC slots persist across layouts and the player replaces only th
 });
 
 test('both NPC specialists keep their identity and primary loadout after respawning',()=>{
-  const game=createMatch();
+  const game=createLiveMatch();
   const specialists=game.actors.filter(a=>a.profile.role==='狙击手');
   assert.deepEqual(specialists.map(a=>a.name),['Ash','阿猫']);
   const profiles=specialists.map(a=>a.profile);
@@ -40,7 +41,7 @@ test('both NPC specialists keep their identity and primary loadout after respawn
 
 test('different personalities change actual movement and contact memory',()=>{
   function travelSpeed(name){
-    const game=createMatch(),p=game.player,a=game.actors.find(a=>a.name===name);
+    const game=createLiveMatch(),p=game.player,a=game.actors.find(a=>a.name===name);
     game.actors=[p,a];
     Object.assign(a,{x:p.x,y:p.y,z:p.z-4});
     tick(game,1/60);
@@ -49,7 +50,7 @@ test('different personalities change actual movement and contact memory',()=>{
   assert.ok(travelSpeed('Jax')>travelSpeed('Reed'));
 
   function memory(name){
-    const game=createMatch(),p=game.player,a=game.actors.find(a=>a.name===name);
+    const game=createLiveMatch(),p=game.player,a=game.actors.find(a=>a.name===name);
     game.actors=[p,a];
     Object.assign(a,{x:p.x,y:p.y,z:p.z-3,thinkAt:0});
     tick(game,1/60);

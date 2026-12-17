@@ -11,6 +11,12 @@ export const GRENADE_RADIUS = 7.75;
 const GRENADE_DAMAGE = 72;
 const SMOKE_RADIUS = 4;
 const SMOKE_DURATION = 13;
+const PLACEMENT_DURATION = 90;
+const TEAM_LIMIT_PER_TYPE = 4;
+
+export function preparationAllows(game,actor,key){
+  return !game.prepRemaining||actor.team==='hostile'&&(key==='decoy'||key==='trip'||key==='wedge');
+}
 
 export function nearestDoor(game, actor) {
   let nearest=null, best=3.05;
@@ -29,29 +35,35 @@ function overlapsDoor(a,d){
 }
 
 export function useEquipment(game,a,key,view,world,foeDistance=0){
-  if(game.status!=='playing'||a.hp<=0||!GADGETS[key]||!a.kit[key]||a.equipAt>game.time)return false;
+  if(game.status!=='playing'||a.hp<=0||!GADGETS[key]||!a.kit[key]||a.equipAt>game.time||!preparationAllows(game,a,key))return false;
   const [dx,dy,dz]=view;
   const len=Math.hypot(dx,dz)||1;
   const ux=dx/len,uz=dz/len;
   const placeable=key==='decoy'||key==='trip'||key==='wedge';
+  // Set-up and arming take real time, but a prepared defense gets its full
+  // lifetime once the attackers are released.
+  const until=(game.prepRemaining?game.prepTime:game.time)+PLACEMENT_DURATION;
   const reject=label=>{if(a===game.player)game.events.push({type:'notice',label});return false;};
 
+  if(placeable){
+    const deployed=key==='wedge'?game.wedges:game.devices;
+    const inUse=deployed.filter(d=>d.owner.team===a.team&&(key==='wedge'||d.key===key)).length;
+    if(inUse>=TEAM_LIMIT_PER_TYPE)
+      return reject('本队'+GADGETS[key].name+'已达上限（'+TEAM_LIMIT_PER_TYPE+' 个）');
+  }
   if(key==='wedge'){
     const d=nearestDoor(game,a);
     if(!d)return reject('靠近一处未加固的门洞');
     if(game.actors.some(other=>overlapsDoor(other,d)))return reject('门洞内有人，暂时无法加固');
-    const inUse=game.wedges.filter(w=>w.owner.team===a.team).length;
-    if(inUse>=2)return reject('本队仍有两处门档在生效');
-    const brace={...d,owner:a,hp:62,until:game.time+14,serial:game.nextObject++};
+    const brace={...d,owner:a,hp:62,until,serial:game.nextObject++};
     game.wedges.push(brace);
     world.rebuild(game,[brace]);
   } else if(placeable){
-    if(game.devices.filter(d=>d.key===key&&d.owner.team===a.team).length>=3)return reject('本队的同类装置已达上限');
     const x=a.x+ux*1.18,z=a.z+uz*1.18;
     const y=world.supported(game,x,z,a.y,.22);
     if(!Number.isFinite(y)||Math.abs(y-a.y)>.39||world.blocked(game,x,y,z,.26,.34))
       return reject('前方地面无法布置');
-    const e={x,y,z,key,owner:a,serial:game.nextObject++,armAt:game.time+.63,until:game.time+52,signalAt:0};
+    const e={x,y,z,key,owner:a,serial:game.nextObject++,armAt:game.time+.63,until,signalAt:0};
     if(key==='trip'){
       const o=[x,y+.29,z];
       e.ax=-uz;e.az=ux;
@@ -168,7 +180,7 @@ export function updateEquipment(game,dt,world){
         game.events.push({type:'fog',x:d.x,y,z:d.z});
       }else burst(game,d,world);
     }else{
-      if(d.until<=game.time)continue;
+      if(d.until<=game.time+1e-6)continue;
       if(d.armAt<=game.time&&game.actors.some(a=>trigger(d,a))){
         burst(game,d,world);continue;
       }
@@ -181,7 +193,7 @@ export function updateEquipment(game,dt,world){
     }
   }
   game.devices=live;
-  const active=game.wedges.filter(d=>d.until>game.time&&d.hp>0);
+  const active=game.wedges.filter(d=>d.until>game.time+1e-6&&d.hp>0);
   if(active.length!==game.wedges.length){
     const removed=game.wedges.filter(w=>!active.includes(w));
     game.wedges=active;

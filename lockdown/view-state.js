@@ -1,3 +1,5 @@
+import { DEFUSE_TIME } from './tower.js';
+
 // F previews the opposite floor only for the current observer and life.
 export function minimapLayer(){
   let preview=null;
@@ -6,6 +8,12 @@ export function minimapLayer(){
     if(toggle)preview=preview?null:{actor,life:actor.life,from:level};
     return preview?1-level:level;
   };
+}
+
+// Round up so releasing E at a displayed zero never costs the final frame.
+export function defuseSeconds(site){
+  const tenths=Math.ceil((DEFUSE_TIME-site.hold-1e-6)*10);
+  return (Math.max(0,tenths)/10).toFixed(1);
 }
 
 // While holding E, keep the centre of the HUD on the requested site even
@@ -21,8 +29,8 @@ export function defuseProgress(game,nearby){
 export function defuseNotice(game,event){
   const {site,actor,reason}=event,p=game.player;
   if(p.team!=='unit')return null;
+  if(event.type==='defuseHandoff')return site.call+' 点 · 你已接手 '+event.from.name+' 的拆弹，进度保留';
   if(actor===p)return site.call+' 点 · 你的拆弹进度已重置 · '+reason;
-  if(site.defuser===p.id)return site.call+' 点 · 你已接手 '+actor.name+' 的拆弹，重新计时';
   if(game.defuseIntent)return null;
   return site.call+' 点 · '+actor.name+' 拆弹中断 · '+reason;
 }

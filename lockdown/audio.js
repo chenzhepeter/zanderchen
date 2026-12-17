@@ -1,16 +1,17 @@
 import { DEFUSE_TIME, stairsAt, UPPER } from './tower.js';
-import { blastSample, createSoundscape, glassSample, hornSample, portSurface, soundPath } from './soundscape.js';
+import { blastSample, createSoundscape, cruiseSurface, glassSample, hornSample, portSurface, soundPath, splashSample } from './soundscape.js';
 
 let ctx,output,mix,noise,glass,blast,music,room,space,nextBeat=0,beat=0,lastCombat=-10,audible=false;
 let nextBreath=0,effort=0,lastUpdate=0,nextImpact=0;
 let lastBlast=0,blastLoad=0;
-let horn,nextHorn=0;
+let horn,splash,nextHorn=0,stageLevel=0,stagePan=0;
 const steps=new Map();
 const alerts=new Map();
 const voices=new Map();
 
 function silence(){
   audible=false;
+  stageLevel=0;
   lastBlast=blastLoad=0;
   const now=ctx.currentTime;
   output.gain.cancelScheduledValues(now);
@@ -99,6 +100,7 @@ function knock(freq,d,g,p=0,{type='lowpass',when,bus}={}){
 
 export function stepSurface(p,mapId=p.mapId){
   if(mapId==='port')return portSurface(p);
+  if(mapId==='cruise')return cruiseSurface(p);
   if(stairsAt(p.x,p.z))return 'stairs';
   const x=Math.abs(p.x);
   const carpet=x>15.1&&(p.y>UPPER*.5||(x<32.9&&p.z>-33.4&&p.z<29.4));
@@ -110,6 +112,8 @@ const textures={
   stairs:{sole:202,grit:2960,volume:1.08,tail:.15},
   wet:{sole:129,grit:3450,volume:.94,tail:.105},
   metal:{sole:251,grit:2760,volume:.93,tail:.185},
+  teak:{sole:183,grit:1530,volume:.93,tail:.146},
+  water:{volume:1.17},
 };
 
 function footstep(game,event,observer){
@@ -125,6 +129,10 @@ function footstep(game,event,observer){
   if(level<.025)return;
   const pitch=.93+Math.random()*.14;
   const side=self?(Math.cos(a.gaitPhase)>0?.09:-.09):pan;
+  if(surface==='water'){
+    splash??=splashSample(ctx);
+    return sample(splash,.14*level,side,4200*damp,2.2*pitch);
+  }
   knock(material.sole*3*pitch,material.tail,.104*level,side);
   const ring=surface==='metal';
   tone(material.sole*pitch,material.tail,.045*level,side,
@@ -155,7 +163,8 @@ function impact(game,event,observer){
   const kind=event.surface;
   const metal=['rail','frame','brace','shelf','server','step','container','reefer','tunnel','truck','forklift'].includes(kind)
     ||kind==='slab'&&game.mapId==='port';
-  const wood=['desk','table','kiosk','crate','case'].includes(kind);
+  const wood=['desk','table','kiosk','crate','case'].includes(kind)
+    ||game.mapId==='cruise'&&(kind==='slab'||kind==='floor'||kind==='counter');
   const soft=kind==='sofa'||(kind==='floor'||kind==='slab')&&stepSurface({x,y,z},game.mapId)==='carpet';
   const pitch=.92+Math.random()*.16;
   const when=ctx.currentTime+.022;
@@ -174,6 +183,7 @@ export function score(game,observer=game.player){
   const busy=game.time-lastCombat<1.3;
   if(now>=lastUpdate+.12){
     const zone=space.update(observer,now,busy,game.mapId);
+    stageLevel=zone.stage??0;stagePan=zone.stagePan??0;
     if(zone.horn&&now>=nextHorn&&!busy&&game.remaining>30&&!game.sites.some(s=>s.hold&&!s.secured)){
       horn??=hornSample(ctx);
       sample(horn,zone.horn,zone.pan,1050,1);
@@ -208,19 +218,32 @@ export function score(game,observer=game.player){
       tone(root*4,.83,.03,-.44,{...sync,type:'triangle'});
       tone(root*6,.72,.025,.44,{...sync,type:'triangle'});
     }
+    // Stage mallets follow the existing score and give way to combat and
+    // defuse cues. No extra looping audio graph follows the player on shore.
+    if(stageLevel>0&&!busy&&game.remaining>30&&!danger&&(step===2||step===11)){
+      const note=root*(step===2?8:6);
+      tone(note,.41,.067*stageLevel,stagePan,sync);
+      tone(note*2.04,.16,.031*stageLevel,stagePan,sync);
+    }
     nextBeat+=60/(112+danger*22)/4;beat++;
   }
 }
 
-const ranges={shot:42,reload:15,equipment:20,blast:43,fog:17,decoy:20,glassBreak:35,braceBroken:22};
+const ranges={shot:42,reload:15,equipment:20,blast:43,fog:17,decoy:20,glassBreak:35,braceBroken:22,trapBroken:20};
 export function play(game,event,observer=game.player){
   if(!audible||ctx?.state!=='running')return;
+  if(event.type==='prepCount')return tone(495,.14,.083,0,{bus:mix});
+  if(event.type==='roundLive'){
+    tone(660,.16,.095,0,{bus:mix});
+    return tone(990,.27,.092,0,{when:ctx.currentTime+.09,bus:mix});
+  }
   if(event.type==='step')return footstep(game,event,observer);
   if(event.type==='shot')impact(game,event,observer);
-  const radius=ranges[event.type];
-  const source=event.site||(radius?event.actor||event:observer);
+  // A destroyed trap makes a sound at the device, away from the shooter.
+  const radius=ranges[event.type],trap=event.type==='trapBroken';
+  const source=trap?event:event.site||(radius?event.actor||event:observer);
   if(radius&&Math.hypot(source.x-observer.x,source.y-observer.y,source.z-observer.z)>=radius)return;
-  const height=event.site?.55:event.actor?event.actor.crouch?1.15:1.6:.12;
+  const height=trap?0:event.site?.55:event.actor?event.actor.crouch?1.15:1.6:.12;
   const {d,pan,gain,damp}=soundPath(game,observer,source,height);
   if(event.type==='shot'){
     const weapon=event.weapon??event.actor.weapon;
@@ -259,6 +282,11 @@ export function play(game,event,observer=game.player){
   }
   else if(event.type==='fog')knock(2500*damp,.45,.10*gain/(1+d*.17),pan);
   else if(event.type==='decoy')tone(710,.17,.075*gain/(1+d*.18),pan);
+  else if(trap){
+    const level=gain/(1+d*.18),when=ctx.currentTime+.045;
+    knock(4850*damp,.10,.23*level,pan,{when,type:'bandpass'});
+    tone(1570,.16,.085*level*damp,pan,{when,end:840,type:'triangle'});
+  }
   else if(event.type==='glassBreak'){
     const level=gain/(1+d*.09);
     knock(5650*damp,.18,.29*level,pan,{type:'bandpass'});

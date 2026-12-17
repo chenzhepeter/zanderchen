@@ -3,20 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="中心大厦与潮汐港双场景 5v5 单人拆弹游戏。三分钟双点攻防，每局换边。">
-  <title>拆弹倒计时 · 中心大厦与潮汐港</title>
+  <meta name="description" content="在中心大厦、潮汐港和星澜号游轮上展开 5v5 单人拆弹对局。三分钟双点攻防，每局换边。">
+  <title>拆弹倒计时 · 中心大厦、潮汐港与星澜号</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=3.0.2">
+  <link rel="stylesheet" href="style.css?v=4.2.2">
   <script defer src="../twowaters/vendor/three.min.js"></script>
   <script>
     // Keep nested imports on the same release as the entry point, even
     // when the browser still has older dependencies in its HTTP cache.
     {
-      const revision='3.0.2';
+      const revision='4.2.2';
       const modules=[
         'main','view-state','match','rounds','tower','port','equipment','roster','graphics',
         'audio','soundscape','presentation','characters','contacts','nameplates','firstperson',
-        'explosion','model','scenery','finishes','wayfinding','skylight','port-scene','port-materials','harbor'
+        'explosion','model','scenery','finishes','wayfinding','skylight','port-scene','port-materials','harbor',
+        'cruise','cruise-scene','cruise-sunset','cruise-furniture','cruise-water'
       ];
       const imports={};
       for(const name of modules)imports['./'+name+'.js']='./'+name+'.js?v='+revision;
@@ -40,14 +41,14 @@
       <header class="mast">
         <a href="../index.html">← 返回游戏库</a>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V3.0.2</b> 更新记录
+          <b>V4.2.2</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
       <div class="brief">
         <p class="eyebrow">5V5 拆弹 <b>／</b> 单人模式 <b>／</b> 桌面键鼠</p>
         <h1>拆弹倒计时</h1>
-        <p class="intro">3 分钟内拆除两处装置，或守住其中一处。每局换边。</p>
+        <p class="intro">每局 3 分钟，结束后换边。同一布局攻守各打一局，再更换点位。</p>
         <div id="scene-picker" role="group" aria-label="左右滑动或按方向键选择场景">
           <button type="button" data-turn="-1" aria-label="上一个场景" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
           <button type="button" data-scene="tower" aria-pressed="true" aria-label="中心大厦">
@@ -58,11 +59,25 @@
             <svg viewBox="0 0 48 44" aria-hidden="true"><path d="M3 39h42M7 38l7-24h10l6 24M11 26h16M5 14h39V11H5zM9 11l7-8h5l19 8M19 4v7M38 14v8m-3 3 3-3 4 3M32 25h12v8H32zm3 2v4m5-4v4"/></svg>
             <span><small>02　TIDEPORT</small>潮汐港</span>
           </button>
+          <button type="button" data-scene="cruise" aria-pressed="false" aria-label="星澜号">
+            <svg viewBox="0 0 48 44" aria-hidden="true"><path d="M8 33 4 23h20l4-3h17l-8 13M8 23v-7h29l3 4M13 16v-6h17l4 6M19 10l-2-6h6l2 6M13 19.5h2m4 0h2m-3-6.5h2m4 0h2M9 27h23M3 34q3.5-3 7 0t7 0 7 0 7 0 7 0 7 0M3 39q3.5-3 7 0t7 0 7 0 7 0 7 0 7 0"/></svg>
+            <span><small>03　AURORA</small>星澜号</span>
+          </button>
           <button type="button" data-turn="1" aria-label="下一个场景" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
         </div>
-        <p id="entry-objectives" aria-live="polite"></p>
-        <p id="entry-spawn-label">阵亡后默认复活点</p>
-        <div id="entry-spawn-choices" role="group" aria-labelledby="entry-spawn-label"></div>
+        <p id="entry-objectives" aria-live="polite"><b id="entry-layout"></b><span id="entry-A"></span><span id="entry-B"></span></p>
+        <p class="entry-label"><b id="side-label">首局选边</b><span id="entry-progress"></span></p>
+        <div id="side-picker" role="group" aria-labelledby="side-label" aria-describedby="entry-progress">
+          <button type="button" data-side="unit" aria-label="进攻" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/><circle cx="12" cy="12" r="1"/></svg>
+            <b>进攻</b><span>拆除两处装置</span>
+          </button>
+          <button type="button" data-side="hostile" aria-label="防守" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 8 3v6q0 6-8 11-8-5-8-11V5zM8 12l3 3 5-6"/></svg>
+            <b>防守</b><span>守住至少一处</span>
+          </button>
+        </div>
+        <p class="entry-label" id="entry-opening"><b>开局随机分组 · 2 + 3</b><span id="entry-starts" aria-live="polite"></span></p>
         <button id="start" class="primary" disabled><span id="start-label">开始对局</span> <span aria-hidden="true">↗</span></button>
         <p id="support" role="status">正在加载场景…</p>
       </div>
@@ -71,13 +86,69 @@
 
     <dialog id="versions" aria-labelledby="versions-title">
       <header>
-        <div><p class="eyebrow">拆弹倒计时 <b>／</b> 双场景</p><h2 id="versions-title">更新记录</h2></div>
+        <div><p class="eyebrow">拆弹倒计时 <b>／</b> 3 张地图</p><h2 id="versions-title">更新记录</h2></div>
         <form method="dialog"><button aria-label="关闭更新记录" autofocus>×</button></form>
       </header>
       <div class="version-log">
+        <p class="release-date"><time datetime="2026-12-18">2026.12.18</time></p>
+        <section>
+          <h3><b>V4.2.2</b> 布防与排雷 <small>当前版本</small></h3>
+          <ul>
+            <li>诡雷、绊雷和门档最长保留 90 秒。准备期内布置的道具从开战起计时。每队每种最多同时部署 4 个。</li>
+            <li>进攻方可以瞄准诡雷或绊雷的盒体，一枪解除，不会引爆。击中绊线无效。排雷成功时会出现火花、金属声和准星提示。</li>
+            <li>进攻队友会留意前方的地雷，有敌人时优先交火。烟雾和掩体可以遮住雷体。</li>
+            <li>修复最后一个拆弹点被完全封住时双方无法复活的问题。进攻队友优先绕路，所有入口都被封时会尝试开枪破门。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V4.2.1</b> 拆弹计时修复</h3>
+          <ul>
+            <li>原地按住 E 拆弹时，中枪或被爆炸波及只会扣血。只要存活，拆弹计时就会继续。接手瞬间和队友同时受伤也能保留进度。</li>
+            <li>修复拆弹完成前显示 0.0 秒的问题。回合恰好剩 5 秒时开始拆弹，持续到最后一刻也能完成。</li>
+            <li>手动暂停期间一直按住 E，继续游戏后会接着拆。移动、跳跃、松开 E 或阵亡仍会中断。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V4.2</b> 双布局轮换</h3>
+          <ul>
+            <li>首页可选首局进攻或防守，之后每局自动换边。三张地图各有两套点位，每套攻守各完成一局后再换布局。</li>
+            <li>第二套布局会对调两层的主攻方向。大厦改攻展厅和档案室，港口改攻海侧车道和冷链栈桥，游轮改攻海景餐厅和左舷看台。</li>
+            <li>打完本图两套布局后，下一局默认换图，也可留在本图从第一套再来。返回标题可自由选图，每张地图单独记录本次游戏的攻守进度。</li>
+            <li>首页显示本方两个出发点，开局随机分成两人组和三人组。防守方有 7 秒就位和布防。阵亡后可从四个复活点中选择，默认沿用上次的选择。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V4.1</b> 开局布防</h3>
+          <ul>
+            <li>每局先给防守方 7 秒就位。此时可按 5 布置诡雷、6 架设绊雷、7 加固门洞。装置的有效时间从开战时算起。</li>
+            <li>进攻方原地待命，可查看地图、切枪和瞄准。最后 3 秒有提示音，开战后双方可射击和投掷，正式对局仍为 3 分钟。</li>
+          </ul>
+        </section>
         <p class="release-date"><time datetime="2026-12-17">2026.12.17</time></p>
         <section>
-          <h3><b>V3.0.2</b> 拆弹倒计时 <small>当前版本</small></h3>
+          <h3><b>V4.0.1</b> 星澜号 · 玻璃冬园</h3>
+          <ul>
+            <li>船尾与主泳池之间新增玻璃冬园。四面都能进出，可躲在花池后，或击碎侧窗翻入。</li>
+            <li>左舷上层改为观景露台，补齐护栏。主甲板小地图用绿色标出冬园，侧窗破碎后会同步更新。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V4.0</b> 星澜号 · 日落甲板</h3>
+          <ul>
+            <li>登上星澜号游轮，在主甲板和上层之间争夺 A、B 两点。结算后选「留在本图 · 更换点位」可体验另一套布局。</li>
+            <li>六处开放楼梯连接上下层。可从泳池折桥切入剧场，也可沿上层观景步道进攻酒吧。</li>
+            <li>首页可直接选择三张地图。连续选择「下一局」会依次换图、换边，六局内每张地图各进攻和防守一次。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V3.0.3</b> 接手拆弹保留进度</h3>
+          <ul>
+            <li>队友正在拆弹时，在同一装置旁站定并按住 E 即可接手。队友已拆 3 秒，你只需再拆 2 秒。</li>
+            <li>接手提示显示实际剩余时间。拆弹过程中受击、移动或松开 E 仍会重置进度。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V3.0.2</b> 拆弹倒计时</h3>
           <ul>
             <li>游戏更名为《拆弹倒计时》，原有入口和个人设置保持不变。</li>
             <li>修复潮汐港楼梯扶手可以穿过的问题，避免从侧面跌落或卡在货柜上方。</li>
@@ -237,13 +308,14 @@
       <div class="match-strip">
         <div class="match">
           <span class="blue" aria-label="进攻方存活人数"><b id="allies">5</b> 进攻</span>
-          <strong id="timer">03:00</strong>
+          <strong id="timer" role="timer">03:00</strong>
           <span class="rust" aria-label="守方存活人数">守方 <b id="hostiles">5</b></span>
         </div>
         <div id="site-states" aria-label="两处拆弹点状态">
           <span><b></b> <em></em></span>
           <span><b></b> <em></em></span>
         </div>
+        <div id="prep-hint" role="status" hidden><b>防守准备</b><span></span></div>
       </div>
       <div id="round-role" aria-live="polite"></div>
       <button id="pause" aria-label="暂停游戏">Ⅱ</button>

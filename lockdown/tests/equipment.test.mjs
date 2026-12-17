@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import { DOORWAYS, SOLIDS, UPPER, VARIANTS, surfaces } from '../tower.js';
 import { smokeDensity, smokeGrowth, smokeOpacity, throughSmoke } from '../equipment.js';
 import { SPAWN_DISTANCE, RESPAWN_TIME, WEAPONS, alive, createMatch, distance, equip, rayWorld, routeBetween, selectSpawn, selectWeapon, tick } from '../match.js';
+import { createLiveMatch } from './match-fixture.mjs';
 
 const dt=1/60;
 function advance(game,seconds,input){
   for(let i=0;i<Math.round(seconds/dt);i++)tick(game,dt,input);
 }
 function fixture(){
-  const game=createMatch();
+  const game=createLiveMatch();
   const attacker=game.player, opponent=game.actors[5];
-  Object.assign(attacker,{x:0,y:0,z:24});
-  Object.assign(opponent,{x:0,y:0,z:21.1,next:Infinity,thinkAt:Infinity,checkKitAt:Infinity,target:null});
+  Object.assign(attacker,{x:0,y:0,z:24,yaw:0});
+  Object.assign(opponent,{x:0,y:0,z:21.1,yaw:Math.PI,next:Infinity,thinkAt:Infinity,checkKitAt:Infinity,target:null});
   opponent.post={x:opponent.x,y:opponent.y,z:opponent.z};
   game.actors=[attacker,opponent];
   return {game,attacker,opponent};
@@ -40,7 +41,7 @@ test('both teams have two distinct, reachable respawn points per floor in every 
   for(const variant of VARIANTS){
     const game=createMatch(variant.id);
     const quadrant=({x,z})=>(x>0?'east':'west')+'-'+(z<-2?'north':'south');
-    assert.deepEqual(game.sites.map(quadrant),['east-north','east-south']);
+    assert.deepEqual(game.sites.map(quadrant).sort(),['east-north','east-south']);
     for(const team of ['unit','hostile']){
       const points=game.spawnOptions[team],wing=team==='unit'?'west':'east';
       assert.deepEqual(points.map(p=>p.y),[0,0,UPPER,UPPER]);
@@ -62,7 +63,7 @@ test('both teams have two distinct, reachable respawn points per floor in every 
 
 test('both squads can respawn together without overlapping or landing too close to either site',()=>{
   for(const variant of VARIANTS)for(const round of [1,2]){
-    const game=createMatch(variant.id,round);
+    const game=createLiveMatch(variant.id,round);
     for(const a of game.actors)Object.assign(a,{hp:0,respawnAt:0});
     tick(game,dt);
     const arrivals=game.events.filter(e=>e.type==='respawn');
@@ -83,7 +84,7 @@ test('either side can preselect, switch and reuse all four respawn points withou
   for(const variant of VARIANTS)for(const round of [1,2]){
     assert.equal(createMatch(variant.id,round,4).player.spawnChoice,0);
     for(let initial=0;initial<4;initial++){
-      const game=createMatch(variant.id,round,initial),p=game.player;
+      const game=createLiveMatch(variant.id,round,initial),p=game.player;
       game.actors=[p];
       const options=game.spawnOptions[p.team],next=(initial+1)%4;
       assert.equal(p.spawnChoice,initial);
@@ -109,7 +110,7 @@ test('either side can preselect, switch and reuse all four respawn points withou
 
 test('a lone NPC on either team picks the shortest open route to the last objective',()=>{
   for(const variant of VARIANTS)for(const round of [1,2])for(const completed of ['A','B']){
-    const game=createMatch(variant.id,round);
+    const game=createLiveMatch(variant.id,round);
     const bot=game.actors.find(a=>a.team!==game.player.team);
     game.actors=[game.player,bot];
     game.player.hp=0;
@@ -444,6 +445,170 @@ for(const item of ['decoy','trip']){
   });
 }
 
+test('each team can deploy four of each defense, and a rejected fifth costs nothing',()=>{
+  const game=createLiveMatch('server',2);
+  const guards=game.actors.filter(a=>a.team==='hostile');
+  const attacker=game.actors.find(a=>a.team==='unit');
+  for(const key of ['decoy','trip','wedge']){
+    game.time+=1; // Clear the previous placement cooldown for all team members.
+    for(const [i,actor] of [...guards,attacker].entries()){
+      game.player=actor;
+      game.actors=[actor];
+      const door=DOORWAYS[i];
+      Object.assign(actor,key==='wedge'?{x:door.x+1.85,y:door.y,z:door.z}:{x:0,y:0,z:24,yaw:0});
+      actor.kit[key]=1;
+      assert.equal(equip(game,key),i!==4);
+      assert.equal(actor.kit[key],i===4?1:0);
+      if(i===4)assert.match(game.events.at(-1).label,/已达上限.*4/);
+    }
+    const placed=key==='wedge'?game.wedges:game.devices.filter(d=>d.key===key);
+    assert.equal(placed.filter(d=>d.owner.team==='hostile').length,4);
+    assert.equal(placed.filter(d=>d.owner.team==='unit').length,1);
+  }
+});
+
+test('a trap placed mid-round lasts exactly 90 seconds and expires silently',()=>{
+  for(const key of ['decoy','trip']){
+    const {game,attacker}=fixture();
+    game.actors=[attacker];
+    advance(game,10);
+    assert.ok(equip(game,key));
+    advance(game,90-dt);
+    assert.equal(game.devices.length,1);
+    tick(game,dt);
+    assert.equal(game.devices.length,0);
+    assert.ok(!game.events.some(e=>e.type==='blast'));
+  }
+});
+
+// The defending player places a real device. Then exercise the attacking
+// player's normal fire controls, including the weapon's aim and spread.
+function shootingLane(key='decoy'){
+  const {game,attacker,opponent}=fixture();
+  game.player=opponent;
+  Object.assign(opponent,{x:0,y:0,z:20,yaw:0});
+  opponent.kit[key]=1;
+  assert.ok(equip(game,key));
+  const device=game.devices[0];
+  game.player=attacker;
+  game.actors=[attacker];
+  game.time=1;
+  attacker.pitch=Math.atan2(.13-1.64,attacker.z-device.z);
+  return {game,attacker,opponent,device};
+}
+
+test('each gun clears either hostile trap with one hit, without a blast or damage credit',()=>{
+  for(const key of ['trip','decoy'])for(const weapon of [0,1,2]){
+    const {game,attacker,device}=shootingLane(key);
+    attacker.weapon=weapon;
+    const magazine=attacker.ammo[weapon],before=magazine.rounds;
+    tick(game,dt,{fire:true,aim:true});
+    assert.equal(magazine.rounds,before-1);
+    assert.equal(game.devices.length,0);
+    const [event]=game.events.filter(e=>e.type==='trapBroken');
+    assert.equal(event.actor,attacker);
+    assert.equal(event.key,key);
+    assert.equal(event.z,device.z);
+    const shot=game.events.find(e=>e.type==='shot');
+    assert.equal(shot.hit,false);
+    assert.equal(shot.surface,null);
+    assert.equal(shot.normal,null);
+    assert.ok(Math.abs(shot.to[2]-device.z)<.18);
+    assert.equal(attacker.damageDealt,0);
+    Object.assign(attacker,{x:device.x,y:device.y,z:device.z});
+    advance(game,2);
+    assert.ok(!game.events.some(e=>e.type==='blast'||e.type==='decoy'));
+    assert.equal(attacker.hp,100);
+  }
+});
+
+test('shooting a wire, a friendly trap or a thrown item does not clear it',()=>{
+  for(const scenario of ['wire','friendly','grenade','smoke','defender']){
+    const {game,attacker,device}=shootingLane('trip');
+    if(scenario==='wire'){
+      attacker.x=device.x+1;
+      attacker.pitch=Math.atan2(.29-1.64,attacker.z-device.z);
+    }
+    if(scenario==='friendly')device.owner=attacker;
+    if(scenario==='defender')attacker.team='hostile';
+    if(scenario==='grenade'||scenario==='smoke')
+      Object.assign(device,{key:scenario,vx:0,vy:0,vz:0,y:.13});
+    tick(game,dt,{fire:true});
+    assert.ok(game.events.some(e=>e.type==='shot'));
+    assert.ok(game.devices.includes(device),scenario);
+    assert.ok(!game.events.some(e=>e.type==='trapBroken'));
+  }
+});
+
+test('clearing an unarmed trap immediately frees a deployment slot for its team',()=>{
+  const {game,attacker,opponent,device}=shootingLane();
+  game.time=0;
+  const placeAt=x=>{
+    game.player=opponent;
+    Object.assign(opponent,{x,equipAt:0});
+    opponent.kit.decoy=1;
+    const placed=equip(game,'decoy');
+    game.player=attacker;
+    return placed;
+  };
+  for(const x of [1,2,3])assert.ok(placeAt(x));
+  assert.equal(placeAt(4),false);
+  tick(game,dt,{fire:true});
+  assert.ok(game.time<device.armAt);
+  assert.equal(game.devices.length,3);
+  assert.ok(!game.devices.includes(device));
+  assert.ok(placeAt(4));
+  assert.equal(game.devices.length,4);
+});
+
+test('a shot stops at the first solid, enemy or device and only breaks glass in front',()=>{
+  for(const scenario of ['wall','guard','devices','glass']){
+    const {game,attacker,opponent,device}=shootingLane();
+    if(scenario==='wall'||scenario==='glass'){
+      for(const z of [21.5,device.z-.3]){
+        const obstacle={kind:scenario,x:0,y:0,z,w:2,h:2,d:.05};
+        game.rays.push(obstacle);game.solids.push(obstacle);
+      }
+    }else if(scenario==='guard'){
+      opponent.z=attacker.z-1.4;
+      game.actors.push(opponent);
+    }else{
+      game.devices.unshift({...device,z:device.z-.27,serial:game.nextObject++});
+    }
+    tick(game,dt,{fire:true});
+    const clear=scenario==='devices'||scenario==='glass';
+    assert.equal(game.devices.includes(device),!clear,scenario);
+    assert.equal(game.events.filter(e=>e.type==='trapBroken').length,clear?1:0);
+    assert.equal(game.brokenGlass.size,scenario==='glass'?1:0);
+    if(scenario==='glass')assert.equal([...game.brokenGlass][0].z,21.5);
+    if(scenario==='devices')assert.equal(game.devices.length,1);
+    if(scenario==='guard')assert.ok(opponent.hp<100);
+  }
+});
+
+test('an attacker needs sight and reaction time to clear a trap, and prioritizes contact',()=>{
+  for(const scenario of ['visible','smoke','behind','enemy','lost sight']){
+    const {game,attacker,opponent,device}=shootingLane('trip');
+    const bot=createLiveMatch('server').actors[1];
+    game.actors=[attacker,bot];
+    Object.assign(bot,{x:attacker.x,y:0,z:attacker.z,yaw:scenario==='behind'?Math.PI:0,thinkAt:0});
+    attacker.x=4;
+    const smoke=()=>game.smokes.push({x:device.x,y:0,z:device.z,born:0,until:10,radius:3});
+    if(scenario==='smoke')smoke();
+    if(scenario==='enemy')game.actors.push(opponent);
+    tick(game,dt);
+    assert.equal(bot.trapTarget,scenario==='visible'||scenario==='lost sight'?device:null,scenario);
+    if(scenario==='enemy')assert.equal(bot.target,opponent);
+    if(scenario==='behind')continue;
+    advance(game,.25);
+    assert.ok(!game.events.some(e=>e.type==='shot'));
+    if(scenario==='lost sight')smoke();
+    advance(game,.12);
+    assert.equal(game.events.some(e=>e.type==='trapBroken'&&e.actor===bot),scenario==='visible',scenario);
+    if(scenario==='visible')assert.equal(bot.ammo[0].rounds,WEAPONS[0].capacity-1);
+  }
+});
+
 test('a grenade has a fuse and detonates once',()=>{
   const {game}=fixture();
   assert.ok(equip(game,'grenade'));
@@ -509,15 +674,19 @@ test('a doorway brace is a temporary collision and can be broken by gunfire',()=
   attacker.kit.wedge=1;
   assert.ok(equip(game,'wedge'));
   assert.deepEqual(routeBetween(game,attacker,farSide),alternate);
-  advance(game,14.1);
+  advance(game,90-dt);
+  assert.equal(game.wedges.length,1);
+  tick(game,dt);
   assert.equal(game.wedges.length,0);
   assert.equal(game.nav.fields.size,0);
   assert.deepEqual(routeBetween(game,attacker,farSide),open);
 });
 
 test('an autonomous teammate takes another doorway around an active brace',()=>{
-  const game=createMatch();
-  const p=game.player,ally=game.actors[2],door=DOORWAYS[0],goal=game.sites[0];
+  const game=createLiveMatch();
+  const p=game.player,door=DOORWAYS[0],goal=game.sites[0];
+  const ally=game.actors.find(a=>a!==p&&a.team===p.team&&a.siteCall===goal.call&&a.y===goal.y);
+  assert.ok(ally);
   game.actors=[p,ally];
   Object.assign(p,{x:door.x+1.85,y:door.y,z:door.z,yaw:-Math.PI/2});
   Object.assign(ally,{x:door.x-2.3,y:door.y,z:door.z+.15});

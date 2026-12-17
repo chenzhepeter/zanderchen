@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMatch, distance, tick } from '../match.js';
+import { PREP_TIME, distance, tick } from '../match.js';
+import { createLiveMatch, createOpeningMatch, verifyUnopposedAttack } from './match-fixture.mjs';
 import { DEFUSE_TIME, ROUND_TIME, VARIANTS } from '../tower.js';
 
 const dt=1/60;
@@ -13,8 +14,9 @@ function place(a,{x,y,z}){
 
 test('an idle living player can leave both objectives to autonomous teammates in every layout',()=>{
   for(const {id} of VARIANTS){
-    const game=createMatch(id),start={...game.player};
+    const game=createOpeningMatch(id),start={...game.player};
     game.actors=game.actors.filter(a=>a.team==='unit');
+    advance(game,PREP_TIME);
     tick(game,dt);
     assert.equal(new Set(game.sites.map(s=>s.runner)).size,2);
     assert.ok(game.sites.every(s=>s.runner>0&&s.defuser===null&&s.hold===0));
@@ -26,8 +28,12 @@ test('an idle living player can leave both objectives to autonomous teammates in
   }
 });
 
+test('exhibition and archive teams can flank through both levels of the atrium',()=>{
+  verifyUnopposedAttack('archive',45);
+});
+
 test('an interrupted hold can pass to another teammate without sharing progress',()=>{
-  const game=createMatch(),[p,a,b]=game.actors,site=game.sites[0];
+  const game=createLiveMatch(),[p,a,b]=game.actors,site=game.sites[0];
   game.actors=[p,a,b];
   place(b,site);
   advance(game,1);
@@ -44,7 +50,7 @@ test('an interrupted hold can pass to another teammate without sharing progress'
 });
 
 test('recent contact delays a new attempt but not the final seconds or an active hold',()=>{
-  const game=createMatch(),a=game.actors[2],site=game.sites[0];
+  const game=createLiveMatch(),a=game.actors[2],site=game.sites[0];
   game.actors=[game.player,a];
   place(a,site);
   a.contact={...site,id:5,until:2};
@@ -66,10 +72,12 @@ test('recent contact delays a new attempt but not the final seconds or an active
 });
 
 test('both sides send a helper, preserve the other assignment and rotate after completion',()=>{
-  const game=createMatch(),p=game.player,[a,b]=game.sites;
+  const game=createLiveMatch(),p=game.player,[a,b]=game.sites;
   // Isolate coordination from fights. Four NPCs per team initially split 2:2.
   game.actors=game.actors.filter(bot=>bot===p||bot.slot>0);
-  for(const bot of game.actors.slice(1))Object.assign(bot,{thinkAt:Infinity,checkKitAt:Infinity});
+  for(const bot of game.actors.slice(1)){
+    Object.assign(bot,{thinkAt:Infinity,checkKitAt:Infinity,siteCall:game.sites[bot.slot%2].call});
+  }
   const assigned=(team,site)=>game.actors.slice(1).filter(bot=>bot.team===team&&bot.siteCall===site.call);
   tick(game,dt);
   const runner=b.runner,responder=b.responder;
@@ -89,8 +97,30 @@ test('both sides send a helper, preserve the other assignment and rotate after c
   assert.ok(game.actors.slice(1).every(bot=>bot.siteCall===b.call));
 });
 
+test('a vacancy cannot pull the closest responder away from an active defuse',()=>{
+  const game=createLiveMatch('server'),[a,b]=game.sites;
+  const [near,far]=game.actors.filter(bot=>bot.team==='hostile');
+  game.actors=[game.player,near,far];
+  place(game.player,a);
+  // The west guard also has the shortest route to the empty second site.
+  place(near,{x:18,y:0,z:-25.5});
+  place(far,{x:24,y:0,z:-30});
+  for(const bot of [near,far])Object.assign(bot,{siteCall:'A',thinkAt:Infinity});
+  Object.assign(a,{defuser:game.player.id,hold:1});
+  tick(game,dt,{interact:true});
+  assert.equal(a.responder,near.id);
+  assert.equal(b.responder,far.id);
+  assert.ok(near.sprinting);
+  assert.ok(distance(near,a)<3);
+  // The same guard slows down when the defuser is in view.
+  near.thinkAt=0;
+  tick(game,dt,{interact:true});
+  assert.equal(near.target,game.player);
+  assert.equal(near.sprinting,false);
+});
+
 test('an empty site takes precedence over reinforcing a busy site, including after losses',()=>{
-  const game=createMatch(),p=game.player,[a,b]=game.sites;
+  const game=createLiveMatch(),p=game.player,[a,b]=game.sites;
   game.actors=game.actors.filter(bot=>bot===p||bot.team==='hostile');
   for(const bot of game.actors.slice(1))Object.assign(bot,{thinkAt:Infinity,checkKitAt:Infinity});
   place(p,a);
@@ -106,7 +136,7 @@ test('an empty site takes precedence over reinforcing a busy site, including aft
 });
 
 function reinforcement(variant,round){
-  const game=createMatch(variant,round);
+  const game=createLiveMatch(variant,round);
   const [bot,...others]=game.actors.filter(a=>a.team!==game.player.team);
   game.actors=[game.player,bot];
   game.player.hp=0;

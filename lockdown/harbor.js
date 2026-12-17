@@ -14,7 +14,7 @@ function randomSource(seed){
 
 // Bake seven octaves of wrapped value noise once. The sky samples the red
 // channel; green and blue store slope perturbations for the wind on the water.
-function weatherMap(){
+export function weatherMap(){
   const n=512,values=new Float32Array(n*n),bytes=new Uint8Array(n*n*4);
   const random=randomSource(285);
   for(let cells=4,amp=.42;cells<=256;cells*=2,amp*=.58){

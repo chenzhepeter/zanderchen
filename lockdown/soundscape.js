@@ -1,11 +1,13 @@
 import { BOUNDS, UPPER } from './tower.js';
 import * as port from './port.js';
+import * as cruise from './cruise.js';
 import { clamp, rayWorld } from './match.js';
 
 // Crossfade across the two office door lines instead of changing rooms at a
 // single coordinate. The city is most audible beside the outside facade.
 export function listenerZone(p,time,mapId=p.mapId){
   if(mapId==='port')return harborZone(p,time);
+  if(mapId==='cruise')return cruiseZone(p,time);
   const hall=clamp((15.5-Math.abs(p.x))/5,0,1);
   const edge=Math.min(p.x-BOUNDS.x1,BOUNDS.x2-p.x,p.z-BOUNDS.z1,BOUNDS.z2-p.z);
   const windows=clamp(1-edge/11,0,1);
@@ -26,6 +28,47 @@ const chillers=port.PROPS.filter(b=>b.kind==='reefer'&&b.y===0);
 const shed={x:-7,z:-20,w:24,d:12},cabin={x:18,z:14,w:10,d:8};
 const margin=(p,b)=>Math.min(b.w/2-Math.abs(p.x-b.x),b.d/2-Math.abs(p.z-b.z));
 const indoors=(p,b)=>clamp(.5+margin(p,b)/2,0,1);
+
+const stage=cruise.PROPS.find(b=>b.kind==='screen');
+const deckMargin=(p,r)=>Math.min(p.x-r.x1,r.x2-p.x,p.z-r.z1,r.z2-p.z);
+export function cruiseSurface(p){
+  if(cruise.stairsAt(p.x,p.z))return 'stairs';
+  if(p.y>=UPPER-.05&&deckMargin(p,cruise.BRIDGE)>=0)return 'metal';
+  if(p.y<=0&&cruise.inWater(p.x,p.z))return 'water';
+  return 'teak';
+}
+
+// Drive the wash, wind and early reflections from the ship's footprint.
+// The overhanging cocktail bar and the restaurant have overlapping plans.
+function cruiseZone(p,time){
+  const high=p.y>=UPPER*.5;
+  let inside=0,garden=0;
+  for(const r of cruise.ROOMS){
+    if((r.y>=UPPER)!==high)continue;
+    const blend=clamp(.5+deckMargin(p,r)/2,0,1);
+    inside=Math.max(inside,blend);
+    if(r===cruise.WINTER_GARDEN)garden=blend;
+  }
+  const covered=!high&&cruise.upperAt(p.x,p.z);
+  const exposure=1-Math.max(inside*.84,covered?.48:0);
+  const wake=clamp((-p.x-29)/24,0,1);
+  const side=clamp(1-(cruise.beam(p.x)-Math.abs(p.z))/18,0,1);
+  const ebb=.5+.5*Math.cos(time*1.71+.51*Math.sin(time*.62));
+  const gust=.5+.5*Math.sin(time*.46+Math.sin(time*.21));
+  const water=cruiseSurface(p)==='water';
+  const cos=Math.cos(p.yaw),sin=Math.sin(p.yaw);
+  const dx=stage.x-p.x,dz=stage.z-p.z,d=Math.hypot(dx,dz,p.y-stage.y);
+  return {
+    // The vaulted glass roof shifts reflections toward the brighter hall taps.
+    hall:.08+.32*inside+.12*garden,room:.07+.78*inside-.12*garden+(covered?.13:0),
+    air:(.012+.009*gust)*exposure,airCutoff:610+exposure*(1890+1150*gust),
+    sea:(.012+Math.max(wake,side)*(.025+.048*ebb)+(water?.023:0))*(1-.76*inside),
+    tone:405+750*ebb+(water?570:0),
+    pan:clamp((Math.sign(p.z)*side*sin-wake*cos)*.61,-.75,.75),
+    motor:wake*.009,motorPan:-.43*cos,
+    stage:clamp(1-d/22,0,1)*(1-.92*inside),stagePan:(dx*cos+dz*sin)/Math.max(1,d)*.74
+  };
+}
 
 export function portSurface(p){
   if(p.y>=UPPER-.05||port.stairsAt(p.x,p.z)||tunnels.some(b=>margin(p,b)>0))return 'metal';
@@ -157,6 +200,32 @@ export function hornSample(ctx){
     const t=i/rate,phase=2*Math.PI*(103*t+.17*Math.sin(t*3.2));
     const envelope=Math.min(1,t/.25)**2*Math.min(1,(2-t)/1.08)**2;
     pcm[i]=envelope*(.42*Math.sin(phase)+.25*Math.sin(phase*1.337)+.14*Math.sin(2*phase));
+  }
+  return buffer;
+}
+
+// Shared shallow-pool footstep, with a short slap and rising bubble tones.
+export function splashSample(ctx){
+  const rate=Math.min(ctx.sampleRate,24000),length=Math.ceil(.78*rate);
+  const buffer=ctx.createBuffer(1,length,rate),pcm=buffer.getChannelData(0);
+  let seed=9517,low=0,mid=0;
+  const random=()=>((seed=seed*16807%2147483647)/2147483647);
+  for(let i=0;i<length;i++){
+    const t=i/rate,n=random()*2-1;
+    mid+=(n-mid)*.53;low+=(mid-low)*.08;
+    const slap=low*2.1*Math.exp(-t*14);
+    const spray=(mid-low)*.69*(1+.19*Math.sin(t*87))*Math.exp(-t*6.8);
+    pcm[i]=.84*Math.tanh(slap+spray)*Math.min(1,t*580,(length-i)/(rate*.06));
+  }
+  for(let i=0;i<84;i++){
+    const t=random()**1.6,start=Math.floor((.024+t*.65)*rate);
+    const duration=Math.ceil((.013+random()*.04)*rate);
+    const f=Math.PI*2*(350+random()**2*2700)/rate;
+    const volume=(.018+random()*.099)*(1-t);
+    for(let j=0;j<duration;j++){
+      const u=j/duration;
+      pcm[start+j]+=volume*Math.sin(f*j*(1+.17*u))*Math.min(1,u*16)*(1-u)**2;
+    }
   }
   return buffer;
 }

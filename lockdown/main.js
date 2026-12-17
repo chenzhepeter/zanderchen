@@ -2,16 +2,18 @@ import { UPPER, DEFUSE_TIME } from './tower.js';
 import * as towerMap from './tower.js';
 import * as portMap from './port.js';
 import { buildPort } from './port-scene.js';
-import { nextLocation, scenePicker } from './rounds.js';
-import { RESPAWN_TIME, WEAPONS, alive, aimVector, clamp, createMatch, distance, equip, nearbyAmmoPack, nearbyMedkit, nearbySite, packGain, rayWorld, reload, selectSpawn, selectWeapon, sideForRound, tick } from './match.js';
-import { GADGETS, nearestDoor } from './equipment.js';
+import * as cruiseMap from './cruise.js';
+import { buildCruise } from './cruise-scene.js';
+import { roundSeries, scenePicker } from './rounds.js';
+import { OPENING_SPAWNS, PREP_TIME, RESPAWN_TIME, WEAPONS, alive, aimVector, clamp, createMatch, distance, equip, nearbyAmmoPack, nearbyMedkit, nearbySite, packGain, rayWorld, reload, selectSpawn, selectWeapon, tick } from './match.js';
+import { GADGETS, nearestDoor, preparationAllows } from './equipment.js';
 import { buildTower } from './scenery.js';
 import { skylight } from './skylight.js';
 import { combatVisuals, mistOpacity } from './presentation.js';
 import { nameplates } from './nameplates.js';
 import { play, score, startAudio, volume } from './audio.js';
 import { profiles, pixelDensity, resolutionControl, gpuTimer, performancePanel } from './graphics.js';
-import { defuseNotice, defuseProgress, displayMotion, firstPersonView, frameCounter, minimapLayer, primaryButton } from './view-state.js';
+import { defuseNotice, defuseProgress, defuseSeconds, displayMotion, firstPersonView, frameCounter, minimapLayer, primaryButton } from './view-state.js';
 
 const T=globalThis.THREE;
 const $=name=>document.getElementById(name);
@@ -39,27 +41,33 @@ let settings={...defaults};
 const locations={
   tower:{name:'中心大厦',map:towerMap,floors:['一楼','二楼'],areas:['大厅','连桥']},
   port:{name:'潮汐港',map:portMap,floors:['地面','上层'],areas:['堆场','栈桥']},
+  cruise:{name:'星澜号',map:cruiseMap,floors:['主甲板','上层'],areas:['泳池','廊桥']},
 };
 let locationId='tower';
-const preferences={tower:{unit:0,hostile:0},port:{unit:0,hostile:0}};
+const preferences=Object.fromEntries(Object.keys(locations).map(id=>[id,{unit:0,hostile:0}]));
 try {
   const saved=JSON.parse(localStorage.getItem(settingKey));
   if(Object.hasOwn(profiles,saved?.quality))settings.quality=saved.quality;
   if(saved?.adaptive===false)settings.adaptive=false;
   if(Number.isFinite(saved?.volume))settings.volume=clamp(saved.volume,0,100);
   if(Number.isFinite(saved?.sensitivity))settings.sensitivity=clamp(saved.sensitivity,35,165);
-  if(saved?.locationId==='port')locationId='port';
+  if(Object.hasOwn(locations,saved?.locationId))locationId=saved.locationId;
   for(const team of ['unit','hostile']){
     const portChoice=saved?.portSpawnPreference?.[team];
     if(Number.isInteger(portChoice)&&portChoice>=0&&portChoice<4)preferences.port[team]=portChoice;
+    const cruiseChoice=saved?.cruiseSpawnPreference?.[team];
+    if(Number.isInteger(cruiseChoice)&&cruiseChoice>=0&&cruiseChoice<4)preferences.cruise[team]=cruiseChoice;
     const index=saved?.spawnPreference?.[team];
     // The previous two-choice layout stored the original upstairs point as 1.
     if(Number.isInteger(index)&&index>=0&&index<4)
       preferences.tower[team]=index===1&&!saved.spawnLayout?2:index;
   }
 }catch{ /* Browser storage is optional. */ }
+// A shared map link opens its preview without changing saved spawn choices.
+const requestedScene=new URLSearchParams(location.search).get('scene');
+if(Object.hasOwn(locations,requestedScene))locationId=requestedScene;
 function saveSettings(){
-  try{localStorage.setItem(settingKey,JSON.stringify({...settings,locationId,spawnPreference:preferences.tower,portSpawnPreference:preferences.port,spawnLayout:2}));}catch{ /* Browser storage is optional. */ }
+  try{localStorage.setItem(settingKey,JSON.stringify({...settings,locationId,spawnPreference:preferences.tower,portSpawnPreference:preferences.port,cruiseSpawnPreference:preferences.cruise,spawnLayout:2}));}catch{ /* Browser storage is optional. */ }
 }
 
 const versions=$('versions');
@@ -90,13 +98,13 @@ if(renderer)boot();
 function boot(){
   let profile=profiles[settings.quality],gpu=gpuTimer(renderer);
   const camera=new T.PerspectiveCamera(69,1,.065,140);
-  // Only the active world is submitted. The two static sets are built on
+  // Only the active world is submitted. The static sets are built on
   // first visit and share the camera and all animated match objects.
   const worlds=new Map(),battle=new T.Group();
   function activate(id){
     if(!worlds.has(id)){
       const scene=new T.Scene();
-      const environment=id==='port'?buildPort(scene,renderer):buildTower(scene,renderer);
+      const environment=({tower:buildTower,port:buildPort,cruise:buildCruise})[id](scene,renderer);
       worlds.set(id,{scene,environment,sunlight:id==='tower'?skylight(scene):null});
     }
     const world=worlds.get(id);
@@ -138,7 +146,7 @@ function boot(){
   const motion=displayMotion(),qualityControl=resolutionControl();
   const performanceUI=performancePanel($('performance'));
   const options={camera,scoped:false,reduced,dynamicShadows:profile.dynamicShadows};
-  const hudNames=['timer','allies','hostiles','crosshair','hit-feedback','defuse','defuse-label','progress',
+  const hudNames=['timer','prep-hint','allies','hostiles','crosshair','hit-feedback','defuse','defuse-label','progress',
     'health','weapon','rounds','reserve','prompt','mouse-hint','spectate','messages','hurt'];
   const ui=Object.fromEntries(hudNames.map(name=>[name,$(name)]));
   const promptKey=ui.prompt.querySelector('kbd'), promptLabel=ui.prompt.querySelector('span');
@@ -152,14 +160,16 @@ function boot(){
   const siteStates=Array.from($('site-states').children);
   const markers=Array.from(document.querySelectorAll('.objective'),element=>({element,tag:element.querySelector('b'),label:element.querySelector('span')}));
   const p3=new T.Vector3(), ray=new T.Vector3(), facing=new T.Vector3();
-  const layouts={tower:0,port:0};
+  const series=roundSeries();
+  const sideButtons=$('side-picker').querySelectorAll('[data-side]');
   function newRound(){
-    const variant=locations[locationId].map.VARIANTS[layouts[locationId]];
-    return createMatch(variant.id,nextRound,preferences[locationId][sideForRound(nextRound)]);
+    const {layout,round,side}=series.plan(locationId);
+    const variant=locations[locationId].map.VARIANTS[layout];
+    return createMatch(variant.id,round,preferences[locationId][side],{playerSide:side});
   }
-  let nextRound=1,game=newRound(), mode='menu', observer=game.player, spectatorId=null;
-  const floorLabel=a=>game.mapId==='port'?locations.port.floors[levelOf(a)]:(levelOf(a)+1)+'F';
-  const entrySpawnButtons=createSpawnButtons($('entry-spawn-choices'));
+  let game=newRound(), mode='menu', observer=game.player, spectatorId=null;
+  const awaitingAttack=()=>game.prepRemaining>0&&game.player.team==='unit';
+  const floorLabel=a=>game.mapId==='tower'?(levelOf(a)+1)+'F':locations[game.mapId].floors[levelOf(a)];
   const spawnButtons=createSpawnButtons($('spawn-choices'));
   const primary=primaryButton(),view=firstPersonView(reduced),fps=frameCounter();
   const fpsLabel=$('fps');
@@ -249,8 +259,11 @@ function boot(){
     lock=false;
     if(document.pointerLockElement===canvas)document.exitPointerLock();
   }
-  function clear(){
+  function clear(keepDefuse=false){
+    // Keyup still runs in the pause menu. Preserve only a continuous hold.
+    const held=keepDefuse&&game.defuseIntent&&keys.has('KeyE');
     keys.clear();freeMouse=null;primary.reset();aim=false;jump=false;pickup=false;
+    if(held)keys.add('KeyE');
     names.hide();
   }
   function resetClock(){
@@ -284,10 +297,20 @@ function boot(){
   });
   function drawEntry(){
     highlight(locationId);
-    const team=game.player.team;
-    $('entry-objectives').textContent=game.sites.map(site=>floorLabel(site)+' '+site.call+' 点 '+site.name).join(' · ');
-    $('start-label').textContent='进入'+locations[locationId].name+' · 第 '+nextRound+' 局'+sideName[team];
-    drawSpawnChoices(entrySpawnButtons,team,preferences[locationId][team]);
+    const {round,side,layout,completed}=series.plan(locationId);
+    $('entry-layout').textContent='布局 '+(layout+1)+' / '+game.map.VARIANTS.length;
+    for(const site of game.sites)$('entry-'+site.call).textContent=floorLabel(site)+' '+site.call+' 点 · '+site.name;
+    $('side-label').textContent=round===1?'首局选边':'本局阵营 · 自动换边';
+    $('entry-progress').textContent=completed?'本布局已完成 '+sideName[completed]+' · 1 / 2':'本布局攻守进度 0 / 2';
+    for(const b of sideButtons){
+      b.setAttribute('aria-pressed',String(side===b.dataset.side));
+      b.disabled=round>1;
+    }
+    $('start-label').textContent='进入'+locations[locationId].name+' · 第 '+round+' 局'+sideName[side];
+    $('entry-starts').textContent=OPENING_SPAWNS[game.mapId][side].map(index=>{
+      const point=game.spawnOptions[side][index];
+      return floorLabel(point)+' '+point.name;
+    }).join(' · ');
   }
   function message(value,duration=2.7){
     ui.messages.textContent=value;messageUntil=game.time+duration;
@@ -302,11 +325,15 @@ function boot(){
     mapBounds=$('minimap').getBoundingClientRect();
     startAudio(settings.volume/100);lockAim();
     const attack=game.player.team==='unit';
+    ui['prep-hint'].firstElementChild.textContent=attack?'进攻待命':'防守准备';
+    ui['prep-hint'].lastElementChild.textContent=attack?'开战后可射击雷体排雷，打绊线无效':'用 5 / 6 / 7 布防，开战后最多维持 90 秒';
     $('round-role').textContent='第 '+game.round+' 局 · '+sideName[game.player.team];
     $('round-role').className=attack?'blue':'rust';
     for(const [i,site] of game.sites.entries())siteStates[i].firstElementChild.textContent=site.call+' · '+floorLabel(site);
     names.reset(game);
-    message(locations[game.mapId].name+(attack?' · 限时拆除 A、B 两处装置':' · 保护 A、B，至少守住一处'),4.4);
+    const layout=locations[game.mapId].name+' · 布局 '+(series.plan(game.mapId).layout+1);
+    $('panel-location').textContent=layout;
+    message(layout+(attack?' · 限时拆除 A、B 两处装置':' · 保护 A、B，至少守住一处'),4.4);
     drawHUD();drawMap();
   }
   function menu(){
@@ -317,10 +344,10 @@ function boot(){
     prepareRound();drawEntry();$('start').focus();
   }
   function panel(type){
-    mode=type;clear();releaseAim();volume(0);needsPaint=true;
+    mode=type;clear(type==='paused');releaseAim();volume(0);needsPaint=true;
     const ended=type!=='paused';
     $('respawn').hidden=true;
-    $('overlay').hidden=false;$('settings').hidden=ended;$('panel-next').hidden=!ended;
+    $('overlay').hidden=false;$('settings').hidden=ended;$('panel-next').hidden=true;
     $('result-clock').hidden=!ended;
     $('pause-controls').hidden=ended;
     if(type==='paused'){
@@ -330,16 +357,18 @@ function boot(){
       $('panel-detail').textContent='未锁定时，在画面内移动鼠标也可转向。点击画面可重新锁定鼠标。';
       $('panel-main').textContent='继续行动';
     }else{
-      nextRound=game.round+1;
-      locationId=nextLocation(game.mapId,game.round);
-      const nextSide=sideName[sideForRound(nextRound)];
+      locationId=series.finish(game);
+      const next=series.plan(locationId);
+      const changeMap=locationId!==game.mapId;
       $('hud').hidden=true;$('mist').style.opacity=0;ui.hurt.style.opacity=0;
       $('overlay').classList.add('result');
       $('panel-title').textContent=sideName[game.winner]+'方获胜';
       $('result-time').textContent=clockLabel(game.remaining);
       $('panel-detail').textContent='第 '+game.round+' 局 · 你是'+sideName[game.player.team]+'方。'+game.endReason+'。';
-      $('panel-main').textContent='下一局 · '+locations[locationId].name+' · '+nextSide;
-      $('panel-next').textContent='留在本图 · 更换点位';
+      const target=changeMap?locations[locationId].name:next.completed?'同布局换边':'更换布局';
+      $('panel-main').textContent='下一局 · '+target+' · '+sideName[next.side];
+      $('panel-next').hidden=!changeMap;
+      $('panel-next').textContent='留在本图 · 布局 1';
       drawSiteResults();
       $('result-scores').append(scoreboard);
       $('score-title').textContent='本局战绩';$('score-hint').hidden=true;
@@ -349,7 +378,7 @@ function boot(){
     $('panel-main').focus({preventScroll:ended});
   }
   function resume(){
-    mode='playing';clear();resetClock();$('overlay').hidden=true;startAudio(settings.volume/100);
+    mode='playing';clear(true);resetClock();$('overlay').hidden=true;startAudio(settings.volume/100);
     if(alive(game.player))lockAim();
     drawHUD();drawMap();
   }
@@ -400,12 +429,9 @@ function boot(){
     map.draw(game,observer,floor);
     if(!$('respawn').hidden)spawnMaps.forEach((layer,index)=>layer.draw(game,observer,index,true));
   }
-  function rememberSpawn(team,index){
-    preferences[game.mapId][team]=index;saveSettings();
-  }
   function pickSpawn(index){
     if(!selectSpawn(game,index))return;
-    rememberSpawn(game.player.team,index);
+    preferences[game.mapId][game.player.team]=index;saveSettings();
     drawRespawn();drawMap();
   }
   function createSpawnButtons(group){
@@ -419,16 +445,6 @@ function boot(){
       return b;
     });
   }
-  function drawSpawnChoices(buttons,team,choice){
-    const options=game.spawnOptions[team];
-    for(const [i,b] of buttons.entries()){
-      const option=options[i];
-      const label=locations[game.mapId].floors[levelOf(option)]+' · '+option.name;
-      if(b.lastElementChild.textContent!==label)b.lastElementChild.textContent=label;
-      const pressed=String(choice===i);
-      if(b.getAttribute('aria-pressed')!==pressed)b.setAttribute('aria-pressed',pressed);
-    }
-  }
   function drawRespawn(){
     const p=game.player;
     const waiting=mode==='playing'&&!alive(p);
@@ -437,7 +453,13 @@ function boot(){
     $('respawn-count').textContent=secondsLeft(p.respawnAt-game.time)+' 秒';
     ui.spectate.textContent=(observer===p?'等待小队重整':(observer===p.killer?'击倒者':'队友')+'视角 · '+observer.name+' / '+observer.profile.role)
       +(spectators().length>1?' · ← / → 切换':'');
-    drawSpawnChoices(spawnButtons,p.team,p.spawnChoice);
+    for(const [i,b] of spawnButtons.entries()){
+      const option=game.spawnOptions[p.team][i];
+      const label=locations[game.mapId].floors[levelOf(option)]+' · '+option.name;
+      if(b.lastElementChild.textContent!==label)b.lastElementChild.textContent=label;
+      const pressed=String(p.spawnChoice===i);
+      if(b.getAttribute('aria-pressed')!==pressed)b.setAttribute('aria-pressed',pressed);
+    }
   }
   function drawProfiles(){
     $('profiles').open=false;
@@ -468,6 +490,10 @@ function boot(){
   }
   function scoreStatus(a){
     if(!alive(a))return game.status==='playing'?'复活 '+secondsLeft(a.respawnAt-game.time)+' 秒':'阵亡';
+    if(game.prepRemaining>0&&a.team===game.player.team){
+      if(a.team==='unit')return '待命';
+      return a===game.player?'布防':a.siteCall+' · 布防';
+    }
     if(game.status!=='playing'||a===game.player||a.team!==game.player.team)return '存活';
     const site=game.sites.find(s=>s.call===a.siteCall&&!s.secured);
     if(!site)return '转场';
@@ -508,15 +534,17 @@ function boot(){
     }
   }
   function drawHUD(){
-    const p=game.player,isAlive=alive(p),remain=Math.ceil(game.remaining);
-    ui.timer.textContent=clockLabel(game.remaining);
-    ui.timer.classList.toggle('urgent',remain<=18);
+    const p=game.player,isAlive=alive(p),preparing=game.prepRemaining>0;
+    ui.timer.textContent=clockLabel(preparing?game.prepRemaining:game.remaining);
+    ui.timer.classList.toggle('preparing',preparing);
+    ui.timer.classList.toggle('urgent',!preparing&&game.remaining<=18);
+    ui['prep-hint'].hidden=!preparing;
     ui.allies.textContent=game.actors.filter(a=>a.team==='unit'&&alive(a)).length;
     ui.hostiles.textContent=game.actors.filter(a=>a.team==='hostile'&&alive(a)).length;
     for(const [i,site] of game.sites.entries()){
       const state=siteStates[i], threatened=p.team==='hostile'&&!site.secured&&site.hold>0;
       const status=site.secured?'已拆除':site.hold>0?(threatened?'敌方拆弹 ':'拆弹中 ')
-        +Math.max(0,DEFUSE_TIME-site.hold).toFixed(1)+'秒':'待拆除';
+        +defuseSeconds(site)+'秒':'待拆除';
       if(state.lastElementChild.textContent!==status)state.lastElementChild.textContent=status;
       state.classList.toggle('secured',site.secured);
       state.classList.toggle('urgent',threatened);
@@ -531,14 +559,14 @@ function boot(){
     const atAmmo=!atBomb&&!atKit&&nearbyAmmoPack(game);
     const gain=atAmmo?packGain(p):null;
     const atDoor=isAlive&&p.kit.wedge>0&&nearestDoor(game,p);
-    ui.prompt.hidden=(!atBomb&&!atKit&&!atAmmo&&!atDoor)||(atBomb?.defuser===p.id&&atBomb.hold>0);
+    ui.prompt.hidden=awaitingAttack()||(!atBomb&&!atKit&&!atAmmo&&!atDoor)||(atBomb?.defuser===p.id&&atBomb.hold>0);
     ui.prompt.classList.toggle('medical',Boolean(atKit));
     ui.prompt.classList.toggle('resupply',Boolean(atAmmo));
     promptMedical.hidden=!atKit;
     promptAmmo.hidden=!atAmmo;
     promptKey.hidden=Boolean(atAmmo&&!gain);
     promptKey.textContent=atBomb||atKit||atAmmo?'E':'7';
-    promptLabel.textContent=atBomb?atBomb.call+' 点 · '+(atBomb.hold>0?'长按接手，重新计时':'原地长按')+' '+DEFUSE_TIME+' 秒'
+    promptLabel.textContent=atBomb?atBomb.call+' 点 · '+(atBomb.hold>0?'长按接手，剩余 '+defuseSeconds(atBomb):'原地长按 '+DEFUSE_TIME)+' 秒'
       :atKit?(p.hp<100?'医疗包 · 恢复 '+Math.min(40,100-p.hp)+' 点生命':'医疗包 · 生命已满')
       :atAmmo?'弹药包 · '+(gain?supplyLabel(gain):'备弹和道具已满'):'加固门洞';
     ui['mouse-hint'].hidden=!isAlive||lock;
@@ -550,13 +578,13 @@ function boot(){
       ui.progress.value=progressSite.hold;
       const teammate=game.actors.find(a=>a.id===progressSite.defuser);
       ui['defuse-label'].textContent=progressSite.call+' 点 · '+(progressSite.defuser===p.id?'你正在拆弹':p.team==='unit'?teammate.name+' 拆弹中':'进攻方正在拆弹')
-        +' · '+Math.max(0,DEFUSE_TIME-progressSite.hold).toFixed(1)+' 秒';
+        +' · '+defuseSeconds(progressSite)+' 秒';
     }
     drawRespawn();
     for(const key of Object.keys(GADGETS)){
       const count=$(key);
       count.textContent=p.kit[key];
-      count.parentElement.classList.toggle('spent',!p.kit[key]);
+      count.parentElement.classList.toggle('spent',!p.kit[key]||!preparationAllows(game,p,key));
     }
     $('gadgets').hidden=!isAlive;
     ui.messages.hidden=messageUntil<=game.time;
@@ -592,18 +620,33 @@ function boot(){
   function events(){
     for(const e of game.events.splice(0)){
       combat.event(game,e);play(game,e,observer);
+      if(e.type==='roundLive'){
+        primary.reset();
+        message(game.player.team==='unit'?'开始进攻':'进攻方已出发',1.6);
+        hudAt=0;
+      }
       if(e.type==='step')world.environment.step?.(game,e);
+      if(e.type==='blast')world.environment.splash?.(game,e);
+      if(e.type==='shot'&&e.surface==='floor'&&world.environment.splash){
+        const [x,y,z]=e.to;
+        world.environment.splash(game,{type:'shot',x,y,z});
+      }
       if(e.type==='shot'&&e.actor===game.player&&e.hit){
         hitUntil=game.time+.14;hitTextUntil=game.time+.75;
         ui['hit-feedback'].textContent=regionName[e.region]+' · '+e.damage;
+      }
+      if(e.type==='trapBroken'&&e.actor===game.player){
+        hitUntil=game.time+.14;hitTextUntil=game.time+1.1;
+        ui['hit-feedback'].textContent='已排除'+GADGETS[e.key].name;
       }
       if(e.type==='hurt')shade=.68;
       if(e.type==='notice')message(e.label,1.9);
       if(e.type==='medkit')message('医疗包 · 恢复 '+e.amount+' 点生命',2);
       if(e.type==='ammoPack')message('已补充 · '+supplyLabel(e),2.5);
       if(e.type==='landing'&&alive(game.player))message('坠落受伤 · −'+e.impact+' 点生命',2);
+      if(e.type.startsWith('defuse')||e.type==='siteSecured')hudAt=-Infinity;
       if(e.type==='defuseStart'&&game.player.team==='hostile')message('警报 · '+floorLabel(e.site)+' '+e.site.call+' 点正在被拆除',2.4);
-      if(e.type==='defuseInterrupted'){
+      if(e.type==='defuseInterrupted'||e.type==='defuseHandoff'){
         const text=defuseNotice(game,e);
         if(text)message(text,1.8);
       }
@@ -633,9 +676,10 @@ function boot(){
     const forward=Number(keys.has('KeyW'))-Number(keys.has('KeyS'));
     const side=Number(keys.has('KeyD'))-Number(keys.has('KeyA'));
     const crouch=keys.has('ControlLeft')||keys.has('ControlRight');
-    const sprint=(keys.has('ShiftLeft')||keys.has('ShiftRight'))&&!crouch&&Boolean(forward||side);
+    const waiting=awaitingAttack();
+    const sprint=!waiting&&(keys.has('ShiftLeft')||keys.has('ShiftRight'))&&!crouch&&Boolean(forward||side);
     if(sprint)aim=false;
-    tick(game,dt,{
+    tick(game,dt,waiting?{aim}:{
       forward,side,slow:aim,sprint,crouch,jump,
       fire:primary.consume(),interact:keys.has('KeyE'),pickup,aim,
     });
@@ -677,7 +721,10 @@ function boot(){
     const display=motion.sample(game,observer,budget*60);
     if(menuMode){
       const drift=reduced?0:Math.sin(now*.00018);
-      if(game.mapId==='port'){
+      if(game.mapId==='cruise'){
+        camera.position.set(-35+drift,13,-8.5);
+        camera.lookAt(0,1.6,-11+drift);
+      }else if(game.mapId==='port'){
         camera.position.set(-26+drift*.85,9.1,-8);
         camera.lookAt(19,5.15,17+drift);
       }else{
@@ -726,10 +773,10 @@ function boot(){
     needsPaint=false;lastPaint=now;
   }
 
-  for(const [i,b] of entrySpawnButtons.entries())b.addEventListener('click',()=>{
-    const team=game.player.team;
-    rememberSpawn(team,i);
-    drawSpawnChoices(entrySpawnButtons,team,i);
+  for(const b of sideButtons)b.addEventListener('click',()=>{
+    if(mode!=='menu'||game.player.team===b.dataset.side)return;
+    series.chooseSide(b.dataset.side);
+    prepareRound();drawEntry();
   });
   $('start').addEventListener('click',begin);
   $('pause').addEventListener('click',()=>panel('paused'));
@@ -745,7 +792,6 @@ function boot(){
   $('panel-main').addEventListener('click',()=>mode==='paused'?resume():begin());
   $('panel-next').addEventListener('click',()=>{
     locationId=game.mapId;
-    layouts[locationId]=(layouts[locationId]+1)%game.map.VARIANTS.length;
     begin();
   });
   document.addEventListener('pointerlockerror',()=>{if(!lock)lockUnavailable=true;});
@@ -756,22 +802,21 @@ function boot(){
     lock=locked;freeMouse=null;if(locked)lockUnavailable=false;
     ui['mouse-hint'].hidden=mode!=='playing'||!alive(game.player)||lock;
   });
-  window.addEventListener('blur',()=>{if(mode==='playing')panel('paused');});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='playing')panel('paused');});
+  function loseFocus(){
+    keys.delete('KeyE'); // The browser may never deliver keyup outside this tab.
+    if(mode==='playing')panel('paused');
+  }
+  window.addEventListener('blur',loseFocus);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)loseFocus();});
   window.addEventListener('resize',resize);
   document.addEventListener('keydown',e=>{
     if(e.code==='Escape'&&mode==='playing'){panel('paused');return;}
-    if((mode==='menu'||mode==='playing'&&!alive(game.player))&&!versions.open
-        &&!e.metaKey&&!e.ctrlKey&&!e.altKey&&/^(Digit|Numpad)[1-4]$/.test(e.code)){
+    if(mode!=='playing'||e.metaKey)return;
+    if(!alive(game.player)&&!e.ctrlKey&&!e.altKey&&/^(Digit|Numpad)[1-4]$/.test(e.code)){
       e.preventDefault();
-      if(!e.repeat){
-        const i=Number(e.code.at(-1))-1;
-        if(mode==='menu')entrySpawnButtons[i].click();
-        else pickSpawn(i);
-      }
+      if(!e.repeat)pickSpawn(Number(e.code.at(-1))-1);
       return;
     }
-    if(mode!=='playing'||e.metaKey)return;
     if(e.code==='F3'){
       e.preventDefault();
       if(!e.repeat)toggleStatistics($('performance').hidden);
@@ -783,7 +828,9 @@ function boot(){
       if(!e.repeat){scoreboard.hidden=false;drawScores();}
       return;
     }
-    if(['Space','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault();
+    if(['Space','KeyE','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault();
+    // Held movement can start at the signal, but never queue an interaction.
+    if(e.code==='KeyE'&&(e.repeat||awaitingAttack()))return;
     keys.add(e.code);
     if(e.repeat)return;
     if(!alive(game.player)){
@@ -797,7 +844,10 @@ function boot(){
     if(e.code==='KeyF')levelMap();
     if(e.code==='KeyR')reload(game);
     if(weaponKeys.has(e.code))selectWeapon(game,weaponKeys.get(e.code));
-    else if(gadgetKeys.has(e.code))equip(game,gadgetKeys.get(e.code));
+    else if(gadgetKeys.has(e.code)){
+      const key=gadgetKeys.get(e.code);
+      if(preparationAllows(game,game.player,key))equip(game,key);
+    }
     events();drawHUD();
   });
   document.addEventListener('keyup',e=>{
@@ -808,7 +858,7 @@ function boot(){
     if(mode!=='playing'||!alive(game.player)||game.player.sprinting&&e.button===2)return;
     if(e.button===0){
       if(!lock&&!e.altKey&&!lockUnavailable){lockAim();return;}
-      primary.press();
+      if(!game.prepRemaining)primary.press();
     }
     if(e.button===2){
       e.preventDefault();
@@ -848,11 +898,12 @@ function boot(){
   $('statistics').addEventListener('change',()=>toggleStatistics($('statistics').checked));
   drawEntry();apply();$('start').disabled=false;
   ui.progress.max=DEFUSE_TIME;
-  $('support').textContent='进攻方 '+RESPAWN_TIME.unit+' 秒复活，防守方 '+RESPAWN_TIME.hostile+' 秒复活。';
+  $('support').textContent='防守方开局有 '+PREP_TIME+' 秒布防。进攻方 '+RESPAWN_TIME.unit+' 秒复活，防守方 '+RESPAWN_TIME.hostile+' 秒复活。';
   requestAnimationFrame(frame);
 }
 
-function createMap(canvas,{BOUNDS,ROUTES,SOLIDS,SLABS}){
+function createMap(canvas,map){
+  const {BOUNDS,ROUTES,SOLIDS,SLABS}=map;
   const ctx=canvas.getContext('2d');
   const inset=12,scale=Math.min((canvas.width-2*inset)/(BOUNDS.x2-BOUNDS.x1),(canvas.height-2*inset)/(BOUNDS.z2-BOUNDS.z1));
   const x=v=>canvas.width*.5+(v-(BOUNDS.x1+BOUNDS.x2)*.5)*scale;
@@ -864,11 +915,24 @@ function createMap(canvas,{BOUNDS,ROUTES,SOLIDS,SLABS}){
     const b=c.getContext('2d');
     b.fillStyle='#0b171d';b.fillRect(0,0,c.width,c.height);
     b.fillStyle='#273942';
-    for(const r of level?SLABS:[BOUNDS])rect(b,(r.x1+r.x2)/2,(r.z1+r.z2)/2,r.x2-r.x1,r.z2-r.z1);
+    if(map===cruiseMap&&!level){
+      for(let u=-54;u<54;u+=.25){
+        const top=map.beam(u),bottom=map.deckEdge(u,1);
+        b.fillStyle='#3b4444';
+        b.fillRect(x(u),y(-top),scale*.25+.7,(top+bottom)*scale);
+        b.fillStyle='#197994';
+        for(let v=-10;v<=12;v+=.25)if(map.inWater(u,v))b.fillRect(x(u),y(v),scale*.25+.65,scale*.25+.65);
+      }
+      const {x1,x2,z1,z2}=map.WINTER_GARDEN;
+      b.fillStyle='#275e54';
+      rect(b,(x1+x2)/2,(z1+z2)/2,x2-x1,z2-z1);
+    }else for(const r of level?SLABS:[BOUNDS])rect(b,(r.x1+r.x2)/2,(r.z1+r.z2)/2,r.x2-r.x1,r.z2-r.z1);
     b.fillStyle='#61737a';
     const height=level*UPPER;
     for(const r of SOLIDS){
-      if(r.kind==='glass'||r.y>height+.5||r.y+r.h<=height+.33)continue;
+      if(r.kind==='glass'||r.kind==='skylight')continue;
+      const floor=map===cruiseMap?(level?map.upperHeight:map.groundHeight)(r.x,r.z):height;
+      if(r.y>floor+.5||r.y+r.h<=floor+.33)continue;
       if(level&&(r.kind==='container'||r.kind==='reefer'))continue;
       rect(b,r.x,r.z,Math.max(.49,r.w),Math.max(.49,r.d));
     }

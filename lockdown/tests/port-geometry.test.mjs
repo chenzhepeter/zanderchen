@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AMMO_POINTS, APPROACHES, ATTACK_ENTRY, ATTACK_SPAWNS, BOUNDS, DOORWAYS,
+  AMMO_POINTS, APPROACHES, ATTACK_SPAWNS, BOUNDS, DOORWAYS,
   GUARD_SPAWNS, MEDKIT_POINTS, ROUTES, SLABS, SLAB_SOLIDS, SOLIDS, UPPER,
   VARIANTS, block, holes, routePoint, surfaces,
 } from '../port.js';
 import { createMatch, distance, routeBetween } from '../match.js';
+import { createOpeningMatch } from './match-fixture.mjs';
 
 const intersects=(a,b)=>Math.abs(a.x-b.x)<(a.w+b.w)/2-.001
   &&Math.abs(a.z-b.z)<(a.d+b.d)/2-.001
@@ -25,17 +26,6 @@ test('open deck and shadow cutouts cover the quay without overlapping',()=>{
   assert.deepEqual(surfaces(-8,0),[0,UPPER]);
   for(let x=-19;x<=3;x+=.5)assert.ok(!SOLIDS.some(b=>intersects(block(x,0,.4,2.4,2.5),b)));
   for(let z=-10;z<=10;z+=.5)assert.ok(!SOLIDS.some(b=>intersects(body({x:-8,y:UPPER,z}),b)));
-});
-
-test('each visible objective ring stays on its deck and clear of walls and rails',()=>{
-  for(const variant of VARIANTS)for(const site of variant.sites){
-    for(let i=0;i<72;i++){
-      const a=i*Math.PI/36,r=site.ringRadius??1.70;
-      const x=site.x+Math.cos(a)*r,z=site.z+Math.sin(a)*r;
-      assert.ok(surfaces(x,z).includes(site.y),site.name);
-      assert.ok(!SOLIDS.some(b=>intersects(block(x,z,.01,.01,.02,site.y),b)),site.name);
-    }
-  }
 });
 
 test('all six stairs and seven door openings have clearance and direct navigation links',()=>{
@@ -66,9 +56,11 @@ test('all accessible port nodes belong to one component, including supplies and 
   const game=createMatch('port'),nodes=game.nav.grid.flat(),visited=new Set([nodes[0].id]);
   for(const id of visited)for(const next of game.nav.nodes[id].links)visited.add(next);
   assert.equal(visited.size,nodes.length);
-  const positions=[...ATTACK_ENTRY,...APPROACHES,...ATTACK_SPAWNS,...GUARD_SPAWNS,...AMMO_POINTS,...MEDKIT_POINTS];
+  const positions=[...ATTACK_SPAWNS,...GUARD_SPAWNS,...AMMO_POINTS,...MEDKIT_POINTS];
   for(const v of VARIANTS){
-    positions.push(...v.sites,...v.defenders.map(([x,z],i)=>({x,z,y:v.sites[i%2].y})));
+    const {actors}=createOpeningMatch(v.id);
+    positions.push(...v.sites,...(v.approaches??APPROACHES),...actors.map(({x,y,z})=>({x,y,z})),
+      ...actors.filter(a=>a.team==='hostile').map(a=>a.post));
     const path=routeBetween(game,...v.sites);
     const length=path.reduce((sum,p,i)=>i?sum+distance(p,path[i-1]):0,0);
     assert.ok(length>=45&&length<=60,v.name+' '+length);

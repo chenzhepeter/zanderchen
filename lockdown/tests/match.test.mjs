@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOUNDS, DEFUSE_TIME, ROUND_TIME, ROUTES, UPPER, VARIANTS, routePoint, surfaces } from '../tower.js';
-import { RESPAWN_TIME, WEAPONS, canDefuse, createMatch, distance, equip, reload, routeBetween, selectWeapon, sideForRound, tick } from '../match.js';
+import { RESPAWN_TIME, WEAPONS, canDefuse, PREP_TIME, createMatch, distance, equip, reload, routeBetween, selectWeapon, sideForRound, tick } from '../match.js';
+import { createLiveMatch, createOpeningMatch } from './match-fixture.mjs';
 
 const dt = 1 / 60;
 function elapsed(game, seconds, input) {
@@ -28,7 +29,7 @@ function walk(game,target) {
 for(const variant of VARIANTS){
   test(variant.name+' has two floors of objectives and six open stairs in both directions',()=>{
     for(const stairs of ROUTES){
-      const game=createMatch(variant.id);
+      const game=createLiveMatch(variant.id);
       assert.equal(game.actors.length,10);
       assert.equal(game.actors.filter(a=>a.team==='unit').length,5);
       assert.equal(game.actors.filter(a=>a.team==='hostile').length,5);
@@ -58,7 +59,7 @@ for(const variant of VARIANTS){
 
 test('defuse requires five continuous seconds, in range and on the correct floor',()=>{
   assert.equal(DEFUSE_TIME,5);
-  const game=createMatch();
+  const game=createLiveMatch();
   const [first,second]=game.sites;
   game.actors=[game.player];
   place(game.player,{...first,y:UPPER});
@@ -86,7 +87,7 @@ test('defuse requires five continuous seconds, in range and on the correct floor
 });
 
 test('a completed site keeps its owner through timeout and resets next round',()=>{
-  const game=createMatch('server');
+  const game=createLiveMatch('server');
   game.actors=[game.player];
   place(game.player,game.sites[0]);
   elapsed(game,DEFUSE_TIME,{interact:true});
@@ -99,22 +100,38 @@ test('a completed site keeps its owner through timeout and resets next round',()
   assert.deepEqual(game.sites.map(site=>site.securedBy),[0,null]);
 });
 
-test('a partial hold at the deadline leaves the site active and gives no credit',()=>{
-  const game=createMatch('archive');
+test('five seconds up to the deadline count, but even half a frame short is too late',()=>{
+  for(const late of [0,dt/2,dt]){
+    const game=createMatch('archive');
+    game.actors=[game.player];
+    elapsed(game,PREP_TIME);
+    place(game.player,game.sites[1]);
+    elapsed(game,DEFUSE_TIME,{interact:true});
+    place(game.player,game.sites[0]);
+    game.time=PREP_TIME+ROUND_TIME-DEFUSE_TIME+late;
+    elapsed(game,DEFUSE_TIME,{interact:true});
+    assert.equal(game.remaining,0);
+    assert.ok(Math.abs(game.time-PREP_TIME-ROUND_TIME)<1e-6);
+    assert.ok(Math.abs(game.sites[0].hold-(DEFUSE_TIME-late))<1e-6);
+    assert.equal(game.status,late?'lost':'won');
+    assert.equal(game.endReason,late?'倒计时归零，A 点仍存活':'两处装置均已拆除');
+    assert.deepEqual(game.sites.map(site=>site.securedBy),[late?null:0,0]);
+    assert.equal(game.events.filter(e=>e.type==='won'||e.type==='lost').length,1);
+  }
+});
+
+test('on timeout, a last-frame first defuse is credited and only the other site survives',()=>{
+  const game=createLiveMatch('archive');
   game.actors=[game.player];
-  place(game.player,game.sites[1]);
-  elapsed(game,DEFUSE_TIME,{interact:true});
   place(game.player,game.sites[0]);
   game.time=ROUND_TIME-DEFUSE_TIME;
   elapsed(game,DEFUSE_TIME,{interact:true});
-  assert.equal(game.status,'lost');
-  assert.ok(game.sites[0].hold>DEFUSE_TIME-.05);
-  assert.equal(game.endReason,'倒计时归零，A 点仍存活');
-  assert.deepEqual(game.sites.map(site=>site.securedBy),[null,0]);
+  assert.equal(game.endReason,'倒计时归零，B 点仍存活');
+  assert.deepEqual(game.sites.map(site=>site.securedBy),[0,null]);
 });
 
 test('standing still lets the player shoot and throw a grenade during one continuous defuse',()=>{
-  const game=createMatch();
+  const game=createLiveMatch();
   const p=game.player,site=game.sites[0];
   game.actors=[p];
   place(p,site);
@@ -132,7 +149,7 @@ test('standing still lets the player shoot and throw a grenade during one contin
 
 test('walking or jumping interrupts defuse even within the interaction radius',()=>{
   for(const motion of [{forward:1},{jump:true}]){
-    const game=createMatch();
+    const game=createLiveMatch();
     const p=game.player,site=game.sites[0];
     game.actors=[p];
     place(p,site);
@@ -146,17 +163,15 @@ test('walking or jumping interrupts defuse even within the interaction radius',(
   }
 });
 
-test('damage and leaving the device report why defuse progress was interrupted',()=>{
-  const game=createMatch();
+test('leaving the device still interrupts the hold after taking damage',()=>{
+  const game=createLiveMatch();
   const p=game.player,site=game.sites[0];
   game.actors=[p];
   place(p,site);
   elapsed(game,1,{interact:true});
   p.hitAt=game.time;
   tick(game,dt,{interact:true});
-  assert.equal(game.events.at(-1).reason,'受到攻击');
-  assert.equal(site.hold,0);
-  elapsed(game,.8,{interact:true});
+  assert.ok(site.hold>1);
   p.z+=3.1;
   tick(game,dt,{interact:true});
   assert.equal(game.events.at(-1).reason,'离开拆弹范围');
@@ -164,7 +179,7 @@ test('damage and leaving the device report why defuse progress was interrupted',
 });
 
 test('a stairwell fall hurts once, while normal jumps and stair descent are safe',()=>{
-  const game=createMatch();
+  const game=createLiveMatch();
   const p=game.player;
   game.actors=[p];
   tick(game,dt,{jump:true});
@@ -186,7 +201,7 @@ test('a stairwell fall hurts once, while normal jumps and stair descent are safe
 });
 
 test('room medkits are floor-specific, heal up to 40 and are consumed once',()=>{
-  const game=createMatch();
+  const game=createLiveMatch();
   const p=game.player, kit=game.medkits.find(k=>k.y===UPPER);
   game.actors=[p];
   Object.assign(p,{x:kit.x,y:0,z:kit.z,hp:19});
@@ -210,7 +225,7 @@ test('room medkits are floor-specific, heal up to 40 and are consumed once',()=>
 });
 
 test('six single-use ammo packs respect reserve caps, leave loaded rounds alone and reset each round',()=>{
-  const game=createMatch(),p=game.player;
+  const game=createLiveMatch(),p=game.player;
   game.actors=[p];
   for(const y of [0,UPPER])assert.equal(game.ammoPacks.filter(k=>k.y===y).length,3);
   for(const pack of game.ammoPacks){
@@ -236,7 +251,7 @@ test('six single-use ammo packs respect reserve caps, leave loaded rounds alone 
 });
 
 test('each missing consumable alone allows pickup with full reserves',()=>{
-  const game=createMatch('server',2),p=game.player;
+  const game=createLiveMatch('server',2),p=game.player;
   game.actors=[p];
   const full={...p.loadout},ammo=p.ammo.map(m=>({...m}));
   for(const key of ['grenade','smoke','decoy','trip','wedge']){
@@ -254,7 +269,7 @@ test('each missing consumable alone allows pickup with full reserves',()=>{
 });
 
 test('one pack replenishes reserves and one of each missing consumable, up to the loadout',()=>{
-  const game=createMatch(),p=game.player;
+  const game=createLiveMatch(),p=game.player;
   game.actors=[p];
   const full={...p.loadout},[first,second,third]=game.ammoPacks;
   p.ammo[0].reserve-=5;
@@ -282,7 +297,7 @@ test('one pack replenishes reserves and one of each missing consumable, up to th
 });
 
 test('ammo pickups require access on the same floor and never override a defuse',()=>{
-  const game=createMatch(),p=game.player;
+  const game=createLiveMatch(),p=game.player;
   game.actors=[p];p.ammo[0].reserve=0;p.kit.decoy=0;
   const pack=game.ammoPacks.find(k=>k.y===UPPER);
   place(p,{...pack,y:0});
@@ -304,11 +319,12 @@ test('eliminating the opposition still leaves the three-minute round timer activ
   const game=createMatch('archive');
   game.actors=[game.player];
   assert.equal(game.remaining,180);
-  game.time=150-dt;
+  elapsed(game,PREP_TIME);
+  game.time=PREP_TIME+150-dt;
   tick(game,dt);
   assert.equal(game.status,'playing');
   assert.equal(game.remaining,30);
-  game.time=ROUND_TIME-dt;
+  game.time=PREP_TIME+ROUND_TIME-dt;
   tick(game,dt);
   assert.equal(game.status,'lost');
   assert.equal(game.remaining,0);
@@ -316,7 +332,7 @@ test('eliminating the opposition still leaves the three-minute round timer activ
 });
 
 test('a teammate can complete the objective after the player falls',()=>{
-  const game=createMatch('meeting');
+  const game=createLiveMatch('archive');
   const teammates=game.actors.slice(1,3);
   game.actors=[game.player,...teammates];
   game.player.hp=0;
@@ -328,7 +344,7 @@ test('a teammate can complete the objective after the player falls',()=>{
 });
 
 test('a real five-second player respawn preserves a teammate’s uninterrupted hold',()=>{
-  const game=createMatch(),p=game.player,ally=game.actors[1],site=game.sites[0];
+  const game=createLiveMatch(),p=game.player,ally=game.actors[1],site=game.sites[0];
   game.actors=[p,ally];
   Object.assign(p,{hp:0,respawnAt:RESPAWN_TIME.unit});
   place(ally,site);
@@ -341,7 +357,7 @@ test('a real five-second player respawn preserves a teammate’s uninterrupted h
 
 test('a respawned player can take over with E or leave a teammate’s hold intact',()=>{
   for(const takeover of [false,true]){
-    const game=createMatch(),p=game.player,ally=game.actors[1],site=game.sites[0];
+    const game=createLiveMatch(),p=game.player,ally=game.actors[1],site=game.sites[0];
     game.actors=[p,ally];
     Object.assign(p,{hp:0,respawnAt:2});
     place(ally,site);
@@ -353,9 +369,10 @@ test('a respawned player can take over with E or leave a teammate’s hold intac
     tick(game,dt,{interact:takeover});
     assert.equal(site.defuser,takeover?p.id:ally.id);
     assert.equal(site.securedBy,null);
-    assert.equal(site.hold,takeover?dt:before+dt);
-    assert.equal(game.events.some(e=>e.type==='defuseInterrupted'&&e.actor===ally),takeover);
-    elapsed(game,DEFUSE_TIME,{interact:takeover});
+    assert.equal(site.hold,before+dt);
+    assert.ok(!game.events.some(e=>e.type==='defuseInterrupted'));
+    assert.equal(game.events.some(e=>e.type==='defuseHandoff'),takeover);
+    elapsed(game,DEFUSE_TIME-before-dt,{interact:takeover});
     assert.equal(site.securedBy,takeover?p.id:ally.id);
   }
 });
@@ -385,17 +402,18 @@ test('a player defending the bomb wins the countdown and cannot defuse it',()=>{
   game.actors=[game.player];
   place(game.player,game.sites[0]);
   assert.equal(canDefuse(game),false);
+  elapsed(game,PREP_TIME);
   elapsed(game,DEFUSE_TIME+.1,{interact:true});
   assert.ok(game.sites.every(site=>site.hold===0));
   assert.equal(game.status,'playing');
-  game.time=ROUND_TIME-dt;
+  game.time=PREP_TIME+ROUND_TIME-dt;
   tick(game,dt);
   assert.equal(game.status,'won');
   assert.equal(game.winner,'hostile');
 });
 
 test('AI attackers can complete a defuse when the player is on defense',()=>{
-  const game=createMatch('meeting',2);
+  const game=createLiveMatch('archive',2);
   const attackers=game.actors.filter(a=>a.team==='unit').slice(0,2);
   game.actors=[game.player,...attackers];
   for(const [i,a] of attackers.entries())place(a,game.sites[i]);
@@ -410,11 +428,11 @@ test('AI attackers can complete a defuse when the player is on defense',()=>{
 });
 
 test('a defending player records an attacking killer and follows the defending respawn timer',()=>{
-  const game=createMatch('server',2);
+  const game=createLiveMatch('server',2);
   const player=game.player, attacker=game.actors.find(a=>a.team==='unit');
   game.actors=[player,attacker];
   Object.assign(player,{x:0,y:0,z:24,hp:1});
-  Object.assign(attacker,{x:0,y:0,z:21.1,target:player,thinkAt:Infinity,readyAt:0});
+  Object.assign(attacker,{x:0,y:0,z:21.1,yaw:Math.PI,target:player,thinkAt:Infinity,readyAt:0});
   tick(game,dt);
   assert.equal(player.hp,0);
   assert.equal(player.killer,attacker);
@@ -428,8 +446,11 @@ test('a defending player records an attacking killer and follows the defending r
 });
 
 test('sprinting moves faster, makes louder footsteps, and respects crouching',()=>{
-  const walk=createMatch(),run=createMatch(),crouch=createMatch();
-  for(const game of [walk,run,crouch])game.actors=[game.player];
+  const walk=createLiveMatch(),run=createLiveMatch(),crouch=createLiveMatch();
+  for(const game of [walk,run,crouch]){
+    game.actors=[game.player];
+    Object.assign(game.player,{x:0,y:0,z:26,yaw:0});
+  }
   elapsed(walk,.64,{forward:1});
   elapsed(run,.64,{forward:1,sprint:true});
   elapsed(crouch,.64,{forward:1,sprint:true,crouch:true});
@@ -442,7 +463,8 @@ test('sprinting moves faster, makes louder footsteps, and respects crouching',()
 
 test('movement phase and footstep events follow grounded distance for player and both NPC sides',()=>{
   for(const id of [0,1,5]){
-    const game=createMatch(),p=game.player,a=game.actors[id];
+    const game=createLiveMatch(),p=game.player,a=game.actors[id];
+    Object.assign(p,{x:0,y:0,z:26,yaw:0});
     if(id){
       game.actors=[p,a];
       Object.assign(a,{x:p.x+2,y:0,z:p.z,thinkAt:Infinity,checkKitAt:Infinity,
@@ -464,7 +486,7 @@ test('movement phase and footstep events follow grounded distance for player and
 });
 
 test('distant NPCs keep animating without generating local footstep sounds',()=>{
-  const game=createMatch(),p=game.player,a=game.actors[1];
+  const game=createLiveMatch(),p=game.player,a=game.actors[1];
   game.actors=[p,a];
   place(p,game.sites[0]);
   elapsed(game,.8);
@@ -476,7 +498,7 @@ test('distant NPCs keep animating without generating local footstep sounds',()=>
 });
 
 test('both teams act across the tower while the player stays at spawn',()=>{
-  const game=createMatch('server');
+  const game=createOpeningMatch('server');
   const start={x:game.player.x,y:game.player.y,z:game.player.z};
   let visitedUpper=false;
   for(let i=0;i<25*60;i++){
@@ -490,11 +512,11 @@ test('both teams act across the tower while the player stays at spawn',()=>{
   assert.ok(game.player.x>=BOUNDS.x1&&game.player.x<=BOUNDS.x2);
 });
 
-test('each layout splits teammates between the two targets and both teams use cover',()=>{
+test('teammates clear both unattended targets on each tower layout and both teams use cover in combat',()=>{
   for(const variant of VARIANTS){
-    const approach=createMatch(variant.id),reached=new Set();
+    const approach=createOpeningMatch(variant.id),reached=new Set();
     approach.actors=approach.actors.filter(a=>a.team==='unit');
-    for(let i=0;i<45*30&&reached.size<2;i++){
+    for(let i=0;i<45*30&&approach.status==='playing';i++){
       tick(approach,1/30);
       for(const a of approach.actors.slice(1)){
         const site=approach.sites.find(s=>s.call===a.siteCall);
@@ -503,7 +525,9 @@ test('each layout splits teammates between the two targets and both teams use co
       approach.events.length=0;
     }
     assert.equal(reached.size,2,variant.name);
-    const game=createMatch(variant.id),cover=new Set();
+    assert.equal(approach.winner,'unit',variant.name);
+    assert.ok(approach.sites.every(site=>site.securedBy>0),variant.name);
+    const game=createOpeningMatch(variant.id),cover=new Set();
     for(let i=0;i<90*30;i++){
       tick(game,1/30);
       for(const a of game.actors.slice(1)){
@@ -516,7 +540,7 @@ test('each layout splits teammates between the two targets and both teams use co
 });
 
 test('changing weapons retains each magazine and reload uses reserve ammunition',()=>{
-  const game=createMatch();
+  const game=createLiveMatch();
   game.actors=[game.player];
   elapsed(game,.07,{fire:true});
   assert.equal(game.player.ammo[0].rounds,WEAPONS[0].capacity-1);

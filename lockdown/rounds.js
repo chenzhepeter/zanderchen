@@ -1,24 +1,46 @@
-// Switch locations after each odd round. A pair of consecutive rounds at
-// the same location lets both sides play it, even after a manual selection.
-export function nextLocation(id,round){
-  if(round%2===0)return id;
-  return id==='port'?'tower':'port';
+const rotation=['tower','port','cruise'];
+export function nextLocation(id){
+  return rotation[(rotation.indexOf(id)+1)%rotation.length];
 }
 
-// Mouse, touch, trackpad and keyboard share the same two-position carousel.
+// The side alternates globally, but each map keeps its own unfinished pair.
+// Returning to a map on the same side must not count as completing both.
+export function roundSeries(){
+  let round=1,side='unit';
+  const progress=Object.fromEntries(rotation.map(id=>[id,{layout:0,completed:null}]));
+  return {
+    plan(id){return {round,side,...progress[id]};},
+    chooseSide(team){
+      if(round===1&&(team==='unit'||team==='hostile'))side=team;
+    },
+    finish(game){
+      const {mapId,map}=game;
+      if(game.round!==round||!['won','lost'].includes(game.status))return mapId;
+      const state=progress[mapId];
+      const paired=state.completed!==null&&state.completed!==side;
+      state.completed=paired?null:side;
+      round++;
+      side=side==='unit'?'hostile':'unit';
+      if(!paired)return mapId;
+      state.layout=(state.layout+1)%map.VARIANTS.length;
+      return state.layout===0?nextLocation(mapId):mapId;
+    },
+  };
+}
+
+// Mouse, touch, trackpad and keyboard share the same carousel.
 // A trackpad's momentum must not move past the newly selected location.
 export function scenePicker(entry,onSelect){
   const page=entry.ownerDocument;
   const controls=entry.querySelector('#scene-picker');
   const tabs=Array.from(controls.querySelectorAll('[data-scene]'));
-  let current,drag,wheelX=0,lastWheel=0,didSlide=false,consume=false;
+  let current=0,drag,wheelX=0,lastWheel=0,didSlide=false,consume=false;
   function choose(direction){
-    const index=tabs.findIndex(b=>b.dataset.scene===current);
-    onSelect(tabs[(index+direction+tabs.length)%tabs.length].dataset.scene,direction);
+    onSelect(tabs[(current+direction+tabs.length)%tabs.length].dataset.scene,direction);
   }
   controls.querySelectorAll('[data-turn]').forEach(b=>b.addEventListener('click',()=>choose(+b.dataset.turn)));
   tabs.forEach((b,i)=>b.addEventListener('click',()=>{
-    if(current!==b.dataset.scene)onSelect(b.dataset.scene,i?1:-1);
+    if(current!==i)onSelect(b.dataset.scene,Math.sign(i-current));
   }));
   entry.addEventListener('pointerdown',e=>{
     if(!e.isPrimary||e.button!==0||e.target.closest('a,button:not(#scene-picker button)'))return;
@@ -57,7 +79,7 @@ export function scenePicker(entry,onSelect){
     if(!e.repeat)choose(e.code==='ArrowRight'?1:-1);
   });
   return id=>{
-    current=id;
+    current=tabs.findIndex(b=>b.dataset.scene===id);
     entry.dataset.location=id;
     for(const button of tabs)button.setAttribute('aria-pressed',String(button.dataset.scene===id));
   };

@@ -1,7 +1,8 @@
 import { profileFor } from './roster.js';
 import * as tower from './tower.js';
 import * as port from './port.js';
-import { GADGETS, nearestDoor, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
+import * as cruise from './cruise.js';
+import { GADGETS, nearestDoor, preparationAllows, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
 
 const { ROUND_TIME, DEFUSE_TIME, block } = tower;
 
@@ -10,9 +11,17 @@ export const WEAPONS = [
   { key:'1', name: '备用手枪', capacity: 12, stock: 36, interval: .225, reload: 1.21, body: 28, closeBody: 34, head: 84 },
   { key:'3', name: '精确狙击枪', capacity: 5, stock: 20, interval: 1.05, reload: 2.05, body: 108, head: 145 },
 ];
+export const PREP_TIME = 7;
 export const RESPAWN_TIME = {unit:5,hostile:8};
 export const SPAWN_DISTANCE = 14;
 export { SPAWN_DISTANCE as GUARD_SPAWN_DISTANCE };
+// Indices into the four regular respawn options. Both layouts on a map use
+// the same two starting areas per side, one on each level.
+export const OPENING_SPAWNS = {
+  tower:{unit:[0,2],hostile:[1,3]},
+  port:{unit:[0,3],hostile:[0,2]},
+  cruise:{unit:[0,3],hostile:[0,3]},
+};
 export const sideForRound = round=>round%2===0?'hostile':'unit';
 const FRONT_KITS = [
   {primary:0,grenade:2,smoke:1,decoy:0,trip:0,wedge:0},
@@ -30,8 +39,9 @@ const GUARD_KITS = [
 const RADIUS = .33;
 const ATTACK_RANGE = 26;
 const FINAL_PUSH = 14;
-const HIT_RECOVERY = .27;
-// A brief claim covers braking and hit recovery, without granting progress.
+// NPCs break off to react to incoming fire. A player's held E takes priority.
+const BOT_HIT_RECOVERY = .27;
+// A brief claim covers braking, without granting progress.
 const DEFUSE_GRACE = .30;
 const SPACING = 1.12;
 const DELTAS = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
@@ -83,6 +93,13 @@ export function rayWorld(game,o,d,limit,throughGlass=false,impact=null) {
     result=at;
     if(impact)impact.block=b;
   }
+  if(game.map?.rayDeck){
+    const at=game.map.rayDeck(o,d,result);
+    if(at<result){
+      if(impact)impact.block={kind:'floor'};
+      return at;
+    }
+  }
   return result;
 }
 
@@ -101,7 +118,7 @@ export function clearLine(game,o,end,{smoke=true,throughGlass=true}={}) {
     if(throughGlass&&b.kind==='glass')continue;
     if(rayBox(o,dir,b)<len-.09)return false;
   }
-  return true;
+  return !game.map?.rayDeck||game.map.rayDeck(o,dir,len)>=len-.09;
 }
 
 const visible=(game,a,b)=>clearLine(game,eye(a),[b.x,b.y+(b.crouch?1:1.44),b.z]);
@@ -116,8 +133,8 @@ function supported(game,x,z,y,step) {
 // Treat reachable tops as support, even when only the feet overlap them.
 function playerFloor(game,x,z,y,step){
   let floor=supported(game,x,z,y,step);
-  if(game.map!==port||y<=floor)return floor;
-  const rail=port.stairRailTop(x,z,RADIUS);
+  if(!game.map.stairRailTop||y<=floor)return floor;
+  const rail=game.map.stairRailTop(x,z,RADIUS);
   if(rail<=y+.035)floor=Math.max(floor,rail);
   for(const b of game.solids){
     const top=b.y+b.h;
@@ -129,7 +146,8 @@ function playerFloor(game,x,z,y,step){
 function blocked(game,x,y,z,r,h) {
   const {BOUNDS}=game.map;
   return !Number.isFinite(y) || x<BOUNDS.x1+r || x>BOUNDS.x2-r || z<BOUNDS.z1+r || z>BOUNDS.z2-r
-    || (game.map===port&&y+.035<port.stairRailTop(x,z,r)) || game.solids.some(b=>extent(b,x,y,z,r,h));
+    || game.map.outside?.(x,y,z,r)
+    || y+.035<game.map.stairRailTop?.(x,z,r) || game.solids.some(b=>extent(b,x,y,z,r,h));
 }
 
 function walkClear(game,from,to,r=.36) {
@@ -185,7 +203,7 @@ function terrainFor(map) {
   const initial=patchNavigation(open,open,glass,glass);
   const steps=map.ROUTES.flatMap(r=>Array.from({length:16},(_,i)=>{
     const depth=(r.z2-r.z1)/16;
-    return block((r.x1+r.x2)/2,r.z2-(i+.5)*depth,r.x2-r.x1,depth,map.UPPER*(i+1)/16,0,'step');
+    return block((r.x1+r.x2)/2,r.top===r.z2?r.z1+(i+.5)*depth:r.z2-(i+.5)*depth,r.x2-r.x1,depth,map.UPPER*(i+1)/16,0,'step');
   }));
   const terrain={open,initial,glass,floors:[...map.SLAB_SOLIDS,...steps]};
   terrainCache.set(map,terrain);
@@ -301,7 +319,7 @@ function pathStep(game,actor,goal) {
     if((avoid?.graph===game.nav&&avoid.node===n&&avoid.until>game.time)||cost[i]<0||cost[i]>cost[current.id]+1)continue;
     // Let the next bot use the other side of a dock lane if the shortest
     // routes tie. Keep this cheaper than taking a whole extra grid step.
-    const taken=game.mapId==='port'&&game.actors.some(b=>b!==actor&&b.team===actor.team&&alive(b)
+    const taken=game.map.APPROACHES&&game.actors.some(b=>b!==actor&&b.team===actor.team&&alive(b)
       &&(distance(b,n)<1||b.navStep?.graph===game.nav&&b.navStep.node===n));
     const rank=cost[i]+.23*distance(actor,n)+(taken?.42:0);
     if(rank<best&&walkClear(game,actor,n,RADIUS)){chosen=n;best=rank;}
@@ -322,60 +340,86 @@ const ammunition = ()=>WEAPONS.map(w=>({rounds:w.capacity,reserve:w.stock}));
 function person(mapId,id,team,slot,p,kit) {
   const profile=profileFor(team,slot,id===0);
   const loadout={...kit,primary:profile.primary??kit.primary};
-  const yaw=mapId==='port'?(team==='unit'?1:-1)*Math.PI/2:team==='unit'?0:Math.PI;
+  const yaw=mapId!=='tower'?(team==='unit'?1:-1)*Math.PI/2:team==='unit'?0:Math.PI;
   return { id,mapId,team,slot,name:profile.name,profile,...p,hp:100,yaw,pitch:0,crouch:false,
-    fallAt:Infinity,shootAt:0,next:0,hitAt:-10,thinkAt:id*.013,target:null,readyAt:Infinity,
-    stride:0,gaitPhase:0,approach:0,route:null,via:null,stayUntil:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
+    fallAt:Infinity,shootAt:0,next:0,hitAt:-10,thinkAt:id*.013,target:null,trapTarget:null,breach:null,readyAt:Infinity,
+    stride:0,gaitPhase:0,via:null,stayUntil:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
     loadout,kit:{...loadout},weapon:loadout.primary,ammo:ammunition(),
     reloadAt:0,equipAt:0,checkKitAt:3+id*.43,actionUntil:0,action:null,
     respawnAt:Infinity,shieldUntil:0,life:0,killCount:0,deathCount:0,damageDealt:0,
   };
 }
 
-export function createMatch(variantId='server',round=1,spawnChoice=0) {
-  const portVariant=port.VARIANTS.find(v=>v.id===variantId);
-  const map=portVariant?port:tower,mapId=portVariant?'port':'tower';
-  const {ATTACK_SPAWNS,GUARD_SPAWNS,UPPER,ROUTES,VARIANTS,SOLIDS,MEDKIT_POINTS,AMMO_POINTS,routePoint}=map;
-  const variant=portVariant||VARIANTS.find(v=>v.id===variantId)||VARIANTS[0];
-  const layout=VARIANTS.indexOf(variant);
+function openingSquad(game,team){
+  const pair=OPENING_SPAWNS[game.mapId][team];
+  const starts=[...pair,...pair,pair[random(game)<.5?0:1]];
+  for(let i=starts.length-1;i>0;i--){
+    const j=Math.floor(random(game)*(i+1));
+    [starts[i],starts[j]]=[starts[j],starts[i]];
+  }
+  // Two posts per floor. Only a third upstairs starter has to switch floors.
+  const jobs=[[0,2],[1,3]],occupied=[];
+  return starts.map(startIndex=>{
+    const anchor=game.spawnOptions[team][startIndex];
+    const openingSlot=jobs[pair.indexOf(startIndex)].shift()??4;
+    // Check both layouts so that the same seed starts at the same positions.
+    for(const [dx,dz] of [[0,0],...DELTAS]){
+      const p={x:anchor.x+dx*1.65,y:anchor.y,z:anchor.z+dz*1.65,startIndex,openingSlot};
+      if(occupied.some(q=>distance(p,q)<1.32))continue;
+      if(!game.map.surfaces(p.x,p.z).includes(p.y)||blocked(game,p.x,p.y,p.z,.38,1.7))continue;
+      if(game.map.VARIANTS.some(v=>v.sites.some(s=>distance(s,p)<SPAWN_DISTANCE)))continue;
+      if(!walkClear(game,anchor,p))continue;
+      occupied.push(p);
+      return p;
+    }
+    throw new Error('Insufficient starting space at '+anchor.name);
+  });
+}
+
+export function createMatch(variantId='server',round=1,spawnChoice=0,
+  {prepTime=PREP_TIME,playerSide=sideForRound(round),seed=Math.random()*4294967296}={}) {
+  const map=cruise.VARIANTS.some(v=>v.id===variantId)?cruise:port.VARIANTS.some(v=>v.id===variantId)?port:tower;
+  const mapId=map===cruise?'cruise':map===port?'port':'tower';
+  const {ATTACK_SPAWNS,GUARD_SPAWNS,VARIANTS,SOLIDS,MEDKIT_POINTS,AMMO_POINTS}=map;
+  const variant=VARIANTS.find(v=>v.id===variantId)||VARIANTS[0];
   const {initial,floors}=terrainFor(map);
-  const playerSide=sideForRound(round);
   const game={map,mapId,variant,round,solids:[...SOLIDS],rays:[...SOLIDS,...floors],nav:{...initial,fields:new Map()},
-    time:0,remaining:ROUND_TIME,status:'playing',endReason:'',winner:null,events:[],defuseIntent:null,
+    time:0,prepTime,prepRemaining:prepTime,remaining:ROUND_TIME,status:'playing',endReason:'',winner:null,events:[],defuseIntent:null,
     sites:variant.sites.map(site=>({...site,hold:0,defuser:null,runner:null,responder:null,secured:false,securedBy:null})),
     spawnOptions:{unit:ATTACK_SPAWNS,hostile:GUARD_SPAWNS},
-    coordinateAt:0,seed:913+layout*137,lastNoise:null,beepAt:0,actors:[],
+    coordinateAt:0,seed:seed>>>0,lastNoise:null,beepAt:0,actors:[],
     devices:[],smokes:[],wedges:[],brokenGlass:new Set(),nextObject:1,
     medkits:MEDKIT_POINTS.map((point,id)=>({...point,id,used:false})),
     ammoPacks:AMMO_POINTS.map((point,id)=>({...point,id,used:false}))};
   const playerLoadout={primary:0,grenade:2,smoke:2,decoy:1,trip:1,wedge:1};
-  const entry=ATTACK_SPAWNS[0];
-  const row=[[0,0],[-2.9,-3.2],[3.1,-3.4],[-7.4,.2],[7.3,.3]];
-  const starts=map.ATTACK_ENTRY??row.map(([dx,dz])=>({x:entry.x+dx,y:entry.y,z:entry.z+dz}));
-  const attackers=starts.map((spawn,slot)=>{
+  const approaches=variant.approaches??map.APPROACHES;
+  const attackers=openingSquad(game,'unit').map((spawn,slot)=>{
     const id=slot===0&&playerSide==='hostile'?5:slot;
     const actor=person(mapId,id,'unit',slot,spawn,id===0?playerLoadout:FRONT_KITS[(slot+3)%4]);
-    const site=game.sites[slot%2];
+    const site=game.sites[actor.openingSlot%2];
     actor.siteCall=site.call;
-    if(map.APPROACHES){
-      if(id!==0)actor.via=map.APPROACHES[slot];
-    }else if(site.y===UPPER){
-      const nearest=[...ROUTES].sort((a,b)=>distance(routePoint(a,true),site)-distance(routePoint(b,true),site));
-      actor.route=nearest[Math.floor(slot/2)];
-    }
+    const via=approaches?.[actor.openingSlot];
+    if(id!==0&&via&&sameFloor(actor,via))actor.via=via;
     return actor;
   });
-  const defenders=variant.defenders.map(([x,z],slot)=>{
+  const defenders=openingSquad(game,'hostile').map((spawn,slot)=>{
     const id=slot===0&&playerSide==='hostile'?0:slot+5;
-    const site=game.sites[slot%2];
-    const post=fixPoint(game,{x,y:site.y,z},site);
-    const actor=person(mapId,id,'hostile',slot,post,id===0?playerLoadout:GUARD_KITS[slot]);
-    actor.post=post;
+    const site=game.sites[spawn.openingSlot%2];
+    const [x,z]=variant.posts[spawn.openingSlot];
+    const actor=person(mapId,id,'hostile',slot,spawn,id===0?playerLoadout:GUARD_KITS[slot]);
+    actor.post=fixPoint(game,{x,y:site.y,z},site);
+    actor.watch=variant.watch?.[spawn.openingSlot];
     actor.siteCall=site.call;
     return actor;
   });
   game.actors=[...attackers,...defenders].sort((a,b)=>a.id-b.id);
+  for(const a of game.actors){
+    a.thinkAt+=prepTime;
+    a.checkKitAt+=prepTime;
+  }
   game.player=game.actors[0];
+  const objective=game.sites.find(site=>sameFloor(game.player,site))??game.sites[0];
+  game.player.yaw=Math.atan2(objective.x-game.player.x,game.player.z-objective.z);
   Object.assign(game.player,{recoil:0,vx:0,vz:0,vy:0,grounded:true,body:1.7,fallFrom:game.player.y,killer:null,sprinting:false,
     spawnChoice:Number.isInteger(spawnChoice)&&game.spawnOptions[playerSide][spawnChoice]?spawnChoice:0});
   return game;
@@ -383,6 +427,7 @@ export function createMatch(variantId='server',round=1,spawnChoice=0) {
 
 function move(game,a,dx,dz,dt) {
   const startX=a.x,startZ=a.z;
+  if(a.y<0&&game.map.inWater?.(a.x,a.z)){dx*=.85;dz*=.85;}
   const player=a===game.player,h=a.crouch?1.22:1.7;
   for(const [u,v] of [[dx,0],[0,dz]]) {
     if(!u&&!v)continue;
@@ -431,7 +476,7 @@ function finish(game,winner,reason) {
 }
 
 function damage(game,a,amt,source,region) {
-  if(!alive(a)||a.shieldUntil>game.time)return 0;
+  if(game.prepRemaining||!alive(a)||a.shieldUntil>game.time)return 0;
   const dealt=Math.min(a.hp,amt);
   a.hp-=dealt;a.hitAt=game.time;
   if(source&&source.team!==a.team)source.damageDealt+=dealt;
@@ -516,9 +561,11 @@ function reentry(game,a) {
       if(!node)continue;
       for(const route of routes){
         const cost=route.costs[node.id];
-        if(cost<0)continue;
+        // An entire room can now be closed by several temporary braces.
+        // Prefer reachable sites, but don't hold respawns until a door expires.
+        if(cost<0&&!game.wedges.length)continue;
         const stairs=sameFloor(point,route.site)?0:4;
-        const score=human?offset+stairs:traffic+offset*2+cost+route.priority+stairs;
+        const score=(cost<0?1000:0)+(human?offset+stairs:traffic+offset*2+cost+route.priority+stairs);
         if(score>=bestScore||!walkClear(game,anchor,point))continue;
         bestScore=score;best={x:point.x,y:point.y,z:point.z,index:i,site:route.site};
       }
@@ -535,14 +582,14 @@ function respawn(game,a) {
   Object.assign(a,{x:p.x,y:p.y,z:p.z,
     hp:100,life:a.life+1,yaw:Math.atan2(site.x-p.x,p.z-site.z),pitch:0,
     crouch:false,fallAt:Infinity,respawnAt:Infinity,shieldUntil:game.time+1.12,reloadAt:0,
-    next:game.time+.75,shootAt:0,hitAt:-10,thinkAt:game.time+.22,target:null,readyAt:Infinity,
-    stride:0,gaitPhase:0,approach:0,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
+    next:game.time+.75,shootAt:0,hitAt:-10,thinkAt:game.time+.22,target:null,trapTarget:null,breach:null,readyAt:Infinity,
+    stride:0,gaitPhase:0,sprinting:false,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
     weapon:a.loadout.primary,ammo:ammunition(),kit:{...a.loadout},
     equipAt:game.time+.7,checkKitAt:game.time+3+a.id*.24,action:null,actionUntil:0,
   });
   if(a===game.player)Object.assign(a,{vx:0,vz:0,vy:0,recoil:0,grounded:true,body:1.7,fallFrom:p.y,killer:null,sprinting:false});
   if(a!==game.player){
-    a.route=null;a.via=null;a.siteCall=site.call;a.stayUntil=0;
+    a.via=null;a.siteCall=site.call;a.stayUntil=0;
     game.coordinateAt=0;
   }
   game.events.push({type:'respawn',actor:a,index:p.index});
@@ -585,7 +632,7 @@ function throwRange(game,view){
 
 export function equip(game,key){
   const p=game.player;
-  if(!GADGETS[key])return false;
+  if(!GADGETS[key]||!preparationAllows(game,p,key))return false;
   if(alive(p)&&!p.kit[key]){game.events.push({type:'notice',label:GADGETS[key].name+'已用完'});return false;}
   const view=aimVector(p);
   const range=key==='grenade'||key==='smoke'?throwRange(game,view):0;
@@ -615,12 +662,17 @@ function loadMagazine(game,a){
 }
 
 function faceNormal(b,[x,y,z]) {
+  if(b.kind==='floor')return [0,1,0];
   const dx=x-b.x,dy=y-b.y-b.h/2,dz=z-b.z;
   const ex=Math.abs(Math.abs(dx)-b.w/2),ey=Math.abs(Math.abs(dy)-b.h/2),ez=Math.abs(Math.abs(dz)-b.d/2);
   if(ex<=ey&&ex<=ez)return [Math.sign(dx),0,0];
   if(ey<=ez)return [0,Math.sign(dy),0];
   return [0,0,Math.sign(dz)];
 }
+
+// The tripwire is a sensor. Only the housing and its top light stop bullets.
+const TRAP_CENTER=.13;
+const guardTrap=d=>d.owner.team==='hostile'&&(d.key==='decoy'||d.key==='trip');
 
 function shot(game,a,d,base,critical) {
   const from=eye(a),impact={};
@@ -636,6 +688,13 @@ function shot(game,a,d,base,critical) {
       n=at;target=b;region=box.region;
     }
   }
+  let trap=null;
+  if(a.team==='unit')for(const device of game.devices){
+    if(!guardTrap(device)||device.until<=game.time+1e-6)continue;
+    const at=rayBox(from,d,block(device.x,device.z,.44,.34,TRAP_CENTER*2,device.y));
+    if(at>=n)continue;
+    n=at;trap=device;target=null;region=null;
+  }
   const impacts=[];
   for(const pane of game.solids){
     if(pane.kind!=='glass')continue;
@@ -650,7 +709,10 @@ function shot(game,a,d,base,critical) {
     rebuild(game,impacts.map(hit=>hit.pane));
   }
   let dealt=0;
-  if(target){
+  if(trap){
+    game.devices.splice(game.devices.indexOf(trap),1);
+    game.events.push({type:'trapBroken',key:trap.key,actor:a,x:trap.x,y:trap.y+TRAP_CENTER,z:trap.z});
+  }else if(target){
     // Scale the NPC's own base by the same curve. Critical hits stay unchanged.
     const w=WEAPONS[a.weapon];
     const bonus=w.closeBody?(w.closeBody/w.body-1)*clamp((9-n)/4.5,0,1):0;
@@ -668,11 +730,12 @@ function shot(game,a,d,base,critical) {
   a.shootAt=game.time+.095;
   a.shieldUntil=0;
   game.lastNoise={x:a.x,y:a.y,z:a.z,team:a.team,until:game.time+2.35};
-  // Ground level has no slab in game.rays. Clip only the visual endpoint.
-  const ground=!target&&d[1]<0&&-from[1]/d[1]<n;
+  // Flat maps have no ground slab in game.rays. On the ship the real
+  // floor (including submerged sections) was already tested above.
+  const ground=!game.map.rayDeck&&!target&&!trap&&d[1]<0&&-from[1]/d[1]<n;
   if(ground)n=-from[1]/d[1];
   const to=from.map((v,i)=>v+d[i]*n);
-  const surface=target?null:ground?'floor':impact.block?.kind??null;
+  const surface=target||trap?null:ground?'floor':impact.block?.kind??null;
   const normal=ground?[0,1,0]:surface?faceNormal(impact.block,to):null;
   game.events.push({type:'shot',actor:a,weapon:a.weapon,from,to,surface,normal,
     hit:dealt>0,region,damage:dealt});
@@ -712,7 +775,7 @@ function updatePlayer(game,dt,input) {
     if(y<=floor && p.vy<=0){
       const impact=Math.round((p.fallFrom-floor-1.65)*15);
       p.y=floor;p.vy=0;p.grounded=true;
-      if(impact>0){
+      if(impact>0&&!game.prepRemaining){
         damage(game,p,impact);
         game.events.push({type:'landing',actor:p,impact});
         if(!alive(p))return;
@@ -724,7 +787,7 @@ function updatePlayer(game,dt,input) {
   loadMagazine(game,p);
   p.recoil=Math.max(0,p.recoil-dt*(game.time-p.shootAt>.12?6.3:2.2));
   if(p.grounded)advanceGait(game,p,dt,p.crouch||Boolean(input.slow&&!p.sprinting));
-  if(input.fire)playerFire(game,input.aim);
+  if(input.fire&&!game.prepRemaining)playerFire(game,input.aim);
 }
 
 function candidates(game,a) {
@@ -754,25 +817,17 @@ function coverPoint(game,a) {
 function botGoal(game,a,b) {
   if(a.team==='hostile') {
     if(b.hold>.2&&b.responder===a.id)return b;
-    if(b.call!==game.sites[a.slot%2].call||b.hold>.2)return coverPoint(game,a);
+    if(b.call!==game.sites[a.openingSlot%2].call||b.hold>.2)return coverPoint(game,a);
     if(b.responder!==a.id&&a.heard&&a.heard.until>game.time&&sameFloor(a.heard,b)&&distance(a.heard,b)<16)return a.heard;
     return a.post;
   }
   const lead=b.runner===a.id&&b.defuser===null;
   if(!lead&&a.heard?.decoy&&a.heard.until>game.time)return a.heard;
-  // Initial dock waypoints spread five teammates across both decks. They
-  // expire after the opening even if a doorway was blocked or a fight delayed them.
+  // The two squads start on separate floors. Optional same-level waypoints
+  // spread them across the approaches without forcing a detour up the stairs.
   if(a.via){
-    if(game.time<18&&distance(a,a.via)>1.4&&distance(a,b)>9)return a.via;
+    if(game.time-game.prepTime<18&&distance(a,a.via)>1.4&&distance(a,b)>9)return a.via;
     a.via=null;
-  }
-  const {UPPER,routePoint}=game.map;
-  if(a.y>=UPPER-.03)a.approach=2;
-  if(b.y===UPPER&&a.approach<2&&a.route){
-    const via=routePoint(a.route,a.approach===1);
-    if(distance(a,via)>1.4)return via;
-    a.approach++;
-    if(a.approach<2)return routePoint(a.route,true);
   }
   return lead?b:coverPoint(game,a);
 }
@@ -787,14 +842,55 @@ function botEquipment(game,a,target,range,task){
     if(!key)return;
     const dx=target.x-a.x,dz=target.z-a.z,r=Math.hypot(dx,dz);
     useEquipment(game,a,key,[dx/r,0,dz/r],equipmentWorld,r);
-  } else if(a.team==='hostile'&&!target&&distance(a,assignedSite(game,a))<11.8&&game.time>10&&random(game)<.52){
+  } else if(a.team==='hostile'&&!target&&distance(a,assignedSite(game,a))<11.8&&game.time-game.prepTime>10&&random(game)<.52){
     const key=a.kit.trip?'trip':a.kit.decoy?'decoy':a.kit.wedge&&nearestDoor(game,a)?'wedge':null;
     if(key)useEquipment(game,a,key,aimVector(a),equipmentWorld);
   }
 }
 
+function seesTrap(game,a,trap){
+  return clearLine(game,eye(a),[trap.x,trap.y+TRAP_CENTER,trap.z]);
+}
+
+function spotTrap(game,a){
+  // Only scan a short cone ahead, on the same floor, when not in a firefight.
+  let best=null,range=8;
+  for(const device of game.devices){
+    if(!guardTrap(device)||!sameFloor(a,device))continue;
+    const dx=device.x-a.x,dz=device.z-a.z,r=Math.hypot(dx,dz);
+    if(r>=range||dx*Math.sin(a.yaw)-dz*Math.cos(a.yaw)<.7*r||!seesTrap(game,a,device))continue;
+    best=device;range=r;
+  }
+  return best;
+}
+
+// Walk around closed doors whenever possible. If a room is sealed, choose
+// a door with a reachable firing position and a path to the site beyond it.
+function breachPlan(game,a,site){
+  const start=nearestNode(game,a),end=nearestNode(game,site);
+  if(!start||!end)return null;
+  const costs=field(game,end);
+  if(costs[start.id]>=0)return null;
+  let best=null,score=Infinity;
+  for(const door of game.wedges){
+    if(door.owner.team===a.team)continue;
+    const [left,right]=[-1.55,1.55].map(offset=>nearestNode(game,{
+      x:door.x+(door.w<door.d?offset:0),y:door.y,z:door.z+(door.w<door.d?0:offset),
+    }));
+    if(!left||!right)continue;
+    const [near,far]=costs[left.id]<0?[left,right]:[right,left];
+    if(costs[far.id]<0)continue;
+    const steps=field(game,near)[start.id];
+    if(steps<0||steps+costs[far.id]>=score)continue;
+    best={door,near};score=steps+costs[far.id];
+  }
+  return best;
+}
+
 function botFire(game,a,target,delta){
   if(game.time<a.next||game.time<a.readyAt||a.reloadAt)return;
+  const trap=target===a.trapTarget;
+  if(trap&&!seesTrap(game,a,target))return;
   let m=a.ammo[a.weapon];
   // Two permanent specialists share the existing slow cadence. Keep the
   // primary uncommon indoors, with separate thresholds to avoid switch loops.
@@ -806,11 +902,11 @@ function botFire(game,a,target,delta){
   }
   m=a.ammo[a.weapon];
   if(!m.rounds){reload(game,a);return;}
-  const from=eye(a), toward=[target.x-a.x,target.y+(target.crouch?.93:1.21)-from[1],target.z-a.z];
+  const from=eye(a), toward=[target.x-a.x,target.y+(trap?TRAP_CENTER:target.crouch?.93:1.21)-from[1],target.z-a.z];
   const len=Math.hypot(...toward),marksman=a.weapon===2,sidearm=a.weapon===1;
   if(len<.08)return;
   const enemy=a.team==='hostile';
-  const spread=(marksman?.044:enemy?.070:.080)*(delta>13?1.17:.77)*(a.crouch?.89:1+a.stride*.05);
+  const spread=(trap?.032:marksman?.044:enemy?.070:.080)*(delta>13?1.17:.77)*(a.crouch?.89:1+a.stride*.05);
   const adjusted=toward.map(v=>v/len+(random(game)-.5)*spread);
   const size=Math.hypot(...adjusted);
   const base=marksman?(enemy?60:64):sidearm?(enemy?12:14):enemy?19:21;
@@ -869,6 +965,12 @@ function updateBot(game,a,dt) {
     a.target=target;
     if(target)a.contact=intel(target,game.time+style.memory);
     if(target&&target!==previous)a.readyAt=game.time+(a.team==='unit'?.27:.30)+random(game)*.19;
+    const trap=!target&&!task&&a.team==='unit'?spotTrap(game,a):null;
+    if(trap&&trap!==a.trapTarget)a.readyAt=game.time+.3;
+    a.trapTarget=trap;
+    const breach=!target&&!task&&!trap&&a.team==='unit'&&game.wedges.length?breachPlan(game,a,assignedSite(game,a)):null;
+    if(breach&&breach.door!==a.breach?.door)a.readyAt=game.time+.3;
+    a.breach=breach;
     const heard=game.lastNoise;
     if(!target&&heard&&heard.team!==a.team&&(heard.decoy||((a.team==='hostile'||heard.sprint)&&a.id%2))
       &&heard.until>game.time&&distance(a,heard)<(heard.sprint?28:23))
@@ -879,24 +981,43 @@ function updateBot(game,a,dt) {
   const known=a.contact?.until>game.time?a.contact:partners.find(b=>b.target&&b.contact?.until>game.time)?.contact;
   const threat=known&&game.actors.some(b=>b.id===known.id&&alive(b))?known:null;
   const site=assignedSite(game,a);
-  const urgent=a.team==='hostile'?site.hold>.2&&site.responder===a.id
-    :site.runner===a.id&&site.defuser===null&&game.remaining<=FINAL_PUSH;
+  const responding=a.team==='hostile'&&site.hold>.2&&site.responder===a.id;
+  const urgent=responding||(a.team==='unit'&&site.runner===a.id&&site.defuser===null&&game.remaining<=FINAL_PUSH);
   if(!threat||task||urgent)a.plan=null;
   else if(!a.plan||a.plan.threat.id!==threat.id||a.plan.graph!==game.nav||game.time>a.plan.until||distance(threat,a.plan.threat)>3.8)
     a.plan=combatPlan(game,a,threat,partners);
-  const resting=a.plan?.cover&&(a.reloadAt>game.time||game.time-a.hitAt<style.recovery||(game.time+a.id*.53)%3.2<style.coverTime);
+  const resting=a.plan?.cover&&(a.reloadAt>game.time||game.time-a.hitAt<style.recovery||(game.time-game.prepTime+a.id*.53)%3.2<style.coverTime);
   const position=resting?a.plan.cover:a.plan?.peek;
-  const goal=task??position??botGoal(game,a,site);
+  const breach=!task&&!position&&a.breach&&game.wedges.includes(a.breach.door)?a.breach:null;
+  const door=breach&&distance(a,breach.near)<.85?breach.door:null;
+  const goal=task??position??breach?.near??botGoal(game,a,site);
   const atSite=task&&canDefuse(game,a,task), inPosition=position&&distance(a,position)<.62;
-  a.crouch=Boolean(atSite||resting&&inPosition||!task&&!position&&threat&&a.stride<1.3);
+  a.crouch=Boolean(atSite||resting&&inPosition||!responding&&!task&&!position&&threat&&a.stride<1.3);
   const delta=target?distance(a,target):Infinity;
   const fighting=!task&&target&&alive(target)&&visible(game,a,target);
   botEquipment(game,a,fighting?target:null,delta,task||resting);
+  const trap=!task&&!target&&!resting&&a.trapTarget&&game.devices.includes(a.trapTarget)?a.trapTarget:null;
   if(fighting&&!resting)botFire(game,a,target,delta);
+  else if(trap)botFire(game,a,trap,distance(a,trap));
+  else if(door&&!throughSmoke(game,eye(a),[door.x,door.y+1.21,door.z]))botFire(game,a,door,distance(a,door));
+  const next=walkBot(game,a,dt,goal,atSite,fighting&&position,responding);
+  const watch=site.hold===0&&a.post&&distance(a,a.post)<1.5&&a.watch;
+  const aim=fighting?target:trap??door??(inPosition&&threat?threat:next??(a.team==='hostile'?watch||site:null));
+  turnBot(a,dt,aim);
+  const pitch=trap?Math.atan2(trap.y+TRAP_CENTER-eye(a)[1],Math.hypot(trap.x-a.x,trap.z-a.z))
+    :fighting?Math.atan2(target.y-a.y,Math.max(delta,.5)):0;
+  a.pitch+=(pitch-a.pitch)*Math.min(1,dt*7);
+}
+
+function walkBot(game,a,dt,goal,atSite=false,peeking=false,responding=false){
   const next=pathStep(game,a,goal);
   let x=next.x-a.x,z=next.z-a.z;
   const k=Math.hypot(x,z);
   const moving=!atSite&&k>.17;
+  // Cover the approach from a shared spawn quickly. Slow down to hold an
+  // angle on contact, and only re-sprint for a distant post or a public alarm.
+  a.sprinting=moving&&a.team==='hostile'&&!a.crouch&&(
+    game.prepRemaining>0||(!a.target&&!a.plan&&distance(a,goal)>(responding?1.5:7)));
   if(moving){
     x/=k;z/=k;
     for(const buddy of game.actors){
@@ -907,7 +1028,8 @@ function updateBot(game,a,dt) {
         x+=(a.x-buddy.x)*push;z+=(a.z-buddy.z)*push;
       }
     }
-    const speed=(a.crouch?2.23:fighting&&position?3.12:a.team==='unit'?4.45:3.30)*style.pace;
+    const sprintSpeed=game.prepRemaining||responding?7:5.75;
+    const speed=(a.sprinting?sprintSpeed:a.crouch?2.23:peeking?3.12:a.team==='unit'?4.45:3.30)*a.profile.pace;
     const step=Math.min(k,speed*dt)/Math.max(1,Math.hypot(x,z));
     move(game,a,x*step,z*step,dt);
     advanceGait(game,a,dt,a.crouch);
@@ -920,15 +1042,17 @@ function updateBot(game,a,dt) {
   }else{
     a.stride=0;a.stalledFor=0;
   }
-  const aim=fighting?target:inPosition&&threat?threat:moving?next:a.team==='hostile'?site:null;
-  if(aim) {
-    const yaw=Math.atan2(aim.x-a.x,a.z-aim.z), diff=yaw-a.yaw;
-    a.yaw+=Math.atan2(Math.sin(diff),Math.cos(diff))*Math.min(1,dt*style.turn);
-  }
-  a.pitch+=((fighting?Math.atan2(target.y-a.y,Math.max(delta,.5)):0)-a.pitch)*Math.min(1,dt*7);
+  return moving?next:null;
+}
+
+function turnBot(a,dt,aim){
+  if(!aim)return;
+  const yaw=Math.atan2(aim.x-a.x,a.z-aim.z),diff=yaw-a.yaw;
+  a.yaw+=Math.atan2(Math.sin(diff),Math.cos(diff))*Math.min(1,dt*a.profile.turn);
 }
 
 export function canDefuse(game,a=game.player,site=null) {
+  if(game.prepRemaining)return false;
   if(!site)return Boolean(nearbySite(game,a));
   return !site.secured&&a.team==='unit'&&alive(a)&&sameFloor(a,site)&&distance(a,site)<2.05
     &&clearLine(game,eye(a),[site.x,site.y+.55,site.z],{smoke:false,throughGlass:false});
@@ -940,7 +1064,7 @@ export function nearbySite(game,a=game.player) {
 
 function nearbyPack(game,packs) {
   const p=game.player;
-  if(!alive(p))return null;
+  if(!alive(p)||game.prepRemaining&&p.team==='unit')return null;
   const from=eye(p);
   return packs.find(kit=>{
     if(kit.used||!sameFloor(p,kit)||distance(p,kit)>1.65)return false;
@@ -1001,7 +1125,7 @@ function closestBot(game,group,site,incumbent=null){
 
 function transfer(game,a,site){
   a.siteCall=site.call;a.stayUntil=game.time+8;
-  a.route=null;a.via=null;a.approach=0;a.plan=null;a.navStep=null;a.avoid=null;a.heard=null;
+  a.via=null;a.plan=null;a.navStep=null;a.avoid=null;a.heard=null;
 }
 
 // A public site alert outranks recent contacts. Two reports of the same
@@ -1028,9 +1152,12 @@ function reinforce(game,squad,sites,job){
   const dest=sites[need],origin=sites[1-need],source=groups[1-need];
   if(groups[need].length>=Math.floor(squad.length/2)+(busy?1:0))return;
   if(source.length<2&&!(squad.length===1&&dest.hold>.2))return;
+  // Even after a casualty on the other floor, keep the nearest guard on
+  // an active alarm. The previous responder may have just been eliminated.
+  const stay=job==='responder'&&origin.hold>.2?closestBot(game,source,origin):null;
   // A freshly assigned reinforcement should start its trip before being
   // rerouted, unless there's an uncovered site or no other teammate.
-  const free=source.filter(a=>a.id!==origin.defuser&&
+  const free=source.filter(a=>a!==stay&&a.id!==origin.defuser&&
     (vacant||!a.target&&(a.shieldUntil<=game.time||squad.length===1)
       &&(a.id!==origin[job]||source.length===1)));
   const helper=closestBot(game,free,dest);
@@ -1056,7 +1183,7 @@ function coordinateTeams(game){
 function chooseDefusers(game,input) {
   const p=game.player,choices=new Map();
   const requested=input.interact&&p.grounded?nearbySite(game,p):null;
-  const ready=requested&&stationary(p)&&game.time-p.hitAt>HIT_RECOVERY;
+  const ready=requested&&stationary(p);
   if(!requested)game.defuseIntent=null;
   else if(requested!==game.defuseIntent?.site)game.defuseIntent={site:requested,until:game.time+DEFUSE_GRACE};
   else if(ready)game.defuseIntent.until=game.time+DEFUSE_GRACE;
@@ -1071,7 +1198,7 @@ function chooseDefusers(game,input) {
     // An assignment alone never starts a hold or silences a moving NPC.
     let chosen=null;
     for(const a of game.actors){
-      if(a===p||game.time-a.hitAt<=HIT_RECOVERY||!canDefuse(game,a,site))continue;
+      if(a===p||game.time-a.hitAt<=BOT_HIT_RECOVERY||!canDefuse(game,a,site))continue;
       if(a.id===site.defuser){chosen=a;break;}
       // Wait for a break in recent contact before starting, but finish an
       // existing hold and give the objective priority as the clock runs out.
@@ -1088,7 +1215,7 @@ function chooseDefusers(game,input) {
 
 function defuseBlocked(game,site,actor,input) {
   if(!actor||!alive(actor))return '拆弹队员阵亡';
-  if(game.time-actor.hitAt<=HIT_RECOVERY)return '受到攻击';
+  if(actor!==game.player&&game.time-actor.hitAt<=BOT_HIT_RECOVERY)return '受到攻击';
   if(!sameFloor(actor,site)||distance(actor,site)>=2.05)return '离开拆弹范围';
   if(!canDefuse(game,actor,site))return '装置被遮挡';
   if(actor===game.player){
@@ -1098,24 +1225,118 @@ function defuseBlocked(game,site,actor,input) {
   return null;
 }
 
-function interruptDefuse(game,site,actor,input) {
+function interruptDefuse(game,site,actor,reason) {
   site.defuser=null;
   if(site.hold<=0)return;
   site.hold=0;
-  game.events.push({type:'defuseInterrupted',actor,site,reason:defuseBlocked(game,site,actor,input)??'拆弹队员切换'});
+  game.events.push({type:'defuseInterrupted',actor,site,reason});
+}
+
+function assignDefuser(game,site,next,input) {
+  const id=next?.id??null;
+  if(site.defuser===id)return;
+  if(site.hold>0){
+    const previous=game.actors.find(a=>a.id===site.defuser);
+    // A live teammate can hand off on the same tick as a nonlethal hit.
+    // A completed interruption on an earlier tick already cleared hold.
+    if(next===game.player&&previous&&canDefuse(game,previous,site)){
+      game.events.push({type:'defuseHandoff',site,actor:next,from:previous});
+    }else{
+      const reason=defuseBlocked(game,site,previous,input);
+      interruptDefuse(game,site,previous,reason??'拆弹队员切换');
+    }
+  }
+  site.defuser=id;
+}
+
+// Plan once from public approach lanes. No targeting or knowledge of the
+// attackers' actual movements is needed to prepare a doorway or a trap.
+function guardDuty(game,a){
+  const site=assignedSite(game,a);
+  const entry=OPENING_SPAWNS[game.mapId].unit[a.openingSlot%2];
+  const approach=(game.variant.approaches??game.map.APPROACHES)?.[a.openingSlot]??game.map.ATTACK_SPAWNS[entry];
+  const lane=routeBetween(game,approach,site);
+  a.watch??=lane.at(-10)??approach;
+  if(a.kit.wedge){
+    // Stand clear on the friendly side so the guard can return to the post.
+    const door=game.map.DOORWAYS.filter(d=>sameFloor(d,site)&&distance(d,site)<10&&distance(d,approach)<distance(site,approach))
+      .sort((u,v)=>distance(u,site)-distance(v,site))[0];
+    if(!door)return null;
+    const path=routeBetween(game,door,a.post);
+    const spot=path.find(p=>distance(p,door)>1.35);
+    return spot&&path.length<10?{spot,aim:door,key:'wedge'}:null;
+  }
+  const key=a.kit.trip?'trip':a.kit.decoy?'decoy':null;
+  if(!key)return null;
+  // Face out along the lane so the wire runs across it. Keep the decoy
+  // nearer the device and the wire further out, instead of stacking both.
+  const offset=(key==='trip'?5:2)+(site.trapSetback??0);
+  const spot=lane.at(-offset),aim=lane.at(-offset-1);
+  return spot&&aim&&sameFloor(spot,site)&&distance(spot,a)<39?{spot,aim,key}:null;
+}
+
+function prepareGuard(game,a,dt){
+  if(a.duty===undefined)a.duty=guardDuty(game,a);
+  const duty=a.duty;
+  const next=walkBot(game,a,dt,duty?.spot??a.post);
+  if(duty&&distance(a,duty.spot)<.36){
+    turnBot(a,dt,duty.aim);
+    const view=aimVector(a);
+    const dx=duty.aim.x-a.x,dz=duty.aim.z-a.z;
+    if(view[0]*dx+view[2]*dz>.98*Math.hypot(dx,dz)){
+      useEquipment(game,a,duty.key,view,equipmentWorld);
+      a.duty=null;
+    }
+  }else turnBot(a,dt,next??a.watch);
+}
+
+function prepare(game,dt,input){
+  game.time+=dt;
+  if(game.player.team==='hostile'){
+    updatePlayer(game,dt,input);
+    if(input.pickup??input.interact)collectPack(game);
+  }
+  for(const a of game.actors){
+    if(a.team==='hostile'&&a!==game.player&&alive(a))prepareGuard(game,a,dt);
+  }
+  const previous=game.prepRemaining;
+  game.prepRemaining=game.prepTime-game.time;
+  if(game.prepRemaining>1e-8){
+    const seconds=Math.ceil(game.prepRemaining-1e-8);
+    if(seconds<=3&&previous>seconds+1e-8)game.events.push({type:'prepCount',seconds});
+    return;
+  }
+  game.time=game.prepTime;
+  game.prepRemaining=0;
+  game.lastNoise=null;
+  for(const a of game.actors)a.duty=null;
+  game.events.push({type:'roundLive'});
+}
+
+function expireRound(game){
+  game.remaining=0;
+  const remaining=game.sites.filter(site=>!site.secured).map(site=>site.call);
+  finish(game,'hostile','倒计时归零，'+remaining.join('、')+' 点仍存活');
 }
 
 export function tick(game,dt,input={}) {
   if(game.status!=='playing'||dt<=0)return;
-  game.time+=dt;
-  game.remaining=Math.max(0,ROUND_TIME-game.time);
-  if(game.remaining<=1e-6){
-    game.remaining=0;
-    const remaining=game.sites.filter(site=>!site.secured).map(site=>site.call);
-    finish(game,'hostile','倒计时归零，'+remaining.join('、')+' 点仍存活');
-    return;
+  // Split a tick straddling the signal. An exact 7 s ends preparation with
+  // all 180 seconds left, without moving attackers or advancing a defuse.
+  if(game.prepRemaining>0){
+    const step=Math.min(dt,game.prepRemaining);
+    prepare(game,step,input);
+    dt-=step;
+    if(dt<=1e-8)return;
   }
-  if(game.time>=game.beepAt){
+  // Count the last playable fraction before deciding the round, never overtime.
+  const deadline=game.prepTime+ROUND_TIME;
+  dt=Math.min(dt,deadline-game.time);
+  if(dt<=0)return expireRound(game);
+  game.time+=dt;
+  game.remaining=deadline-game.time;
+  if(game.remaining<=1e-6)game.remaining=0;
+  if(game.remaining>0&&game.time>=game.beepAt){
     const site=game.sites.filter(site=>!site.secured).sort((a,b)=>distance(a,game.player)-distance(b,game.player))[0];
     game.events.push({type:'beep',site});
     game.beepAt=game.time+clamp(.27+game.remaining*.009,.27,1.3);
@@ -1126,18 +1347,14 @@ export function tick(game,dt,input={}) {
   if((input.pickup??input.interact)&&!canDefuse(game))collectPack(game);
   const choices=chooseDefusers(game,input);
   for(const site of game.sites){
-    if(site.secured)continue;
-    const id=choices.get(site)?.id??null;
-    if(site.defuser!==id){
-      interruptDefuse(game,site,game.actors.find(a=>a.id===site.defuser),input);
-      site.defuser=id;
-    }
+    if(!site.secured)assignDefuser(game,site,choices.get(site),input);
   }
   if(game.time>=game.coordinateAt)coordinateTeams(game);
   for(const a of game.actors.slice(1))updateBot(game,a,dt);
   for(const [site,actor] of choices){
-    if(defuseBlocked(game,site,actor,input)){
-      interruptDefuse(game,site,actor,input);
+    const reason=defuseBlocked(game,site,actor,input);
+    if(reason){
+      interruptDefuse(game,site,actor,reason);
       if(actor===game.player&&!canDefuse(game,actor,site))game.defuseIntent=null;
       continue;
     }
@@ -1150,5 +1367,6 @@ export function tick(game,dt,input={}) {
     game.events.push({type:'siteSecured',actor,site});
   }
   if(game.sites.every(site=>site.secured))finish(game,'unit','两处装置均已拆除');
+  else if(game.remaining===0)expireRound(game);
   else if(game.coordinateAt===0)coordinateTeams(game);
 }

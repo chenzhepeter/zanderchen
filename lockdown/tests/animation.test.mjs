@@ -226,9 +226,9 @@ test('both soles stay grounded when crouching, turning and standing on stairs',(
       assert.ok(normal.y>.999);
     }
   }
-  check(0);
+  check(a.y);
   const standing=rig.pelvis.position.y;
-  a.crouch=true;a.yaw=.76;check(0);
+  a.crouch=true;a.yaw=.76;check(a.y);
   assert.ok(rig.pelvis.position.y<standing-.24);
   for(const route of ROUTES){
     a.x=(route.x1+route.x2)/2;a.z=(route.z1+route.z2)/2+.31;
@@ -447,6 +447,21 @@ test('smoke growth and fade use the AI curve and shot effects have fixed capacit
   assert.equal(chips.visible,false);
   assert.equal(lines.visible,false);
   assert.equal(smoke.parent,null);
+});
+
+test('destroying a trap only scatters sparks at the device without a blast',()=>{
+  const {game,scene,combat,frame}=setup();
+  const chips=scene.getObjectByName('impact-chips'),matrix=new T.Matrix4();
+  for(const key of ['trip','decoy']){
+    const event={type:'trapBroken',key,actor:game.player,x:-3,y:.13,z:5};
+    combat.event(game,event);frame();
+    assert.equal(chips.count,5);
+    chips.getMatrixAt(0,matrix);
+    assert.ok(new T.Vector3().setFromMatrixPosition(matrix).distanceTo(event)<1e-6);
+    for(const name of ['light-bursts','grenade-bursts','traces'])assert.equal(scene.getObjectByName(name).visible,false);
+    game.time+=.32;frame();
+    assert.equal(chips.visible,false);
+  }
 });
 
 test('the screen mist feathers only inside the existing smoke volume',()=>{

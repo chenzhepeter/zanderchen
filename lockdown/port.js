@@ -9,11 +9,10 @@ export const ATTACK_SPAWNS=[
   spawn('检修棚西桥',-33,-14.5,UPPER),spawn('西装卸台',-33,10,UPPER),
 ];
 export const GUARD_SPAWNS=[
-  spawn('东区北闸',36,-7),spawn('东区南闸',36,6),
+  spawn('东区北闸',31,-9),spawn('东区南闸',32,8),
   spawn('东检修桥',26,-3,UPPER),spawn('东岸长廊',34,6,UPPER),
 ];
-export const ATTACK_ENTRY=[[-34,0],[-37,3.4],[-37,-3.4],[-35,7.3],[-35,-7.4]].map(point);
-export const APPROACHES=[[-13,0],[-5,22],[-8,-19],[-14,10,UPPER],[-15,-14.5,UPPER]].map(point);
+export const APPROACHES=[[-13,0],[-4,6,UPPER],[-8,-19],[-14,10,UPPER],[-15,-14.5,UPPER]].map(point);
 export const ROUTES=[
   {id:'shed',name:'检修棚西梯',x1:-24,x2:-20,z1:-12,z2:-3.5,tag:'01'},
   {id:'loading',name:'西装卸梯',x1:-24,x2:-20,z1:12,z2:20.5,tag:'02'},
@@ -39,15 +38,16 @@ export function stairRailTop(x,z,radius){
 export const VARIANTS=[
   {id:'port',name:'冷链区与岸桥',sites:[
     {call:'A',name:'冷链查验区',x:18,y:0,z:-19},
-    {call:'B',name:'岸桥调度台',x:18,y:UPPER,z:14},
-  ],defenders:[[21,-19],[16,12],[13,-20],[21,15],[19,-15]]},
-  {id:'port-east',name:'冷库与检修台',sites:[
-    {call:'A',name:'冷库西门',x:11,y:0,z:-20},
-    {call:'B',name:'岸桥检修台',x:14,y:UPPER,z:8.75,ringRadius:1.05},
-  ],defenders:[[14,-20],[16,9],[8,-22],[11,12],[9,-17]]},
+    {call:'B',name:'岸桥调度台',x:15.6,y:UPPER,z:14},
+  ],posts:[[21,-19],[16,12],[13,-20],[21,15],[19,-15]]},
+  {id:'port-east',name:'海侧车道与冷链栈桥',sites:[
+    {call:'A',name:'海侧车道',x:24.85,y:0,z:21.2},
+    {call:'B',name:'冷链栈桥',x:18.5,y:UPPER,z:-15.8},
+  ],posts:[[24,22.5],[20,-13],[19,19],[15,-16],[25,17]],
+    approaches:[[-5,22],[-8,-8,UPPER],[-13,0],[5,-3,UPPER],[-15,-14.5,UPPER]].map(point)},
 ];
 export const MEDKIT_POINTS=[
-  [-29,-12],[-14,-22.5],[-7.5,0],[18,-8],[24,23],
+  [-29,-12],[-14,-22.5],[-7.5,0],[18,-8],[20.5,23],
   [-27,-14.5,UPPER],[-8,2,UPPER],[7,10,UPPER],[33,-12,UPPER],[-26,10,UPPER],[24,16,UPPER],
 ].map(point);
 export const AMMO_POINTS=[

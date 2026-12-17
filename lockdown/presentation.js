@@ -275,7 +275,7 @@ function supplies(scene){
 // A fixed set of GPU buffers serves all shots in the round. Use short-lived
 // chips for stone and timber, and warm sparks for the metal furnishings.
 function impacts(scene){
-  const metal=new Set(['frame','brace','server','rail','shelf']);
+  const metal=new Set(['frame','brace','server','rail','shelf','trap']);
   const wood=new Set(['crate','desk','table','case']);
   const chips=batch(scene,'impact-chips',new T.OctahedronGeometry(1),
     new T.MeshBasicMaterial(),48);
@@ -301,16 +301,18 @@ function impacts(scene){
       line.end.fromArray(e.to);
       line.until=game.time+.042;
     }
-    if(!e.surface||!e.normal)return;
-    const spark=metal.has(e.surface),timber=wood.has(e.surface);
+    if(e.surface&&e.normal)scatter(game.time,e.to,e.normal,e.surface);
+  }
+  function scatter(now,origin,normal,surface){
+    const spark=metal.has(surface),timber=wood.has(surface);
     for(let i=0;i<5;i++){
       const p=fragments[slot++%fragments.length];
-      p.born=game.time;p.origin=e.to;
+      p.born=now;p.origin=origin;
       p.color.setHex(spark?i%2?0xffbf53:0xffedaf:timber?0xbc9167:0xc1b8b1);
       p.size=spark?.009:.011+Math.random()*.014;
       p.velocity.set(Math.random()*2-1,Math.random()*2-.2,Math.random()*2-1);
       const speed=(.75+Math.random())*(spark?1.7:1);
-      p.velocity.x+=speed*e.normal[0];p.velocity.y+=speed*e.normal[1];p.velocity.z+=speed*e.normal[2];
+      p.velocity.x+=speed*normal[0];p.velocity.y+=speed*normal[1];p.velocity.z+=speed*normal[2];
     }
   }
   function update(now){
@@ -338,7 +340,7 @@ function impacts(scene){
     chips.count=count;chips.visible=count>0;
     if(count){chips.instanceMatrix.needsUpdate=chips.instanceColor.needsUpdate=true;}
   }
-  return {spawn,update,reset};
+  return {spawn,scatter,update,reset};
 }
 
 // Five panes share one draw, including the pieces that settle on the floor.
@@ -545,6 +547,7 @@ export function combatVisuals(scene,camera){
     event(game,e){
       view.event(game,e);
       if(e.type==='glassBreak'){glass.burst(game,e);return;}
+      if(e.type==='trapBroken')return marks.scatter(game.time,[e.x,e.y,e.z],[0,1,0],'trap');
       if(e.type==='blast'||e.type==='braceBroken'){
         const large=e.type==='blast', grenade=large&&e.key==='grenade';
         if(grenade)blastEffects.add(game.time,e);
