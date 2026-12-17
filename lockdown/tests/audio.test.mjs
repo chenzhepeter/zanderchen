@@ -240,12 +240,20 @@ test('rounds share the audio graph, silence cancels queued notes, and alerts hav
     assert.equal(active().length,0);
   });
 
-  await t.test('a disabled trap gives a short metallic cue at the device, not the shooter',()=>{
+  await t.test('each trap impact gives one brief ring at the device and only a break adds a click',()=>{
     startAudio(.6);
-    const trap={type:'trapBroken',key:'trip',x:4,y:.13,z:0,actor:{...listener,x:-2}};
+    const trap={type:'trapHit',key:'trip',x:4,y:.13,z:0,actor:{...listener,x:-2}};
     play(game,{...trap,x:24});
     assert.equal(active().length,0);
     play(game,trap);
+    assert.equal(active().length,1);
+    const [ring]=active();
+    assert.ok(ring.frequency.value>0&&ring.stopAt-ring.startAt<.1);
+    assert.ok([...ring.outputs][0].pan.value>0);
+    startAudio(.6);
+    play(game,{...trap,type:'trapBroken',x:24});
+    assert.equal(active().length,0);
+    play(game,{...trap,type:'trapBroken'});
     assert.equal(active().length,2);
     for(const source of active()){
       const [out]=source.outputs,pan=out.pan??[...out.outputs][0].pan;

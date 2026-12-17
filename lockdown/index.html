@@ -6,13 +6,13 @@
   <meta name="description" content="在中心大厦、潮汐港和星澜号游轮上展开 5v5 单人拆弹对局。三分钟双点攻防，每局换边。">
   <title>拆弹倒计时 · 中心大厦、潮汐港与星澜号</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=4.2.2">
+  <link rel="stylesheet" href="style.css?v=4.2.3">
   <script defer src="../twowaters/vendor/three.min.js"></script>
   <script>
     // Keep nested imports on the same release as the entry point, even
     // when the browser still has older dependencies in its HTTP cache.
     {
-      const revision='4.2.2';
+      const revision='4.2.3';
       const modules=[
         'main','view-state','match','rounds','tower','port','equipment','roster','graphics',
         'audio','soundscape','presentation','characters','contacts','nameplates','firstperson',
@@ -41,7 +41,7 @@
       <header class="mast">
         <a href="../index.html">← 返回游戏库</a>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V4.2.2</b> 更新记录
+          <b>V4.2.3</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -92,7 +92,15 @@
       <div class="version-log">
         <p class="release-date"><time datetime="2026-12-18">2026.12.18</time></p>
         <section>
-          <h3><b>V4.2.2</b> 布防与排雷 <small>当前版本</small></h3>
+          <h3><b>V4.2.3</b> 协同排雷 <small>当前版本</small></h3>
+          <ul>
+            <li>诡雷和绊雷需要累计命中雷体 3 枪才能解除。队友可以接着打，前两次命中后地雷仍会触发。</li>
+            <li>准星显示还需命中几枪。命中与最终解除各有不同的火花和金属音效。</li>
+            <li>进攻 NPC 只检查同层前方 6 米内的地雷，可能漏看。发现后会放慢脚步，约 0.6 秒后才尝试开枪，射击精度也已降低。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V4.2.2</b> 布防与排雷</h3>
           <ul>
             <li>诡雷、绊雷和门档最长保留 90 秒。准备期内布置的道具从开战起计时。每队每种最多同时部署 4 个。</li>
             <li>进攻方可以瞄准诡雷或绊雷的盒体，一枪解除，不会引爆。击中绊线无效。排雷成功时会出现火花、金属声和准星提示。</li>

@@ -8,6 +8,7 @@ export const GADGETS = {
 const dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 const clamp = (v,a,b) => Math.min(b,Math.max(a,v));
 export const GRENADE_RADIUS = 7.75;
+export const TRAP_HITS_REQUIRED = 3;
 const GRENADE_DAMAGE = 72;
 const SMOKE_RADIUS = 4;
 const SMOKE_DURATION = 13;
@@ -63,7 +64,8 @@ export function useEquipment(game,a,key,view,world,foeDistance=0){
     const y=world.supported(game,x,z,a.y,.22);
     if(!Number.isFinite(y)||Math.abs(y-a.y)>.39||world.blocked(game,x,y,z,.26,.34))
       return reject('前方地面无法布置');
-    const e={x,y,z,key,owner:a,serial:game.nextObject++,armAt:game.time+.63,until,signalAt:0};
+    const e={x,y,z,key,owner:a,serial:game.nextObject++,armAt:game.time+.63,until,signalAt:0,
+      hitsLeft:TRAP_HITS_REQUIRED};
     if(key==='trip'){
       const o=[x,y+.29,z];
       e.ax=-uz;e.az=ux;
@@ -163,7 +165,7 @@ function burst(game,d,world){
     if(len>=radius||len<.005||world.ray(game,o,delta.map(v=>v/len),len)<len-.22)continue;
     world.damage(game,a,Math.round(strength*(1-.76*len/radius)),d.owner);
   }
-  game.events.push({type:'blast',key:d.key,x:d.x,y:d.y,z:d.z});
+  game.events.push({type:'blast',key:d.key,team:d.owner.team,x:d.x,y:d.y,z:d.z});
 }
 
 export function updateEquipment(game,dt,world){

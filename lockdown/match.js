@@ -2,7 +2,7 @@ import { profileFor } from './roster.js';
 import * as tower from './tower.js';
 import * as port from './port.js';
 import * as cruise from './cruise.js';
-import { GADGETS, nearestDoor, preparationAllows, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
+import { GADGETS, TRAP_HITS_REQUIRED, nearestDoor, preparationAllows, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
 
 const { ROUND_TIME, DEFUSE_TIME, block } = tower;
 
@@ -582,7 +582,7 @@ function respawn(game,a) {
   Object.assign(a,{x:p.x,y:p.y,z:p.z,
     hp:100,life:a.life+1,yaw:Math.atan2(site.x-p.x,p.z-site.z),pitch:0,
     crouch:false,fallAt:Infinity,respawnAt:Infinity,shieldUntil:game.time+1.12,reloadAt:0,
-    next:game.time+.75,shootAt:0,hitAt:-10,thinkAt:game.time+.22,target:null,trapTarget:null,breach:null,readyAt:Infinity,
+    next:game.time+.75,shootAt:0,hitAt:-10,thinkAt:game.time+.22,target:null,trapTarget:null,trapChecks:null,breach:null,readyAt:Infinity,
     stride:0,gaitPhase:0,sprinting:false,heard:null,contact:null,plan:null,navStep:null,avoid:null,stalledFor:0,
     weapon:a.loadout.primary,ammo:ammunition(),kit:{...a.loadout},
     equipAt:game.time+.7,checkKitAt:game.time+3+a.id*.24,action:null,actionUntil:0,
@@ -710,8 +710,10 @@ function shot(game,a,d,base,critical) {
   }
   let dealt=0;
   if(trap){
-    game.devices.splice(game.devices.indexOf(trap),1);
-    game.events.push({type:'trapBroken',key:trap.key,actor:a,x:trap.x,y:trap.y+TRAP_CENTER,z:trap.z});
+    const remaining=--trap.hitsLeft;
+    if(!remaining)game.devices.splice(game.devices.indexOf(trap),1);
+    game.events.push({type:remaining?'trapHit':'trapBroken',key:trap.key,actor:a,remaining,total:TRAP_HITS_REQUIRED,
+      x:trap.x,y:trap.y+TRAP_CENTER,z:trap.z});
   }else if(target){
     // Scale the NPC's own base by the same curve. Critical hits stay unchanged.
     const w=WEAPONS[a.weapon];
@@ -854,11 +856,16 @@ function seesTrap(game,a,trap){
 
 function spotTrap(game,a){
   // Only scan a short cone ahead, on the same floor, when not in a firefight.
-  let best=null,range=8;
+  let best=null,range=6;
   for(const device of game.devices){
     if(!guardTrap(device)||!sameFloor(a,device))continue;
     const dx=device.x-a.x,dz=device.z-a.z,r=Math.hypot(dx,dz);
-    if(r>=range||dx*Math.sin(a.yaw)-dz*Math.cos(a.yaw)<.7*r||!seesTrap(game,a,device))continue;
+    if(r>=range||dx*Math.sin(a.yaw)-dz*Math.cos(a.yaw)<.82*r||!seesTrap(game,a,device))continue;
+    // One chance per visible device per life. Rolling every AI tick would
+    // make even inattentive bots spot almost every trap on approach.
+    a.trapChecks??=new WeakMap();
+    if(!a.trapChecks.has(device))a.trapChecks.set(device,random(game)<a.profile.trapAwareness);
+    if(!a.trapChecks.get(device))continue;
     best=device;range=r;
   }
   return best;
@@ -906,7 +913,7 @@ function botFire(game,a,target,delta){
   const len=Math.hypot(...toward),marksman=a.weapon===2,sidearm=a.weapon===1;
   if(len<.08)return;
   const enemy=a.team==='hostile';
-  const spread=(trap?.032:marksman?.044:enemy?.070:.080)*(delta>13?1.17:.77)*(a.crouch?.89:1+a.stride*.05);
+  const spread=(marksman?.044:enemy?.070:.080)*(delta>13?1.17:.77)*(a.crouch?.89:1+a.stride*.05);
   const adjusted=toward.map(v=>v/len+(random(game)-.5)*spread);
   const size=Math.hypot(...adjusted);
   const base=marksman?(enemy?60:64):sidearm?(enemy?12:14):enemy?19:21;
@@ -966,7 +973,7 @@ function updateBot(game,a,dt) {
     if(target)a.contact=intel(target,game.time+style.memory);
     if(target&&target!==previous)a.readyAt=game.time+(a.team==='unit'?.27:.30)+random(game)*.19;
     const trap=!target&&!task&&a.team==='unit'?spotTrap(game,a):null;
-    if(trap&&trap!==a.trapTarget)a.readyAt=game.time+.3;
+    if(trap&&trap!==a.trapTarget)a.readyAt=game.time+.6;
     a.trapTarget=trap;
     const breach=!target&&!task&&!trap&&a.team==='unit'&&game.wedges.length?breachPlan(game,a,assignedSite(game,a)):null;
     if(breach&&breach.door!==a.breach?.door)a.readyAt=game.time+.3;
@@ -997,6 +1004,9 @@ function updateBot(game,a,dt) {
   const fighting=!task&&target&&alive(target)&&visible(game,a,target);
   botEquipment(game,a,fighting?target:null,delta,task||resting);
   const trap=!task&&!target&&!resting&&a.trapTarget&&game.devices.includes(a.trapTarget)?a.trapTarget:null;
+  // A bot that noticed a mine approaches cautiously while lining up shots.
+  // It can still stumble into a close trap or miss while under pressure.
+  if(trap&&!position)a.crouch=true;
   if(fighting&&!resting)botFire(game,a,target,delta);
   else if(trap)botFire(game,a,trap,distance(a,trap));
   else if(door&&!throughSmoke(game,eye(a),[door.x,door.y+1.21,door.z]))botFire(game,a,door,distance(a,door));

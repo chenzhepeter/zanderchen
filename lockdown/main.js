@@ -6,7 +6,7 @@ import * as cruiseMap from './cruise.js';
 import { buildCruise } from './cruise-scene.js';
 import { roundSeries, scenePicker } from './rounds.js';
 import { OPENING_SPAWNS, PREP_TIME, RESPAWN_TIME, WEAPONS, alive, aimVector, clamp, createMatch, distance, equip, nearbyAmmoPack, nearbyMedkit, nearbySite, packGain, rayWorld, reload, selectSpawn, selectWeapon, tick } from './match.js';
-import { GADGETS, nearestDoor, preparationAllows } from './equipment.js';
+import { GADGETS, TRAP_HITS_REQUIRED, nearestDoor, preparationAllows } from './equipment.js';
 import { buildTower } from './scenery.js';
 import { skylight } from './skylight.js';
 import { combatVisuals, mistOpacity } from './presentation.js';
@@ -326,7 +326,7 @@ function boot(){
     startAudio(settings.volume/100);lockAim();
     const attack=game.player.team==='unit';
     ui['prep-hint'].firstElementChild.textContent=attack?'进攻待命':'防守准备';
-    ui['prep-hint'].lastElementChild.textContent=attack?'开战后可射击雷体排雷，打绊线无效':'用 5 / 6 / 7 布防，开战后最多维持 90 秒';
+    ui['prep-hint'].lastElementChild.textContent=attack?'累计命中雷体 '+TRAP_HITS_REQUIRED+' 枪可排雷，打绊线无效':'用 5 / 6 / 7 布防，开战后最多维持 90 秒';
     $('round-role').textContent='第 '+game.round+' 局 · '+sideName[game.player.team];
     $('round-role').className=attack?'blue':'rust';
     for(const [i,site] of game.sites.entries())siteStates[i].firstElementChild.textContent=site.call+' · '+floorLabel(site);
@@ -635,9 +635,10 @@ function boot(){
         hitUntil=game.time+.14;hitTextUntil=game.time+.75;
         ui['hit-feedback'].textContent=regionName[e.region]+' · '+e.damage;
       }
-      if(e.type==='trapBroken'&&e.actor===game.player){
-        hitUntil=game.time+.14;hitTextUntil=game.time+1.1;
-        ui['hit-feedback'].textContent='已排除'+GADGETS[e.key].name;
+      if((e.type==='trapHit'||e.type==='trapBroken')&&e.actor===game.player){
+        const name=GADGETS[e.key].name,broken=e.type==='trapBroken';
+        hitUntil=game.time+.14;hitTextUntil=game.time+(broken?1.1:.75);
+        ui['hit-feedback'].textContent=broken?'已排除'+name:name+' · 还需 '+e.remaining+' 枪';
       }
       if(e.type==='hurt')shade=.68;
       if(e.type==='notice')message(e.label,1.9);

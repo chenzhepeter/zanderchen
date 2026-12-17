@@ -303,9 +303,9 @@ function impacts(scene){
     }
     if(e.surface&&e.normal)scatter(game.time,e.to,e.normal,e.surface);
   }
-  function scatter(now,origin,normal,surface){
+  function scatter(now,origin,normal,surface,count=5){
     const spark=metal.has(surface),timber=wood.has(surface);
-    for(let i=0;i<5;i++){
+    for(let i=0;i<count;i++){
       const p=fragments[slot++%fragments.length];
       p.born=now;p.origin=origin;
       p.color.setHex(spark?i%2?0xffbf53:0xffedaf:timber?0xbc9167:0xc1b8b1);
@@ -547,7 +547,8 @@ export function combatVisuals(scene,camera){
     event(game,e){
       view.event(game,e);
       if(e.type==='glassBreak'){glass.burst(game,e);return;}
-      if(e.type==='trapBroken')return marks.scatter(game.time,[e.x,e.y,e.z],[0,1,0],'trap');
+      if(e.type==='trapHit'||e.type==='trapBroken')
+        return marks.scatter(game.time,[e.x,e.y,e.z],[0,1,0],'trap',e.type==='trapHit'?2:5);
       if(e.type==='blast'||e.type==='braceBroken'){
         const large=e.type==='blast', grenade=large&&e.key==='grenade';
         if(grenade)blastEffects.add(game.time,e);

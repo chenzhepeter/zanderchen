@@ -2,15 +2,15 @@
 // to the player on their current side and its named substitute on the other.
 const member=(name,role,trait,style={})=>Object.freeze({
   name,role,trait,
-  pace:1,turn:9,memory:2.35,teamRadius:12.5,coverTime:1.02,recovery:.57,
+  pace:1,turn:9,memory:2.35,teamRadius:12.5,coverTime:1.02,recovery:.57,trapAwareness:.45,
   ...style,
 });
 const player=member('你','玩家','自由行动');
 const roster={
   unit:[
     member('Cole','队长','善于接应远处队友',{teamRadius:14.5}),
-    member('Jax','先锋','急性子，跑得快',{pace:1.05,coverTime:.86}),
-    member('Reed','观察员','细心，记得对手更久',{memory:2.95,pace:.98}),
+    member('Jax','先锋','急性子，跑得快',{pace:1.05,coverTime:.86,trapAwareness:.30}),
+    member('Reed','观察员','细心，记得对手更久',{memory:2.95,pace:.98,trapAwareness:.65}),
     member('Finn','支援手','谨慎，偏好烟雾掩护',{recovery:.82,prefersSmoke:true}),
     member('Ash','狙击手','有耐心，偏爱远处',{primary:2,pace:.97,coverTime:1.13}),
   ],

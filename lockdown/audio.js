@@ -229,7 +229,7 @@ export function score(game,observer=game.player){
   }
 }
 
-const ranges={shot:42,reload:15,equipment:20,blast:43,fog:17,decoy:20,glassBreak:35,braceBroken:22,trapBroken:20};
+const ranges={shot:42,reload:15,equipment:20,blast:43,fog:17,decoy:20,glassBreak:35,braceBroken:22,trapHit:14,trapBroken:20};
 export function play(game,event,observer=game.player){
   if(!audible||ctx?.state!=='running')return;
   if(event.type==='prepCount')return tone(495,.14,.083,0,{bus:mix});
@@ -239,8 +239,8 @@ export function play(game,event,observer=game.player){
   }
   if(event.type==='step')return footstep(game,event,observer);
   if(event.type==='shot')impact(game,event,observer);
-  // A destroyed trap makes a sound at the device, away from the shooter.
-  const radius=ranges[event.type],trap=event.type==='trapBroken';
+  // Hits and breaks both sound at the device, away from the shooter.
+  const radius=ranges[event.type],trap=event.type==='trapHit'||event.type==='trapBroken';
   const source=trap?event:event.site||(radius?event.actor||event:observer);
   if(radius&&Math.hypot(source.x-observer.x,source.y-observer.y,source.z-observer.z)>=radius)return;
   const height=trap?0:event.site?.55:event.actor?event.actor.crouch?1.15:1.6:.12;
@@ -284,6 +284,7 @@ export function play(game,event,observer=game.player){
   else if(event.type==='decoy')tone(710,.17,.075*gain/(1+d*.18),pan);
   else if(trap){
     const level=gain/(1+d*.18),when=ctx.currentTime+.045;
+    if(event.type==='trapHit')return tone(1820,.085,.06*level*damp,pan,{when,end:1640,type:'triangle'});
     knock(4850*damp,.10,.23*level,pan,{when,type:'bandpass'});
     tone(1570,.16,.085*level*damp,pan,{when,end:840,type:'triangle'});
   }

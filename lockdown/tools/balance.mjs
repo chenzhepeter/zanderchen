@@ -24,6 +24,7 @@ function simulate({variantId,seed,first,prepTime}){
   const starts=[attack,guard].map(squad=>squad.filter(a=>a.startIndex<2).length);
   const prepGear=[];
   const deployed={decoy:0,trip:0,wedge:0},cleared={decoy:0,trip:0};
+  const triggered={decoy:0,trip:0},trapHits={decoy:0,trip:0};
   let firstDown=null,firstSite=null,ready=null;
   const elapsed=()=>Number((ROUND_TIME-game.remaining).toFixed(3));
   for(let i=0;i<(prepTime+ROUND_TIME)*60+1&&game.status==='playing';i++){
@@ -37,6 +38,8 @@ function simulate({variantId,seed,first,prepTime}){
       if(preparing&&e.type==='equipment'&&e.actor.team==='hostile')prepGear.push(e.key);
       if(e.type==='equipment'&&e.actor.team==='hostile'&&Object.hasOwn(deployed,e.key))deployed[e.key]++;
       if(e.type==='trapBroken')cleared[e.key]++;
+      if(e.type==='trapHit')trapHits[e.key]++;
+      if(e.type==='blast'&&e.team==='hostile'&&Object.hasOwn(triggered,e.key))triggered[e.key]++;
       if(e.type==='down')firstDown??=elapsed();
       if(e.type==='siteSecured')firstSite??=elapsed();
     }
@@ -45,7 +48,7 @@ function simulate({variantId,seed,first,prepTime}){
   if(!game.winner)throw new Error('Round did not finish');
   const sites=Object.fromEntries(game.sites.map(s=>[s.call,s.secured]));
   return {mapId:game.mapId,variantId,seed,first,prepTime,winner:game.winner,...sites,
-    seconds:elapsed(),firstDown,firstSite,prepGear,starts,ready,deployed,cleared};
+    seconds:elapsed(),firstDown,firstSite,prepGear,starts,ready,deployed,cleared,triggered,trapHits};
 }
 
 // Keep stdout machine-readable. The console shows map and layout results even
@@ -94,7 +97,7 @@ if(!isMainThread){
   }
   const start=Date.now(),rounds=[];
   let next=0;
-  for(let i=0;i<Math.min(5,availableParallelism(),jobs.length);i++){
+  for(let i=0;i<Math.min(8,Math.max(1,availableParallelism()-1),jobs.length);i++){
     const worker=new Worker(new URL(import.meta.url));
     worker.on('message',result=>{
       process.stdout.write(JSON.stringify(result)+'\n');

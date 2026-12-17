@@ -497,13 +497,27 @@ function shootingLane(key='decoy'){
   return {game,attacker,opponent,device};
 }
 
-test('each gun clears either hostile trap with one hit, without a blast or damage credit',()=>{
+function fireAtTrap(game){
+  advance(game,Math.max(0,game.player.next-game.time));
+  tick(game,dt,{fire:true,aim:true});
+}
+
+test('each gun takes three hits to clear either hostile trap without blast or damage credit',()=>{
   for(const key of ['trip','decoy'])for(const weapon of [0,1,2]){
     const {game,attacker,device}=shootingLane(key);
     attacker.weapon=weapon;
     const magazine=attacker.ammo[weapon],before=magazine.rounds;
-    tick(game,dt,{fire:true,aim:true});
-    assert.equal(magazine.rounds,before-1);
+    const expiry=device.until;
+    for(let hit=1;hit<=3;hit++){
+      fireAtTrap(game);
+      assert.equal(magazine.rounds,before-hit);
+      assert.equal(device.hitsLeft,3-hit);
+      assert.equal(device.until,expiry);
+      assert.equal(game.devices.includes(device),hit<3);
+    }
+    assert.deepEqual(game.events.filter(e=>e.type==='trapHit').map(e=>[e.key,e.remaining,e.total]),
+      [[key,2,3],[key,1,3]]);
+    assert.equal(game.events.filter(e=>e.type==='trapBroken').length,1);
     assert.equal(game.devices.length,0);
     const [event]=game.events.filter(e=>e.type==='trapBroken');
     assert.equal(event.actor,attacker);
@@ -515,11 +529,45 @@ test('each gun clears either hostile trap with one hit, without a blast or damag
     assert.equal(shot.normal,null);
     assert.ok(Math.abs(shot.to[2]-device.z)<.18);
     assert.equal(attacker.damageDealt,0);
+    assert.ok(!game.events.some(e=>e.type==='blast'));
+    game.events.length=0;
     Object.assign(attacker,{x:device.x,y:device.y,z:device.z});
     advance(game,2);
     assert.ok(!game.events.some(e=>e.type==='blast'||e.type==='decoy'));
     assert.equal(attacker.hp,100);
   }
+});
+
+test('both types of damaged traps remain armed until the final hit',()=>{
+  for(const key of ['trip','decoy']){
+    const {game,attacker,device}=shootingLane(key);
+    fireAtTrap(game);
+    fireAtTrap(game);
+    assert.equal(device.hitsLeft,1);
+    Object.assign(attacker,{x:device.x,y:device.y,z:device.z});
+    tick(game,dt);
+    assert.ok(attacker.hp<100);
+    assert.equal(game.events.filter(e=>e.type==='blast'&&e.key===key).length,1);
+    assert.ok(!game.events.some(e=>e.type==='trapBroken'));
+    assert.ok(!game.devices.includes(device));
+  }
+});
+
+test('a teammate can finish a partially cleared trap after a pause',()=>{
+  const {game,attacker,device}=shootingLane('trip');
+  fireAtTrap(game);
+  fireAtTrap(game);
+  advance(game,2);
+  const bot=createLiveMatch('server').actors[1];
+  Object.assign(bot,{x:0,y:0,z:24,yaw:0,thinkAt:0,checkKitAt:Infinity});
+  attacker.x=4;
+  game.actors.push(bot);
+  game.seed=0;
+  advance(game,.7);
+  assert.ok(!game.devices.includes(device));
+  const hits=game.events.filter(e=>e.type==='trapHit'||e.type==='trapBroken');
+  assert.deepEqual(hits.map(e=>[e.actor.id,e.remaining]),[[0,2],[0,1],[bot.id,0]]);
+  assert.equal(bot.ammo[0].rounds,WEAPONS[0].capacity-1);
 });
 
 test('shooting a wire, a friendly trap or a thrown item does not clear it',()=>{
@@ -536,7 +584,8 @@ test('shooting a wire, a friendly trap or a thrown item does not clear it',()=>{
     tick(game,dt,{fire:true});
     assert.ok(game.events.some(e=>e.type==='shot'));
     assert.ok(game.devices.includes(device),scenario);
-    assert.ok(!game.events.some(e=>e.type==='trapBroken'));
+    assert.equal(device.hitsLeft,3,scenario);
+    assert.ok(!game.events.some(e=>e.type==='trapHit'||e.type==='trapBroken'));
   }
 });
 
@@ -553,7 +602,10 @@ test('clearing an unarmed trap immediately frees a deployment slot for its team'
   };
   for(const x of [1,2,3])assert.ok(placeAt(x));
   assert.equal(placeAt(4),false);
-  tick(game,dt,{fire:true});
+  fireAtTrap(game);
+  fireAtTrap(game);
+  assert.equal(placeAt(4),false);
+  fireAtTrap(game);
   assert.ok(game.time<device.armAt);
   assert.equal(game.devices.length,3);
   assert.ok(!game.devices.includes(device));
@@ -576,22 +628,25 @@ test('a shot stops at the first solid, enemy or device and only breaks glass in 
       game.devices.unshift({...device,z:device.z-.27,serial:game.nextObject++});
     }
     tick(game,dt,{fire:true});
-    const clear=scenario==='devices'||scenario==='glass';
-    assert.equal(game.devices.includes(device),!clear,scenario);
-    assert.equal(game.events.filter(e=>e.type==='trapBroken').length,clear?1:0);
+    const hit=scenario==='devices'||scenario==='glass';
+    assert.equal(device.hitsLeft,hit?2:3,scenario);
+    assert.equal(game.events.filter(e=>e.type==='trapHit').length,hit?1:0);
     assert.equal(game.brokenGlass.size,scenario==='glass'?1:0);
     if(scenario==='glass')assert.equal([...game.brokenGlass][0].z,21.5);
-    if(scenario==='devices')assert.equal(game.devices.length,1);
+    if(scenario==='devices')assert.equal(game.devices[0].hitsLeft,3);
     if(scenario==='guard')assert.ok(opponent.hp<100);
   }
 });
 
-test('an attacker needs sight and reaction time to clear a trap, and prioritizes contact',()=>{
-  for(const scenario of ['visible','smoke','behind','enemy','lost sight']){
+test('an attacker needs a close, clear view and reaction time to shoot, and prioritizes enemies',()=>{
+  for(const scenario of ['visible','smoke','behind','enemy','lost sight','far','peripheral']){
     const {game,attacker,opponent,device}=shootingLane('trip');
     const bot=createLiveMatch('server').actors[1];
     game.actors=[attacker,bot];
+    game.seed=0; // First detection roll is below even the scout's 30% chance.
     Object.assign(bot,{x:attacker.x,y:0,z:attacker.z,yaw:scenario==='behind'?Math.PI:0,thinkAt:0});
+    if(scenario==='far')bot.z=device.z+6.5;
+    if(scenario==='peripheral')bot.yaw=.73;
     attacker.x=4;
     const smoke=()=>game.smokes.push({x:device.x,y:0,z:device.z,born:0,until:10,radius:3});
     if(scenario==='smoke')smoke();
@@ -599,14 +654,37 @@ test('an attacker needs sight and reaction time to clear a trap, and prioritizes
     tick(game,dt);
     assert.equal(bot.trapTarget,scenario==='visible'||scenario==='lost sight'?device:null,scenario);
     if(scenario==='enemy')assert.equal(bot.target,opponent);
-    if(scenario==='behind')continue;
-    advance(game,.25);
+    if(!bot.trapTarget)continue;
+    advance(game,.55);
     assert.ok(!game.events.some(e=>e.type==='shot'));
     if(scenario==='lost sight')smoke();
     advance(game,.12);
-    assert.equal(game.events.some(e=>e.type==='trapBroken'&&e.actor===bot),scenario==='visible',scenario);
+    assert.ok(!game.events.some(e=>e.type==='trapBroken'));
+    assert.equal(game.events.some(e=>e.type==='trapHit'&&e.actor===bot),scenario==='visible',scenario);
     if(scenario==='visible')assert.equal(bot.ammo[0].rounds,WEAPONS[0].capacity-1);
   }
+});
+
+test('NPCs check each visible trap once per life and an observant teammate can notice one a scout missed',()=>{
+  const {game,attacker,device}=shootingLane('trip');
+  const [,scout,observer]=createLiveMatch('server').actors;
+  attacker.x=4;
+  const check=(bot,seed)=>{
+    game.actors=[attacker,bot];
+    Object.assign(bot,{x:0,y:0,z:24,yaw:0,thinkAt:0});
+    game.seed=seed;
+    tick(game,dt);
+    return bot.trapTarget;
+  };
+  // The same roll (~0.51) is outside Jax's range and inside Reed's.
+  assert.equal(check(scout,700),null);
+  assert.equal(check(scout,0),null);
+  assert.equal(check(observer,700),device);
+  scout.hp=0;scout.respawnAt=game.time;
+  game.actors=[attacker,scout];
+  tick(game,dt);
+  assert.ok(scout.hp>0);
+  assert.equal(check(scout,0),device);
 });
 
 test('a grenade has a fuse and detonates once',()=>{

@@ -449,13 +449,13 @@ test('smoke growth and fade use the AI curve and shot effects have fixed capacit
   assert.equal(smoke.parent,null);
 });
 
-test('destroying a trap only scatters sparks at the device without a blast',()=>{
+test('trap impacts scatter fewer sparks than a break and neither creates a blast',()=>{
   const {game,scene,combat,frame}=setup();
   const chips=scene.getObjectByName('impact-chips'),matrix=new T.Matrix4();
-  for(const key of ['trip','decoy']){
-    const event={type:'trapBroken',key,actor:game.player,x:-3,y:.13,z:5};
+  for(const key of ['trip','decoy'])for(const [type,count] of [['trapHit',2],['trapBroken',5]]){
+    const event={type,key,actor:game.player,x:-3,y:.13,z:5};
     combat.event(game,event);frame();
-    assert.equal(chips.count,5);
+    assert.equal(chips.count,count);
     chips.getMatrixAt(0,matrix);
     assert.ok(new T.Vector3().setFromMatrixPosition(matrix).distanceTo(event)<1e-6);
     for(const name of ['light-bursts','grenade-bursts','traces'])assert.equal(scene.getObjectByName(name).visible,false);
