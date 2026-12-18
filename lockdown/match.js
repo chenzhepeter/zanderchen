@@ -386,7 +386,9 @@ export function createMatch(variantId='server',round=1,spawnChoice=0,
   const game={map,mapId,variant,round,solids:[...SOLIDS],rays:[...SOLIDS,...floors],nav:{...initial,fields:new Map()},
     time:0,prepTime,prepRemaining:prepTime,remaining:ROUND_TIME,status:'playing',endReason:'',winner:null,events:[],defuseIntent:null,
     sites:variant.sites.map(site=>({...site,hold:0,defuser:null,runner:null,responder:null,secured:false,securedBy:null})),
-    spawnOptions:{unit:ATTACK_SPAWNS,hostile:GUARD_SPAWNS},
+    // Only reserve positions vary with the objectives. Both layouts keep
+    // the same opening anchors and the same floor for each number key.
+    spawnOptions:{unit:variant.attackSpawns??ATTACK_SPAWNS,hostile:variant.guardSpawns??GUARD_SPAWNS},
     coordinateAt:0,seed:seed>>>0,lastNoise:null,beepAt:0,actors:[],
     devices:[],smokes:[],wedges:[],brokenGlass:new Set(),nextObject:1,
     medkits:MEDKIT_POINTS.map((point,id)=>({...point,id,used:false})),
@@ -1264,7 +1266,7 @@ function assignDefuser(game,site,next,input) {
 function guardDuty(game,a){
   const site=assignedSite(game,a);
   const entry=OPENING_SPAWNS[game.mapId].unit[a.openingSlot%2];
-  const approach=(game.variant.approaches??game.map.APPROACHES)?.[a.openingSlot]??game.map.ATTACK_SPAWNS[entry];
+  const approach=(game.variant.approaches??game.map.APPROACHES)?.[a.openingSlot]??game.spawnOptions.unit[entry];
   const lane=routeBetween(game,approach,site);
   a.watch??=lane.at(-10)??approach;
   if(a.kit.wedge){

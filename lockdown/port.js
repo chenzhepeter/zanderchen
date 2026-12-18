@@ -5,12 +5,12 @@ export const BOUNDS = {x1:-40,x2:40,z1:-28,z2:28};
 const point=([x,z,y=0])=>({x,y,z});
 const spawn=(name,x,z,y=0)=>({name,x,y,z});
 export const ATTACK_SPAWNS=[
-  spawn('西北货场',-34,-19),spawn('西南车道',-33,20),
-  spawn('检修棚西桥',-33,-14.5,UPPER),spawn('西装卸台',-33,10,UPPER),
+  spawn('西北货场',-38.5,-24.5),spawn('装卸梯南口',-23,24.5),
+  spawn('装卸台西端',-36,10,UPPER),spawn('检修棚西桥',-29.5,-16,UPPER),
 ];
 export const GUARD_SPAWNS=[
-  spawn('东区北闸',31,-9),spawn('东区南闸',32,8),
-  spawn('东检修桥',26,-3,UPPER),spawn('东岸长廊',34,6,UPPER),
+  spawn('东岸闸口',37,-.5),spawn('北侧货道',-5.5,-24.5),
+  spawn('东岸长廊',35,1.5,UPPER),spawn('检修桥中段',6.5,-4,UPPER),
 ];
 export const APPROACHES=[[-13,0],[-4,6,UPPER],[-8,-19],[-14,10,UPPER],[-15,-14.5,UPPER]].map(point);
 export const ROUTES=[
@@ -44,6 +44,8 @@ export const VARIANTS=[
     {call:'A',name:'海侧车道',x:24.85,y:0,z:21.2},
     {call:'B',name:'冷链栈桥',x:18.5,y:UPPER,z:-15.8},
   ],posts:[[24,22.5],[20,-13],[19,19],[15,-16],[25,17]],
+    attackSpawns:[ATTACK_SPAWNS[0],spawn('西南车道',-38.5,14.5),spawn('装卸台东段',-15,11,UPPER),ATTACK_SPAWNS[3]],
+    guardSpawns:[GUARD_SPAWNS[0],spawn('海侧护栏',5.5,26.5),GUARD_SPAWNS[2],GUARD_SPAWNS[3]],
     approaches:[[-5,22],[-8,-8,UPPER],[-13,0],[5,-3,UPPER],[-15,-14.5,UPPER]].map(point)},
 ];
 export const MEDKIT_POINTS=[

@@ -9,12 +9,12 @@ const clamp=t=>Math.max(0,Math.min(1,t));
 const point=([x,z,y=0])=>({x,y,z});
 const spawn=(name,x,z,y=0)=>({name,x,y,z});
 export const ATTACK_SPAWNS=[
-  spawn('船尾花园',-44,-12),spawn('无边泳池',-44,12),
-  spawn('左舷日光台',-42,-17,UPPER),spawn('右舷日光台',-42,17,UPPER)
+  spawn('船尾左舷',-42,-23.5),spawn('船尾右舷',-39,23.5),
+  spawn('左舷日光台',-21.5,-23,UPPER),spawn('船尾观景台',-48,3.5,UPPER)
 ];
 export const GUARD_SPAWNS=[
-  spawn('船头休息室',37.4,6.6),spawn('船头设备间',42,-8),
-  spawn('驾驶舱左翼',39,-11,UPPER),spawn('驾驶舱右翼',34.7,14.9,UPPER)
+  spawn('船首右舷',37,21.5),spawn('剧场左舷',4.5,-23.5),
+  spawn('右舷步道',-6,23,UPPER),spawn('船首瞭望台',34,3,UPPER)
 ];
 export const APPROACHES=[[-10,4,-.35],[-14,18,UPPER],[-15,-11],[-12,-17,UPPER],[-18,21]].map(point);
 export const VARIANTS=[
@@ -29,6 +29,8 @@ export const VARIANTS=[
     {call:'A',name:'海景餐厅',x:12.3,y:0,z:18.5,ringRadius:1.36},
     {call:'B',name:'左舷看台',x:22.3,y:UPPER,z:-19.4}
   ],posts:[[12,13],[25,-21],[7.9,17.6],[21.6,-15.48],[16,13.64]],
+    attackSpawns:[ATTACK_SPAWNS[0],ATTACK_SPAWNS[1],spawn('右舷日光台',-27.5,23,UPPER),ATTACK_SPAWNS[3]],
+    guardSpawns:[GUARD_SPAWNS[0],spawn('池畔右舷',-3.5,23.5),spawn('左舷步道',-6,-23,UPPER),GUARD_SPAWNS[3]],
     approaches:[[-10,4,-.35],[-7,-9,UPPER],[-6,12],[-14,-17,UPPER],[-19,15]].map(point),
     watch:[[5,16],[-6,-22],[10,9],[0,-15],[12,20]].map(point)}
 ];

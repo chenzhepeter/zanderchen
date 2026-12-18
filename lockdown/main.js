@@ -998,6 +998,9 @@ function createMap(canvas,map){
           if(Math.abs(dx)>=Math.abs(dy))px=x(p.x)+(dx<0?-18:18);
           else py=y(p.z)+(dy<0?-18:18);
         }
+        // Offsetting a player beside a perimeter spawn can clip the roster dot.
+        px=clamp(px,7,canvas.width-7);
+        py=clamp(py,7,canvas.height-7);
         ctx.beginPath();ctx.arc(px,py,6.1,0,Math.PI*2);
         ctx.fillStyle=standing?color:'#25343c';ctx.fill();
         ctx.fillStyle=standing?'#10212b':color;

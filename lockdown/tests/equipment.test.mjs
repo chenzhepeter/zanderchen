@@ -45,7 +45,8 @@ test('both teams have two distinct, reachable respawn points per floor in every 
     for(const team of ['unit','hostile']){
       const points=game.spawnOptions[team],wing=team==='unit'?'west':'east';
       assert.deepEqual(points.map(p=>p.y),[0,0,UPPER,UPPER]);
-      assert.deepEqual([points[0],points[2]].map(quadrant),[wing+'-south',wing+'-north']);
+      // The two reserve keys switch north and south with the objectives.
+      assert.deepEqual([points[0],points[2]].map(quadrant).sort(),[wing+'-north',wing+'-south']);
       assert.equal(new Set(points.map(p=>p.name)).size,4);
       for(const p of points){
         assert.ok(team==='unit'?p.x<0:p.x>0);

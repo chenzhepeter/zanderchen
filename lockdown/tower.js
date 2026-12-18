@@ -2,17 +2,14 @@ export const ROUND_TIME = 180;
 export const DEFUSE_TIME = 5;
 export const UPPER = 4.2;
 export const BOUNDS = { x1: -34, x2: 34, z1: -34, z2: 30 };
+const spawn=(name,x,z,y=0)=>({name,x,y,z});
 export const ATTACK_SPAWNS = [
-  {name:'西南入口',x:-20,y:0,z:24},
-  {name:'西北货区',x:-23,y:0,z:-15.3},
-  {name:'西北连廊',x:-18.2,y:UPPER,z:-23.5},
-  {name:'西南办公',x:-21,y:UPPER,z:16.4},
+  spawn('西南入口',-29,28.5),spawn('货梯西侧',-32.5,-18),
+  spawn('西北连廊',-32.5,-11.5,UPPER),spawn('西南窗边',-32.5,27.5,UPPER),
 ];
 export const GUARD_SPAWNS = [
-  {name:'东南大厅',x:8,y:0,z:25.8},
-  {name:'中庭东侧',x:7,y:0,z:-11.6},
-  {name:'东北连廊',x:7.2,y:UPPER,z:-30},
-  {name:'中庭南桥',x:4,y:UPPER,z:4},
+  spawn('北侧后勤区',1,-32.5),spawn('东翼北廊',32,-9),
+  spawn('中庭南窗',4.5,28.5,UPPER),spawn('东翼外廊',32,-5.5,UPPER),
 ];
 export const ROUTES = [
   { id: 'atrium', name: '中庭主梯', x1: -3.4, x2: 3.4, z1: 6, z2: 18, tag: '01' },
@@ -32,6 +29,8 @@ export const VARIANTS = [
     {call:'A',name:'东翼展厅',x:21,y:0,z:9},
     {call:'B',name:'东北档案室',x:21.8,y:UPPER,z:-23.2},
   ],posts:[[19,12],[23,-25],[23,5],[17.5,-21],[24,14]],
+    attackSpawns:[ATTACK_SPAWNS[0],spawn('西北货区',-27.5,-32.5),ATTACK_SPAWNS[2],spawn('西南办公',-15,26,UPPER)],
+    guardSpawns:[spawn('东南大厅',11,27.5),GUARD_SPAWNS[1],spawn('中庭北窗',1,-32.5,UPPER),GUARD_SPAWNS[3]],
     // The exhibition and archive entrances share a direct line down each
     // wing. Split the pairs at the stairs and the north bridge for a flank.
     approaches:[{x:5,z:13,y:0},{x:1,z:-26,y:UPPER},{x:-3,z:.2,y:0},
