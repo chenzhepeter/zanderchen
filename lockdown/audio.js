@@ -1,5 +1,6 @@
 import { DEFUSE_TIME, stairsAt, UPPER } from './tower.js';
-import { blastSample, createSoundscape, cruiseSurface, glassSample, hornSample, portSurface, soundPath, splashSample } from './soundscape.js';
+import { blastSample, createSoundscape, cruiseSurface, glassSample, hornSample, metroMetal, metroSurface,
+  portSurface, soundPath, splashSample } from './soundscape.js';
 
 let ctx,output,mix,noise,glass,blast,music,room,space,nextBeat=0,beat=0,lastCombat=-10,audible=false;
 let nextBreath=0,effort=0,lastUpdate=0,nextImpact=0;
@@ -101,6 +102,7 @@ function knock(freq,d,g,p=0,{type='lowpass',when,bus}={}){
 export function stepSurface(p,mapId=p.mapId){
   if(mapId==='port')return portSurface(p);
   if(mapId==='cruise')return cruiseSurface(p);
+  if(mapId==='metro')return metroSurface(p);
   if(stairsAt(p.x,p.z))return 'stairs';
   const x=Math.abs(p.x);
   const carpet=x>15.1&&(p.y>UPPER*.5||(x<32.9&&p.z>-33.4&&p.z<29.4));
@@ -162,7 +164,7 @@ function impact(game,event,observer){
   nextImpact=ctx.currentTime+.042;
   const kind=event.surface;
   const metal=['rail','frame','brace','shelf','server','step','container','reefer','tunnel','truck','forklift'].includes(kind)
-    ||kind==='slab'&&game.mapId==='port';
+    ||kind==='slab'&&game.mapId==='port'||game.mapId==='metro'&&metroMetal(kind,event.to);
   const wood=['desk','table','kiosk','crate','case'].includes(kind)
     ||game.mapId==='cruise'&&(kind==='slab'||kind==='floor'||kind==='counter');
   const soft=kind==='sofa'||(kind==='floor'||kind==='slab')&&stepSurface({x,y,z},game.mapId)==='carpet';
@@ -182,7 +184,8 @@ export function score(game,observer=game.player){
   const now=ctx.currentTime;
   const busy=game.time-lastCombat<1.3;
   if(now>=lastUpdate+.12){
-    const zone=space.update(observer,now,busy,game.mapId);
+    const defusing=game.mapId==='metro'&&game.sites.some(s=>s.hold&&!s.secured);
+    const zone=space.update(observer,now,busy||defusing,game.mapId,game.express);
     stageLevel=zone.stage??0;stagePan=zone.stagePan??0;
     if(zone.horn&&now>=nextHorn&&!busy&&game.remaining>30&&!game.sites.some(s=>s.hold&&!s.secured)){
       horn??=hornSample(ctx);
@@ -236,6 +239,11 @@ export function play(game,event,observer=game.player){
   if(event.type==='roundLive'){
     tone(660,.16,.095,0,{bus:mix});
     return tone(990,.27,.092,0,{when:ctx.currentTime+.09,bus:mix});
+  }
+  if(event.type==='trainWarning'&&game.mapId==='metro'){
+    const level=observer.y>UPPER/2?.043:.073;
+    tone(1175,.22,level,0,{bus:mix});
+    return tone(880,.31,level,0,{when:ctx.currentTime+.2,bus:mix});
   }
   if(event.type==='step')return footstep(game,event,observer);
   if(event.type==='shot')impact(game,event,observer);

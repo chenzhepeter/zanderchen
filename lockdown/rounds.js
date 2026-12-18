@@ -1,13 +1,24 @@
-const rotation=['tower','port','cruise'];
+const rotation=['tower','port','cruise','metro'];
 export function nextLocation(id){
   return rotation[(rotation.indexOf(id)+1)%rotation.length];
 }
 
+// Each map / layout / side combination has one ticket. Rerolls skip the current one.
+export function randomOpening(variantsFor,previous=null,random=Math.random){
+  const choices=[];
+  for(const mapId of rotation)for(const layout of variantsFor(mapId).keys())for(const side of ['unit','hostile']){
+    if(mapId===previous?.mapId&&layout===previous.layout&&side===previous.side)continue;
+    choices.push({mapId,layout,side});
+  }
+  return choices[Math.floor(random()*choices.length)];
+}
+
 // The side alternates globally, but each map keeps its own unfinished pair.
 // Returning to a map on the same side must not count as completing both.
-export function roundSeries(){
-  let round=1,side='unit';
-  const progress=Object.fromEntries(rotation.map(id=>[id,{layout:0,completed:null}]));
+export function roundSeries(opening=null){
+  let round=1,side=opening?.side??'unit';
+  const firstLayout=id=>id===opening?.mapId?opening.layout:0;
+  const progress=Object.fromEntries(rotation.map(id=>[id,{layout:firstLayout(id),completed:null}]));
   return {
     plan(id){return {round,side,...progress[id]};},
     chooseSide(team){
@@ -23,7 +34,7 @@ export function roundSeries(){
       side=side==='unit'?'hostile':'unit';
       if(!paired)return mapId;
       state.layout=(state.layout+1)%map.VARIANTS.length;
-      return state.layout===0?nextLocation(mapId):mapId;
+      return state.layout===firstLayout(mapId)?nextLocation(mapId):mapId;
     },
   };
 }
@@ -40,7 +51,7 @@ export function scenePicker(entry,onSelect){
   }
   controls.querySelectorAll('[data-turn]').forEach(b=>b.addEventListener('click',()=>choose(+b.dataset.turn)));
   tabs.forEach((b,i)=>b.addEventListener('click',()=>{
-    if(current!==i)onSelect(b.dataset.scene,Math.sign(i-current));
+    if(current!==i||entry.dataset.random==='true')onSelect(b.dataset.scene,Math.sign(i-current));
   }));
   entry.addEventListener('pointerdown',e=>{
     if(!e.isPrimary||e.button!==0||e.target.closest('a,button:not(#scene-picker button)'))return;

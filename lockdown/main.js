@@ -4,7 +4,9 @@ import * as portMap from './port.js';
 import { buildPort } from './port-scene.js';
 import * as cruiseMap from './cruise.js';
 import { buildCruise } from './cruise-scene.js';
-import { roundSeries, scenePicker } from './rounds.js';
+import * as metroMap from './metro.js';
+import { buildMetro } from './metro-scene.js';
+import { randomOpening, roundSeries, scenePicker } from './rounds.js';
 import { OPENING_SPAWNS, PREP_TIME, RESPAWN_TIME, WEAPONS, alive, aimVector, clamp, createMatch, distance, equip, nearbyAmmoPack, nearbyMedkit, nearbySite, packGain, rayWorld, reload, selectSpawn, selectWeapon, tick } from './match.js';
 import { GADGETS, TRAP_HITS_REQUIRED, nearestDoor, preparationAllows } from './equipment.js';
 import { buildTower } from './scenery.js';
@@ -42,8 +44,9 @@ const locations={
   tower:{name:'中心大厦',map:towerMap,floors:['一楼','二楼'],areas:['大厅','连桥']},
   port:{name:'潮汐港',map:portMap,floors:['地面','上层'],areas:['堆场','栈桥']},
   cruise:{name:'星澜号',map:cruiseMap,floors:['主甲板','上层'],areas:['泳池','廊桥']},
+  metro:{name:'回声站',map:metroMap,floors:['站台','站厅'],areas:['站台','站厅']},
 };
-let locationId='tower';
+let locationId='tower',manualSelection=null;
 const preferences=Object.fromEntries(Object.keys(locations).map(id=>[id,{unit:0,hostile:0}]));
 try {
   const saved=JSON.parse(localStorage.getItem(settingKey));
@@ -53,10 +56,10 @@ try {
   if(Number.isFinite(saved?.sensitivity))settings.sensitivity=clamp(saved.sensitivity,35,165);
   if(Object.hasOwn(locations,saved?.locationId))locationId=saved.locationId;
   for(const team of ['unit','hostile']){
-    const portChoice=saved?.portSpawnPreference?.[team];
-    if(Number.isInteger(portChoice)&&portChoice>=0&&portChoice<4)preferences.port[team]=portChoice;
-    const cruiseChoice=saved?.cruiseSpawnPreference?.[team];
-    if(Number.isInteger(cruiseChoice)&&cruiseChoice>=0&&cruiseChoice<4)preferences.cruise[team]=cruiseChoice;
+    for(const id of ['port','cruise','metro']){
+      const choice=saved?.[id+'SpawnPreference']?.[team];
+      if(Number.isInteger(choice)&&choice>=0&&choice<4)preferences[id][team]=choice;
+    }
     const index=saved?.spawnPreference?.[team];
     // The previous two-choice layout stored the original upstairs point as 1.
     if(Number.isInteger(index)&&index>=0&&index<4)
@@ -67,7 +70,9 @@ try {
 const requestedScene=new URLSearchParams(location.search).get('scene');
 if(Object.hasOwn(locations,requestedScene))locationId=requestedScene;
 function saveSettings(){
-  try{localStorage.setItem(settingKey,JSON.stringify({...settings,locationId,spawnPreference:preferences.tower,portSpawnPreference:preferences.port,cruiseSpawnPreference:preferences.cruise,spawnLayout:2}));}catch{ /* Browser storage is optional. */ }
+  try{localStorage.setItem(settingKey,JSON.stringify({...settings,locationId:manualSelection?.locationId??locationId,
+    spawnPreference:preferences.tower,portSpawnPreference:preferences.port,cruiseSpawnPreference:preferences.cruise,
+    metroSpawnPreference:preferences.metro,spawnLayout:2}));}catch{ /* Browser storage is optional. */ }
 }
 
 const versions=$('versions');
@@ -104,7 +109,7 @@ function boot(){
   function activate(id){
     if(!worlds.has(id)){
       const scene=new T.Scene();
-      const environment=({tower:buildTower,port:buildPort,cruise:buildCruise})[id](scene,renderer);
+      const environment=({tower:buildTower,port:buildPort,cruise:buildCruise,metro:buildMetro})[id](scene,renderer);
       worlds.set(id,{scene,environment,sunlight:id==='tower'?skylight(scene):null});
     }
     const world=worlds.get(id);
@@ -114,10 +119,16 @@ function boot(){
     return world;
   }
   function canvasLabel(id){
+    // Crop the empty margins on the long station plan at the source.
+    // Cached projections and click selection both use these canvas sizes.
+    const station=id==='metro';
+    $('minimap').classList.toggle('station',station);
+    $('map').height=station?140:265;
     $('view').setAttribute('aria-label','拆弹倒计时 · '+locations[id].name+' 3D 游戏画面');
     $('panel-location').textContent=locations[id].name;
     locations[id].floors.forEach((name,i)=>{
       const layer=$('spawn-map-'+(i+1)),label=name+' · 复活点 '+(2*i+1)+' / '+(2*i+2);
+      layer.height=station?154:282;
       layer.previousElementSibling.textContent=label;
       layer.setAttribute('aria-label',label+' 与全员位置');
     });
@@ -160,7 +171,7 @@ function boot(){
   const siteStates=Array.from($('site-states').children);
   const markers=Array.from(document.querySelectorAll('.objective'),element=>({element,tag:element.querySelector('b'),label:element.querySelector('span')}));
   const p3=new T.Vector3(), ray=new T.Vector3(), facing=new T.Vector3();
-  const series=roundSeries();
+  let series=roundSeries();
   const sideButtons=$('side-picker').querySelectorAll('[data-side]');
   function newRound(){
     const {layout,round,side}=series.plan(locationId);
@@ -286,19 +297,27 @@ function boot(){
     observer=game.player;combat.reset();view.reset();
     motion.reset();
   }
+  function restoreManual(){
+    if(!manualSelection)return;
+    locationId=manualSelection.locationId;
+    series=manualSelection.series;
+    manualSelection=null;
+  }
   const highlight=scenePicker($('entry'),(id,direction)=>{
-    if(mode!=='menu'||locationId===id)return;
+    if(mode!=='menu'||(!manualSelection&&locationId===id))return;
+    restoreManual();
     locationId=id;
     prepareRound();drawEntry();saveSettings();
-    if(!reduced){
+    if(!reduced&&direction){
       canvas.animate([{transform:'translateX('+direction*8+'%)',opacity:.28},{transform:'none',opacity:1}],
         {duration:360,easing:'cubic-bezier(.15,.75,.25,1)'});
     }
   });
   function drawEntry(){
     highlight(locationId);
+    $('entry').dataset.random=String(!!manualSelection);
     const {round,side,layout,completed}=series.plan(locationId);
-    $('entry-layout').textContent='布局 '+(layout+1)+' / '+game.map.VARIANTS.length;
+    $('entry-layout').textContent='布局 '+(layout+1)+' / '+game.map.VARIANTS.length+(game.map===metroMap?' · '+game.variant.name:'');
     for(const site of game.sites)$('entry-'+site.call).textContent=floorLabel(site)+' '+site.call+' 点 · '+site.name;
     $('side-label').textContent=round===1?'首局选边':'本局阵营 · 自动换边';
     $('entry-progress').textContent=completed?'本布局已完成 '+sideName[completed]+' · 1 / 2':'本布局攻守进度 0 / 2';
@@ -306,6 +325,8 @@ function boot(){
       b.setAttribute('aria-pressed',String(side===b.dataset.side));
       b.disabled=round>1;
     }
+    $('random-label').textContent=manualSelection&&round===1?'重新抽取':'随机开局';
+    $('restore-selection').hidden=!manualSelection;
     $('start-label').textContent='进入'+locations[locationId].name+' · 第 '+round+' 局'+sideName[side];
     $('entry-starts').textContent=OPENING_SPAWNS[game.mapId][side].map(index=>{
       const point=game.spawnOptions[side][index];
@@ -368,7 +389,7 @@ function boot(){
       const target=changeMap?locations[locationId].name:next.completed?'同布局换边':'更换布局';
       $('panel-main').textContent='下一局 · '+target+' · '+sideName[next.side];
       $('panel-next').hidden=!changeMap;
-      $('panel-next').textContent='留在本图 · 布局 1';
+      $('panel-next').textContent='留在本图 · 布局 '+(series.plan(game.mapId).layout+1);
       drawSiteResults();
       $('result-scores').append(scoreboard);
       $('score-title').textContent='本局战绩';$('score-hint').hidden=true;
@@ -423,7 +444,8 @@ function boot(){
   function drawMap(toggle=false){
     const floor=mapFloor(observer,levelOf(observer),toggle);
     const site=game.sites.find(s=>levelOf(s)===floor);
-    $('map-floor').textContent=(floor+1)+'F '+locations[game.mapId].areas[floor];
+    const level=game.map===metroMap?'B'+(2-floor):(floor+1)+'F';
+    $('map-floor').textContent=level+' '+locations[game.mapId].areas[floor];
     $('map-caption').textContent=site.call+' 点 · '+site.name+(site.secured?' · 已拆除':'');
     const [map,...spawnMaps]=charts();
     map.draw(game,observer,floor);
@@ -626,6 +648,7 @@ function boot(){
         hudAt=0;
       }
       if(e.type==='step')world.environment.step?.(game,e);
+      if(e.type==='trainWarning')message('快车即将通过 · 对侧站台视线将被遮挡',3);
       if(e.type==='blast')world.environment.splash?.(game,e);
       if(e.type==='shot'&&e.surface==='floor'&&world.environment.splash){
         const [x,y,z]=e.to;
@@ -722,7 +745,10 @@ function boot(){
     const display=motion.sample(game,observer,budget*60);
     if(menuMode){
       const drift=reduced?0:Math.sin(now*.00018);
-      if(game.mapId==='cruise'){
+      if(game.mapId==='metro'){
+        camera.position.set(76.2+drift*.32,1.58,22.65);
+        camera.lookAt(59,1.75,18.25+drift*.42);
+      }else if(game.mapId==='cruise'){
         camera.position.set(-35+drift,13,-8.5);
         camera.lookAt(0,1.6,-11+drift);
       }else if(game.mapId==='port'){
@@ -778,6 +804,22 @@ function boot(){
     if(mode!=='menu'||game.player.team===b.dataset.side)return;
     series.chooseSide(b.dataset.side);
     prepareRound();drawEntry();
+  });
+  $('random-opening').addEventListener('click',()=>{
+    if(mode!=='menu')return;
+    const previous=manualSelection?{mapId:locationId,...series.plan(locationId)}:null;
+    // Preserve the whole manual rotation, including unfinished pairs on other maps.
+    manualSelection??={locationId,series};
+    const opening=randomOpening(id=>locations[id].map.VARIANTS,previous);
+    locationId=opening.mapId;
+    series=roundSeries(opening);
+    prepareRound();drawEntry();
+  });
+  $('restore-selection').addEventListener('click',()=>{
+    if(mode!=='menu'||!manualSelection)return;
+    restoreManual();
+    prepareRound();drawEntry();
+    $('random-opening').focus();
   });
   $('start').addEventListener('click',begin);
   $('pause').addEventListener('click',()=>panel('paused'));
@@ -897,7 +939,7 @@ function boot(){
   });
   $('adaptive').addEventListener('change',()=>{settings.adaptive=$('adaptive').checked;apply();saveSettings();});
   $('statistics').addEventListener('change',()=>toggleStatistics($('statistics').checked));
-  drawEntry();apply();$('start').disabled=false;
+  drawEntry();apply();$('start').disabled=false;$('random-opening').disabled=false;
   ui.progress.max=DEFUSE_TIME;
   $('support').textContent='防守方开局有 '+PREP_TIME+' 秒布防。进攻方 '+RESPAWN_TIME.unit+' 秒复活，防守方 '+RESPAWN_TIME.hostile+' 秒复活。';
   requestAnimationFrame(frame);
@@ -928,6 +970,12 @@ function createMap(canvas,map){
       b.fillStyle='#275e54';
       rect(b,(x1+x2)/2,(z1+z2)/2,x2-x1,z2-z1);
     }else for(const r of level?SLABS:[BOUNDS])rect(b,(r.x1+r.x2)/2,(r.z1+r.z2)/2,r.x2-r.x1,r.z2-r.z1);
+    if(map===metroMap&&!level){
+      b.fillStyle='#111e25';rect(b,58,36.5,116,5);
+      b.fillStyle='#b19a67';
+      for(const z of [35.6,37.4])rect(b,58,z,116,.25);
+      b.fillStyle='#38746c';rect(b,45.5,15.5,51,5);
+    }
     b.fillStyle='#61737a';
     const height=level*UPPER;
     for(const r of SOLIDS){
@@ -953,6 +1001,10 @@ function createMap(canvas,map){
     return best;
   },draw(game,observer,level,showRoster=false){
     ctx.drawImage(bases[level],0,0);
+    if(game.express&&!level){
+      const train=game.express,start=Math.max(BOUNDS.x1,train.x-train.w/2),end=Math.min(BOUNDS.x2,train.x+train.w/2);
+      ctx.fillStyle='#dea15b';rect(ctx,(start+end)/2,train.z,end-start,train.d);
+    }
     ctx.fillStyle='#6a9fa9';
     for(const pane of panes)if(levelOf(pane)===level&&!game.brokenGlass.has(pane))
       rect(ctx,pane.x,pane.z,Math.max(.36,pane.w),Math.max(.36,pane.d));

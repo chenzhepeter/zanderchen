@@ -3,21 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="在中心大厦、潮汐港和星澜号游轮上展开 5v5 单人拆弹对局。三分钟双点攻防，每局换边。">
-  <title>拆弹倒计时 · 中心大厦、潮汐港与星澜号</title>
+  <meta name="description" content="在中心大厦、潮汐港、星澜号和回声站展开 5v5 单人拆弹对局。三分钟双点攻防，每局换边。">
+  <title>拆弹倒计时 · 中心大厦、潮汐港、星澜号与回声站</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=4.2.4">
+  <link rel="stylesheet" href="style.css?v=5.0">
   <script defer src="../twowaters/vendor/three.min.js"></script>
   <script>
     // Keep nested imports on the same release as the entry point, even
     // when the browser still has older dependencies in its HTTP cache.
     {
-      const revision='4.2.4';
+      const revision='5.0';
       const modules=[
         'main','view-state','match','rounds','tower','port','equipment','roster','graphics',
         'audio','soundscape','presentation','characters','contacts','nameplates','firstperson',
         'explosion','model','scenery','finishes','wayfinding','skylight','port-scene','port-materials','harbor',
-        'cruise','cruise-scene','cruise-sunset','cruise-furniture','cruise-water'
+        'cruise','cruise-scene','cruise-sunset','cruise-furniture','cruise-water',
+        'metro','metro-flow','metro-scene','metro-hall','metro-track'
       ];
       const imports={};
       for(const name of modules)imports['./'+name+'.js']='./'+name+'.js?v='+revision;
@@ -41,7 +42,7 @@
       <header class="mast">
         <a href="../index.html">← 返回游戏库</a>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V4.2.4</b> 更新记录
+          <b>V5.0</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -63,9 +64,17 @@
             <svg viewBox="0 0 48 44" aria-hidden="true"><path d="M8 33 4 23h20l4-3h17l-8 13M8 23v-7h29l3 4M13 16v-6h17l4 6M19 10l-2-6h6l2 6M13 19.5h2m4 0h2m-3-6.5h2m4 0h2M9 27h23M3 34q3.5-3 7 0t7 0 7 0 7 0 7 0 7 0M3 39q3.5-3 7 0t7 0 7 0 7 0 7 0 7 0"/></svg>
             <span><small>03　AURORA</small>星澜号</span>
           </button>
+          <button type="button" data-scene="metro" aria-pressed="false" aria-label="回声站">
+            <svg viewBox="0 0 48 44" aria-hidden="true"><path d="M3 37V22a21 19 0 0 1 42 0v15M11 30V15q0-6 13-6t13 6v15q0 4-4 4H15q-4 0-4-4ZM11 23h26M24 15v8m-13-8h26M16 34l-7 7m23-7 7 7M14 37h20M19 12h10"/><circle cx="17" cy="28" r="1.7"/><circle cx="31" cy="28" r="1.7"/></svg>
+            <span><small>04　ECHO</small>回声站</span>
+          </button>
+          <button type="button" id="random-opening" title="随机抽取关卡、布局和首局阵营" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h2c6 0 8 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3.5-1.4 5-3.4M14 9.4C15.5 7.4 17 6 19 6h2m-3-3 3 3-3 3"/></svg>
+            <span><small>SHUFFLE</small><b id="random-label">随机开局</b></span>
+          </button>
           <button type="button" data-turn="1" aria-label="下一个场景" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
         </div>
-        <p id="entry-objectives" aria-live="polite"><b id="entry-layout"></b><span id="entry-A"></span><span id="entry-B"></span></p>
+        <div id="entry-objectives" aria-live="polite"><b id="entry-layout"></b><span id="entry-A"></span><span id="entry-B"></span><button type="button" id="restore-selection" hidden>恢复手选</button></div>
         <p class="entry-label"><b id="side-label">首局选边</b><span id="entry-progress"></span></p>
         <div id="side-picker" role="group" aria-labelledby="side-label" aria-describedby="entry-progress">
           <button type="button" data-side="unit" aria-label="进攻" aria-pressed="true">
@@ -78,7 +87,7 @@
           </button>
         </div>
         <p class="entry-label" id="entry-opening"><b>开局随机分组 · 2 + 3</b><span id="entry-starts" aria-live="polite"></span></p>
-        <button id="start" class="primary" disabled><span id="start-label">开始对局</span> <span aria-hidden="true">↗</span></button>
+        <button id="start" class="primary" disabled><span id="start-label" aria-live="polite">开始对局</span> <span aria-hidden="true">↗</span></button>
         <p id="support" role="status">正在加载场景…</p>
       </div>
       <footer class="entry-controls"><span><kbd>← →</kbd> 切换场景</span><span><kbd>W A S D</kbd> 移动</span><span><kbd>Shift</kbd> 加速跑</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 拾取补给 / 长按拆弹</span><span><kbd>M</kbd> 地图</span><span><kbd>Tab</kbd> 战绩</span></footer>
@@ -86,13 +95,28 @@
 
     <dialog id="versions" aria-labelledby="versions-title">
       <header>
-        <div><p class="eyebrow">拆弹倒计时 <b>／</b> 3 张地图</p><h2 id="versions-title">更新记录</h2></div>
+        <div><p class="eyebrow">拆弹倒计时 <b>／</b> 4 张地图</p><h2 id="versions-title">更新记录</h2></div>
         <form method="dialog"><button aria-label="关闭更新记录" autofocus>×</button></form>
       </header>
       <div class="version-log">
         <p class="release-date"><time datetime="2026-12-18">2026.12.18</time></p>
         <section>
-          <h3><b>V4.2.4</b> 复活点调整 <small>当前版本</small></h3>
+          <h3><b>V5.0</b> 回声站 <small>当前版本</small></h3>
+          <ul>
+            <li>第四张地图开放。穿过停运列车，争夺时钟票厅，或从对侧站台绕入夜市。两套布局分别考验快速支援和南北分守。</li>
+            <li>倒计时 2:00、1:00 快车进站。提前 3 秒响铃，车身会短暂挡住对侧站台的视线和火力。</li>
+            <li>随机开局移入地图栏。四张地图共 16 种关卡、布局与阵营组合，选好后再点进入。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V4.3</b> 随机开局</h3>
+          <ul>
+            <li>首页可从 12 种关卡、布局和攻守组合中随机抽取一组。先预览再进入，也可以重新抽取或恢复手选进度。</li>
+            <li>抽到布局 2 时，先在布局 2 打完攻守，再打布局 1，完成后换图。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V4.2.4</b> 复活点调整</h3>
           <ul>
             <li>三张地图的复活点移向地图或平台边缘。拉开双方开局距离，缩小同层两个复活点到目标的路程差。</li>
             <li>同一张图的两套布局共用开局点，部分备用复活点随目标换边。阵亡后按 1–4 选点，默认沿用上次的编号。</li>

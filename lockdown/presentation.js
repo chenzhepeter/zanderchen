@@ -7,6 +7,7 @@ import { Model, enamel, cloth, bevel } from './model.js';
 import { firstPerson } from './firstperson.js';
 import { contactShadows } from './contacts.js';
 import { explosions } from './explosion.js';
+import { metroMetal } from './soundscape.js';
 const T=globalThis.THREE;
 const ball=new T.SphereGeometry(1,12,9), tube=new T.CylinderGeometry(.89,1,1,12);
 const dark=surface(0x252b31,.67,.36), gun=surface(0x58636b,.44,.62), gear=surface(0x5e7181,.62,.39);
@@ -301,7 +302,10 @@ function impacts(scene){
       line.end.fromArray(e.to);
       line.until=game.time+.042;
     }
-    if(e.surface&&e.normal)scatter(game.time,e.to,e.normal,e.surface);
+    if(e.surface&&e.normal){
+      const steel=game.mapId==='metro'&&metroMetal(e.surface,e.to);
+      scatter(game.time,e.to,e.normal,steel?'frame':e.surface);
+    }
   }
   function scatter(now,origin,normal,surface,count=5){
     const spark=metal.has(surface),timber=wood.has(surface);

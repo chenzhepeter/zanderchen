@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { roundSeries, scenePicker } from '../rounds.js';
+import { randomOpening, roundSeries, scenePicker } from '../rounds.js';
 import { createMatch } from '../match.js';
 import * as tower from '../tower.js';
 import * as port from '../port.js';
 import * as cruise from '../cruise.js';
+import * as metro from '../metro.js';
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const scenes=Array.from(html.matchAll(/data-scene="([\w-]+)"/g),match=>match[1]);
-const maps={tower,port,cruise};
+const maps={tower,port,cruise,metro};
 const sides=Array.from(html.matchAll(/data-side="(\w+)"/g),match=>match[1]);
 
 function current(series,id){
@@ -23,16 +24,51 @@ function finish(series,id,status='won'){
   return series.finish(game);
 }
 
+test('random openings cover every map, layout and side equally and rerolls exclude only the current one',()=>{
+  const options=scenes.flatMap(mapId=>maps[mapId].VARIANTS.flatMap((_,layout)=>sides.map(side=>({mapId,layout,side}))));
+  assert.equal(options.length,16);
+  function drawAll(previous=null){
+    const count=options.length-(previous?1:0);
+    return Array.from({length:count},(_,i)=>randomOpening(id=>maps[id].VARIANTS,previous,()=>(i+.5)/count));
+  }
+  const draws=drawAll();
+  assert.deepEqual(new Set(draws),new Set(options));
+  for(const opening of draws){
+    assert.deepEqual(new Set(drawAll(opening)),new Set(draws.filter(choice=>choice!==opening)));
+  }
+});
+
+test('each random preview starts the selected match and plays both sides of both layouts before changing maps',()=>{
+  for(let i=0;i<16;i++){
+    const opening=randomOpening(id=>maps[id].VARIANTS,null,()=>i/16);
+    const {mapId,layout,side}=opening;
+    const series=roundSeries(opening);
+    const otherSide=sides.find(s=>s!==side);
+    const nextMap=scenes[(scenes.indexOf(mapId)+1)%scenes.length];
+    current(series,mapId); // Build the title preview first.
+    for(let step=0;step<4;step++){
+      const game=current(series,mapId);
+      assert.equal(game.mapId,mapId);
+      assert.equal(game.variant.id,maps[mapId].VARIANTS[step<2?layout:1-layout].id);
+      assert.equal(game.player.team,step%2?otherSide:side);
+      game.status=step%2?'won':'lost';
+      assert.equal(series.finish(game),step===3?nextMap:mapId);
+    }
+    assert.deepEqual(series.plan(mapId),{round:5,side,layout,completed:null});
+    assert.deepEqual(series.plan(nextMap),{round:5,side,layout:0,completed:null});
+  }
+});
+
 test('either opening side plays both roles on each layout before advancing to the next map',()=>{
-  assert.deepEqual(scenes,['tower','port','cruise']);
+  assert.deepEqual(scenes,['tower','port','cruise','metro']);
   assert.deepEqual(sides,['unit','hostile']);
   for(const [i,first] of scenes.entries())for(const opening of sides){
     const series=roundSeries();
     series.chooseSide(opening);
     let id=first;
-    for(let step=0;step<12;step++){
+    for(let step=0;step<16;step++){
       const side=step%2?sides.find(s=>s!==opening):opening;
-      assert.equal(id,scenes[(i+Math.floor(step/4))%3]);
+      assert.equal(id,scenes[(i+Math.floor(step/4))%scenes.length]);
       assert.equal(maps[id].VARIANTS.length,2);
       const layout=Math.floor(step/2)%2;
       assert.deepEqual(series.plan(id),{round:step+1,side,layout,completed:step%2?opening:null});
@@ -45,7 +81,7 @@ test('either opening side plays both roles on each layout before advancing to th
       series.chooseSide(side);
     }
     assert.equal(id,first);
-    assert.deepEqual(series.plan(id),{round:13,side:opening,layout:0,completed:null});
+    assert.deepEqual(series.plan(id),{round:17,side:opening,layout:0,completed:null});
   }
 });
 
@@ -115,23 +151,24 @@ function picker(){
 test('arrow buttons wrap in both directions and direct clicks animate towards the selected card',()=>{
   const {turns,tabs,moves}=picker();
   for(const button of [turns[0],turns[1],tabs[2],tabs[2],tabs[1]])button.dispatchEvent(new Event('click'));
-  assert.deepEqual(moves,[['cruise',-1],['tower',1],['cruise',1],['port',-1]]);
-  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','true','false']);
+  assert.deepEqual(moves,[['metro',-1],['tower',1],['cruise',1],['port',-1]]);
+  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','true','false','false']);
 });
 
 test('card press and keyboard update the selected map only on the active title screen',()=>{
   const {tabs,entry,page,send}=picker();
   tabs[1].dispatchEvent(new Event('click'));
   assert.equal(send('keydown',{code:'ArrowRight'}),'cruise');
-  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','false','true']);
+  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','false','true','false']);
+  assert.equal(send('keydown',{code:'ArrowRight'}),'metro');
   assert.equal(send('keydown',{code:'ArrowRight'}),'tower');
   const left={code:'ArrowLeft'};
-  assert.equal(send('keydown',left),'cruise');
-  assert.equal(send('keydown',{...left,repeat:true}),'cruise');
+  assert.equal(send('keydown',left),'metro');
+  assert.equal(send('keydown',{...left,repeat:true}),'metro');
   entry.hidden=true;
-  assert.equal(send('keydown',left),'cruise');
+  assert.equal(send('keydown',left),'metro');
   entry.hidden=false;page.querySelector=()=>({});
-  assert.equal(send('keydown',left),'cruise');
+  assert.equal(send('keydown',left),'metro');
 });
 
 test('horizontal swipes work both ways and ignore short drags and vertical scrolling',()=>{
@@ -146,7 +183,7 @@ test('horizontal swipes work both ways and ignore short drags and vertical scrol
   assert.equal(swipe(106,62),'port');
   assert.equal(swipe(142,159),'port');
   assert.equal(swipe(164,52),'tower');
-  assert.equal(swipe(164,52),'cruise');
+  assert.equal(swipe(164,52),'metro');
   assert.equal(swipe(10,64),'tower');
 });
 
@@ -158,6 +195,18 @@ test('trackpad momentum cannot undo a scene change',()=>{
   assert.equal(wheel(336,65),'port');
   assert.equal(wheel(600,42,63),'port');
   assert.equal(wheel(710,-41),'tower');
-  assert.equal(wheel(1020,-58),'cruise');
-  assert.equal(wheel(1030,-80),'cruise');
+  assert.equal(wheel(1020,-58),'metro');
+  assert.equal(wheel(1030,-80),'metro');
+});
+
+
+test('shuffle belongs to map selection and clicking the drawn card resumes manual mode',()=>{
+  const bar=html.match(/<div id="scene-picker"[\s\S]*?<\/div>/)[0];
+  assert.match(bar,/id="random-opening"/);
+  assert.doesNotMatch(bar,/id="start"/);
+  assert.equal(html.match(/id="random-opening"/g).length,1);
+  const {tabs,entry,moves}=picker();
+  entry.dataset.random='true';
+  tabs[0].dispatchEvent(new Event('click'));
+  assert.deepEqual(moves,[['tower',0]]);
 });

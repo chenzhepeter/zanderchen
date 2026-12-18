@@ -104,7 +104,7 @@ export function detail(parent,mat,geometry,x,y,z,w,h,d,shadow=false){
   m.position.set(x,y,z);m.scale.set(w,h,d);m.castShadow=shadow;m.receiveShadow=shadow;parent.add(m);return m;
 }
 
-function worldLight(renderer,scene) {
+export function worldLight(renderer,scene) {
   const studio=new T.Scene();
   studio.background=new T.Color(0x60788d);
   detail(studio,basic(0xffe4bd),unitBox,-7,2,0,1,8,10);

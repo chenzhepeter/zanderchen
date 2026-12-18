@@ -83,7 +83,7 @@ export function contactShadows(scene){
   batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
   scene.add(batch);
   const pose=new T.Object3D(),floor=new T.Vector4(),tread=new T.Vector4();
-  const unbounded=new T.Vector4(-100,-100,100,100);
+  const unbounded=new T.Vector4(-200,-200,200,200);
   const start=new T.Vector3(),end=new T.Vector3();
   let dx,dz;
   let count=0;

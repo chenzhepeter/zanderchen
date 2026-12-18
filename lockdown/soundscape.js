@@ -1,13 +1,15 @@
 import { BOUNDS, UPPER } from './tower.js';
 import * as port from './port.js';
 import * as cruise from './cruise.js';
+import * as metro from './metro.js';
 import { clamp, rayWorld } from './match.js';
 
 // Crossfade across the two office door lines instead of changing rooms at a
 // single coordinate. The city is most audible beside the outside facade.
-export function listenerZone(p,time,mapId=p.mapId){
+export function listenerZone(p,time,mapId=p.mapId,express=null){
   if(mapId==='port')return harborZone(p,time);
   if(mapId==='cruise')return cruiseZone(p,time);
+  if(mapId==='metro')return stationZone(p,time,express);
   const hall=clamp((15.5-Math.abs(p.x))/5,0,1);
   const edge=Math.min(p.x-BOUNDS.x1,BOUNDS.x2-p.x,p.z-BOUNDS.z1,BOUNDS.z2-p.z);
   const windows=clamp(1-edge/11,0,1);
@@ -28,6 +30,54 @@ const chillers=port.PROPS.filter(b=>b.kind==='reefer'&&b.y===0);
 const shed={x:-7,z:-20,w:24,d:12},cabin={x:18,z:14,w:10,d:8};
 const margin=(p,b)=>Math.min(b.w/2-Math.abs(p.x-b.x),b.d/2-Math.abs(p.z-b.z));
 const indoors=(p,b)=>clamp(.5+margin(p,b)/2,0,1);
+
+const carriage=metro.TRAIN.find(b=>b.kind==='car-roof');
+const openings=metro.EXPRESS_WALLS.filter(b=>b.kind==='track-sill');
+const switchboards=metro.PLATFORM.hard.filter(b=>b.h<=3.5);
+const steel=new Set(['express','car-panel','car-end','car-roof','lintel','step']);
+export function metroSurface(p){
+  if(metro.stairsAt(p.x,p.z))return 'stairs';
+  if(p.y>=UPPER/2)return p.x<22?'wet':'stone';
+  return margin(p,carriage)>=0?'metal':'stone';
+}
+
+// Use the same contact material for sound and the impact particles. Station
+// walls are tiled except for the steel panels and frames along the live track.
+export function metroMetal(kind,[x,y,z]){
+  if(kind==='track-wall')return y>.55&&y<3.08;
+  if(kind==='track-lintel')return y<3.1;
+  if(kind==='track-sill')return y>.91;
+  if(kind==='minor')return y<UPPER||x>30;
+  if(kind==='hard')return y<UPPER&&switchboards.some(b=>margin({x,z},b)>-.01);
+  if(kind==='floor')return y<UPPER/2&&margin({x,z},carriage)>=0;
+  return steel.has(kind);
+}
+
+function stationZone(p,time,express){
+  const high=clamp(p.y/UPPER,0,1);
+  const plaza=high*clamp((25-p.x)/6,0,1),car=(1-high)*indoors(p,carriage);
+  const rain=plaza*(.91+.09*Math.cos(.75*time));
+  let rumble=0,pan=0,pitch=68;
+  if(express){
+    // Distance to the nearest carriage. Ease the pan across the listener
+    // as the train passes, with a soft pulse at each of the four car joints.
+    const dx=express.x-p.x,dz=express.z-p.z;
+    const end=Math.max(0,Math.abs(dx)-express.w/2);
+    const gap=Math.min(...openings.map(b=>Math.max(0,Math.abs(p.x-b.x)-b.w/2)));
+    const level=(1-.76*high)*(1-.49*car)*(.52+.48*clamp(1-gap/8,0,1));
+    const joint=Math.max(0,Math.cos(dx*8*Math.PI/express.w))**3;
+    rumble=level*(.83+.24*joint)/(1+(end*end+dz*dz)/150);
+    const across=dx*.32,d=Math.hypot(across,dz);
+    pan=.78*(across*Math.cos(p.yaw)+dz*Math.sin(p.yaw))/Math.max(1,d);
+    pitch-=6*across/Math.max(1,d);
+  }
+  return {
+    hall:.85-.68*car-.74*plaza,room:.17+.62*car-.12*plaza,
+    air:.018-.01*car+.024*rain,airCutoff:740-320*car+3400*rain,
+    city:.009+.144*rumble,tone:264+1020*rumble,pan,
+    motor:.034*rumble,motorPan:pan,motorHz:pitch,
+  };
+}
 
 const stage=cruise.PROPS.find(b=>b.kind==='screen');
 const deckMargin=(p,r)=>Math.min(p.x-r.x1,r.x2-p.x,p.z-r.z1,r.z2-p.z);
@@ -166,25 +216,26 @@ export function createSoundscape(ctx,noise,room,mix){
       }
       clearAt=now+.14;
     },
-    update(observer,now,busy,mapId){
-      const zone=listenerZone(observer,now,mapId),level=busy?.57:1;
+    update(observer,now,busy,mapId,express){
+      const zone=listenerZone(observer,now,mapId,express),level=busy?.57:1;
       if(now>=clearAt){
         hall.setTargetAtTime(zone.hall,now,.18);
         office.setTargetAtTime(zone.room??1-zone.hall,now,.18);
       }
       air.gain.setTargetAtTime(zone.air*level,now,.42);
       air.frequency.setTargetAtTime(zone.airCutoff??540,now,.32);
-      outside.gain.setTargetAtTime((zone.sea??zone.city)*level,now,.57);
-      outside.frequency.setTargetAtTime(zone.tone,now,zone.sea?.35:.58);
+      outside.gain.setTargetAtTime((zone.sea??zone.city)*level,now,mapId==='metro'?.14:.57);
+      outside.frequency.setTargetAtTime(zone.tone,now,mapId==='metro'?.14:zone.sea?.35:.58);
       outside.pan.setTargetAtTime(zone.pan,now,.26);
       if(zone.motor&&!motor){
         const src=ctx.createOscillator(),side=ctx.createStereoPanner(),gain=ctx.createGain();
-        src.type='triangle';src.frequency.value=91;gain.gain.value=0;
+        src.type='triangle';src.frequency.value=zone.motorHz??91;gain.gain.value=0;
         src.connect(side).connect(gain).connect(mix);src.start();
         motor={src,side,gain};
       }
       if(motor){
-        motor.gain.gain.setTargetAtTime((zone.motor??0)*level,now,.34);
+        if(zone.motorHz)motor.src.frequency.setTargetAtTime(zone.motorHz,now,.11);
+        motor.gain.gain.setTargetAtTime((zone.motor??0)*level,now,mapId==='metro'?.14:.34);
         motor.side.pan.setTargetAtTime(zone.motorPan??0,now,.22);
       }
       return zone;
