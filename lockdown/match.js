@@ -3,7 +3,7 @@ import * as tower from './tower.js';
 import * as port from './port.js';
 import * as cruise from './cruise.js';
 import * as metro from './metro.js';
-import { updateExpress, stationApproach } from './metro-flow.js';
+import { stationApproach } from './metro-flow.js';
 import { GADGETS, TRAP_HITS_REQUIRED, nearestDoor, preparationAllows, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
 
 const { ROUND_TIME, DEFUSE_TIME, block } = tower;
@@ -17,8 +17,8 @@ export const PREP_TIME = 7;
 export const RESPAWN_TIME = {unit:5,hostile:8};
 export const SPAWN_DISTANCE = 14;
 export { SPAWN_DISTANCE as GUARD_SPAWN_DISTANCE };
-// Indices into the four regular respawn options. Both layouts on a map use
-// the same two starting areas per side, one on each level.
+// Indices into each team's respawn options. Both layouts on a map use
+// the same two starting areas per side. The subway attack starts below.
 export const OPENING_SPAWNS = {
   tower:{unit:[0,2],hostile:[1,3]},
   port:{unit:[0,3],hostile:[0,2]},
@@ -362,7 +362,7 @@ function openingSquad(game,team){
     const j=Math.floor(random(game)*(i+1));
     [starts[i],starts[j]]=[starts[j],starts[i]];
   }
-  // Two posts per floor. Only a third upstairs starter has to switch floors.
+  // Each starting area supplies two assignments. The fifth covers A.
   const jobs=[[0,2],[1,3]],occupied=[];
   return starts.map(startIndex=>{
     const anchor=game.spawnOptions[team][startIndex];
@@ -402,10 +402,7 @@ export function createMatch(variantId='server',round=1,spawnChoice=0,
   const attackers=openingSquad(game,'unit').map((spawn,slot)=>{
     const id=slot===0&&playerSide==='hostile'?5:slot;
     const actor=person(mapId,id,'unit',slot,spawn,id===0?playerLoadout:FRONT_KITS[(slot+3)%4]);
-    // On the station's upper deck the third attacker can take the isolated
-    // platform instead of immediately doubling back down the nearest stair.
-    const flank=map===metro&&actor.openingSlot===4&&spawn.y===map.UPPER;
-    const site=game.sites[flank?1:actor.openingSlot%2];
+    const site=game.sites[actor.openingSlot%2];
     actor.siteCall=site.call;
     const via=approaches?.[actor.openingSlot];
     if(id!==0&&via&&sameFloor(actor,via))actor.via=via;
@@ -608,7 +605,6 @@ function rebuild(game,changed){
   const {open,floors,glass}=terrainFor(game.map);
   game.solids=[...game.map.SOLIDS.filter(b=>!game.brokenGlass.has(b)),...game.wedges];
   game.rays=[...game.solids,...floors];
-  if(game.express)game.rays.push(game.express);
   const obstacles=[...glass.filter(b=>!game.brokenGlass.has(b)),...game.wedges];
   // Route plans and cached steps key off graph identity. No prior distance
   // field is safe after adding or removing a shortcut, even far from the edit.
@@ -848,9 +844,21 @@ function botGoal(game,a,b) {
   return lead?b:coverPoint(game,a);
 }
 
-function botEquipment(game,a,target,range,task){
+function botEquipment(game,a,target,range,task,site){
   if(task||a.checkKitAt>game.time)return;
   a.checkKitAt=game.time+1.30+random(game)*1.38;
+  // Smoke at the entrance screens the entire carriage or shelter. Save a
+  // grenade for the alarm and aim at the device, never at a hidden actor.
+  if(site.alarmGrenadeDelay!=null&&a.team==='hostile'){
+    const d=distance(a,site);
+    if(a.kit.grenade&&site.hold>site.alarmGrenadeDelay&&sameFloor(a,site)&&d>3&&d<14&&
+      clearLine(game,eye(a),[site.x,site.y+1.1,site.z],{smoke:false})&&
+      !game.devices.some(item=>item.key==='grenade'&&item.owner.team===a.team&&distance(item,site)<14)){
+      const dx=site.x-a.x,dz=site.z-a.z,r=Math.hypot(dx,dz);
+      if(useEquipment(game,a,'grenade',[dx/r,0,dz/r],equipmentWorld,r))return;
+    }
+    if(d<10&&target)return;
+  }
   if(target&&range>5&&range<=ATTACK_RANGE&&throwVisible(game,a,target)){
     const wantsSmoke=range>7.2&&(a.hp<66||a.profile.prefersSmoke);
     const key=wantsSmoke&&a.kit.smoke&&random(game)<.5?'smoke'
@@ -858,7 +866,7 @@ function botEquipment(game,a,target,range,task){
     if(!key)return;
     const dx=target.x-a.x,dz=target.z-a.z,r=Math.hypot(dx,dz);
     useEquipment(game,a,key,[dx/r,0,dz/r],equipmentWorld,r);
-  } else if(a.team==='hostile'&&!target&&distance(a,assignedSite(game,a))<11.8&&game.time-game.prepTime>10&&random(game)<.52){
+  } else if(a.team==='hostile'&&!target&&distance(a,site)<11.8&&game.time-game.prepTime>10&&random(game)<.52){
     const key=a.kit.trip?'trip':a.kit.decoy?'decoy':a.kit.wedge&&nearestDoor(game,a)?'wedge':null;
     if(key)useEquipment(game,a,key,aimVector(a),equipmentWorld);
   }
@@ -1016,7 +1024,7 @@ function updateBot(game,a,dt) {
   a.crouch=Boolean(atSite||resting&&inPosition||!responding&&!task&&!position&&threat&&a.stride<1.3);
   const delta=target?distance(a,target):Infinity;
   const fighting=!task&&target&&alive(target)&&visible(game,a,target);
-  botEquipment(game,a,fighting?target:null,delta,task||resting);
+  botEquipment(game,a,fighting?target:null,delta,task||resting,site);
   const trap=!task&&!target&&!resting&&a.trapTarget&&game.devices.includes(a.trapTarget)?a.trapTarget:null;
   // A bot that noticed a mine approaches cautiously while lining up shots.
   // It can still stumble into a close trap or miss while under pressure.
@@ -1040,9 +1048,8 @@ function walkBot(game,a,dt,goal,atSite=false,peeking=false,responding=false){
   const moving=!atSite&&k>.17;
   // Cover the approach from a shared spawn quickly. Slow down to hold an
   // angle on contact, and only re-sprint for a distant post or a public alarm.
-  const trainCover=game.express&&a.team==='unit'&&a.y<.5&&a.z>=39
-    &&Math.abs(a.x-game.express.x)<game.express.w/2&&!a.target;
-  a.sprinting=moving&&!a.crouch&&Boolean(trainCover||(a.team==='hostile'&&(
+  const tunnelRun=game.map===metro&&a.team==='unit'&&a.x<metro.STATION_X&&!a.target;
+  a.sprinting=moving&&!a.crouch&&Boolean(tunnelRun||(a.team==='hostile'&&(
     game.prepRemaining>0||(!a.target&&!a.plan&&distance(a,goal)>(responding?1.5:7)))));
   if(moving){
     x/=k;z/=k;
@@ -1359,11 +1366,9 @@ export function tick(game,dt,input={}) {
   const deadline=game.prepTime+ROUND_TIME;
   dt=Math.min(dt,deadline-game.time);
   if(dt<=0)return expireRound(game);
-  const previous=game.remaining;
   game.time+=dt;
   game.remaining=deadline-game.time;
   if(game.remaining<=1e-6)game.remaining=0;
-  if(game.map===metro)updateExpress(game,previous);
   if(game.remaining>0&&game.time>=game.beepAt){
     const site=game.sites.filter(site=>!site.secured).sort((a,b)=>distance(a,game.player)-distance(b,game.player))[0];
     game.events.push({type:'beep',site});

@@ -2,7 +2,7 @@
 // Defaults to 200 rounds for each layout at both 0 s and 7 s. Node 22+.
 import { availableParallelism } from 'node:os';
 import { isMainThread, parentPort, Worker } from 'node:worker_threads';
-import { createMatch, tick } from '../match.js';
+import { createMatch, OPENING_SPAWNS, tick } from '../match.js';
 import { ROUND_TIME, VARIANTS as tower } from '../tower.js';
 import { VARIANTS as port } from '../port.js';
 import { VARIANTS as cruise } from '../cruise.js';
@@ -22,7 +22,8 @@ function simulate({variantId,seed,first,prepTime}){
   const guard=game.actors.filter(a=>a.team==='hostile');
   if(attack.length!==5||guard.length!==5)throw new Error('Expected two five-person squads');
   game.actors=first==='unit'?[game.player,...attack,...guard]:[game.player,...guard,...attack];
-  const starts=[attack,guard].map(squad=>squad.filter(a=>a.startIndex<2).length);
+  const starts=[attack,guard].map(squad=>
+    squad.filter(a=>a.startIndex===OPENING_SPAWNS[game.mapId][a.team][0]).length);
   const prepGear=[];
   const deployed={decoy:0,trip:0,wedge:0},cleared={decoy:0,trip:0};
   const triggered={decoy:0,trip:0},trapHits={decoy:0,trip:0};

@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { play, score, startAudio, stepSurface, volume } from '../audio.js';
 import { blastSample, glassSample, hornSample, listenerZone, metroMetal, soundPath } from '../soundscape.js';
-import { updateExpress } from '../metro-flow.js';
 import * as metro from '../metro.js';
 import { block, UPPER } from '../tower.js';
 
@@ -38,35 +37,33 @@ test('harbor sound follows the quay, overhead cover and cold storage',()=>{
   assert.equal(step(-22,-8,2),'metal');
 });
 
-test('station ambience, footsteps and impacts follow the plaza, concourse, steps and old train',()=>{
+test('station footsteps and impacts follow the wet tracks, carriage and two dry platforms',()=>{
   const step=(x,z,y=0)=>stepSurface({x,y,z},'metro');
-  assert.equal(step(5,31,UPPER),'wet');
-  assert.equal(step(40,15.5,UPPER),'stone');
-  assert.equal(step(40,15.5),'metal');
-  assert.equal(step(40,10),'stone');
-  assert.equal(step(46,26,UPPER/2),'stairs');
-  assert.ok(metroMetal('express',[40,1,35])&&metroMetal('car-panel',[40,1,13]));
-  assert.ok(metroMetal('minor',[33,UPPER+1,26])&&!metroMetal('minor',[17,UPPER+1,31]));
-  assert.ok(!metroMetal('floor',[40,UPPER,15])&&metroMetal('floor',[40,0,15]));
-  const zone=(x,z,y=0)=>listenerZone({...listener,x,y,z},2,'metro');
-  const plaza=zone(5,31,UPPER),hall=zone(40,15,UPPER),coach=zone(40,15);
-  assert.ok(plaza.air>hall.air&&plaza.airCutoff>hall.airCutoff);
-  assert.ok(coach.room>hall.room&&hall.hall>plaza.hall);
+  assert.equal(step(15,18.5),'wet');
+  assert.equal(step(71.5,29.5),'wet');
+  assert.equal(step(71.5,18.5),'metal');
+  assert.equal(step(71.5,18.5,UPPER),'stone');
+  assert.equal(step(59,11),'stone');
+  assert.equal(step(60,38),'stone');
+  for(const r of metro.ROUTES)
+    assert.equal(step((r.x1+r.x2)/2,(r.top+r.bottom)/2,UPPER/2),r.id==='breach'?'stone':'stairs');
+  assert.ok(metroMetal('car-panel',[71,1,16]));
+  assert.ok(metroMetal('floor',[71,0,18])&&!metroMetal('floor',[71,UPPER,18]));
+  assert.ok(metroMetal('minor',[71,1,24])&&!metroMetal('hard',[71,1,24]));
+  for(const b of metro.HALL.hard)assert.equal(metroMetal(b.kind,[b.x,b.y+.5,b.z]),b.h<3.3);
 });
 
-test('express sweeps along the track, muffled behind panels and upstairs',()=>{
-  const game={map:metro,rays:[],events:[]};
-  const at=(remaining,x=40,y=0,yaw=0)=>{
-    game.remaining=remaining;
-    updateExpress(game,remaining+.01);
-    return listenerZone({...listener,x,y,z:32,yaw},2,'metro',game.express);
-  };
-  const entering=at(120),left=at(117),right=at(115);
-  assert.ok(left.motor>entering.motor&&right.motor===left.motor);
-  assert.ok(left.motorHz>right.motorHz&&left.pan<0&&right.pan>0);
-  assert.ok(at(115,40,0,Math.PI).pan<0);
-  assert.ok(at(115,51).motor<right.motor&&at(115,40,UPPER).motor<right.motor);
-  assert.equal(at(109).motor,0);
+test('damaged arches leak, the cable stays stationary and cramped areas shorten the echo',()=>{
+  const at=(x,z,y=0,yaw=0,t=1)=>listenerZone({x,y,z,yaw},t,'metro');
+  const arch=at(10,15),track=at(26,31),service=at(25,48),car=at(71.5,18.5),hall=at(71.5,18.5,UPPER);
+  assert.ok(track.hall>service.hall&&track.air>service.air);
+  assert.ok(car.room>hall.room&&car.hall<hall.hall&&car.air<hall.air);
+  assert.ok(arch.motor>0&&arch.motorPan>0&&at(10,15,0,Math.PI).motorPan<0);
+  assert.equal(at(10,15,0,0,90).motorPan,arch.motorPan);
+  assert.equal(track.motor,0);
+  assert.ok(track.drip>service.drip&&track.tone>service.tone);
+  assert.ok(track.pan>0&&at(26,31,0,Math.PI).pan<0);
+  assert.ok(at(60,22).drip>at(60,22,UPPER).drip&&at(60,22).drip>at(60,19).drip);
 });
 
 test('a slab muffles a source more than an open atrium, glass less than a wall',()=>{
@@ -323,36 +320,29 @@ test('rounds share the audio graph, silence cancels queued notes, and alerts hav
     assert.ok(!active().some(s=>s.buffer===horn||s.frequency?.value===91));
   });
 
-  await t.test('station gives a single descending chime before each pass and ducks the motor during a defuse',()=>{
+  await t.test('station shares the ambient loops and yields to defusing and combat',()=>{
     startAudio(.6);
-    const station={...game,map:metro,mapId:'metro',player:{...listener,x:40,z:32},sites:[{hold:0}],rays:[],events:[]};
-    const advance=(previous,remaining)=>{
-      station.remaining=remaining;
-      updateExpress(station,previous);
-      for(const e of station.events.splice(0))play(station,e);
-      ctx.currentTime+=.2;
-    };
-    advance(123.1,123);
-    advance(123,122.9);
-    assert.equal(active().length,2);
-    const [high,low]=active();
-    assert.ok(high.frequency.value>low.frequency.value&&high.startAt<low.startAt);
-    advance(122.9,117);
-    score(station);
-    const motor=active().find(s=>s.type==='triangle'&&s.frequency.value>68&&s.frequency.value<75);
-    const [side]=motor.outputs,[level]=side.outputs,gain=level.gain.value;
-    assert.ok(gain>0&&side.pan.value<0);
+    const station={...game,map:metro,mapId:'metro',player:{...listener,x:10,z:15},sites:[{hold:0}]};
+    const advance=dt=>{station.time+=dt;ctx.currentTime+=dt;score(station);};
+    const drips=()=>active().filter(s=>s.frequency?.value>2100);
+    advance(.2);
+    const cable=active().find(s=>s.type==='triangle'&&s.frequency.value===100);
+    const [side]=cable.outputs,[level]=side.outputs,gain=level.gain.value;
+    assert.ok(gain>0&&side.pan.value>0);
     station.sites[0].hold=1;
-    advance(117,115);
-    score(station);
-    assert.ok(level.gain.value<gain&&side.pan.value>0);
-    advance(115,109);
-    score(station);
+    advance(4);
+    assert.ok(level.gain.value<gain);
+    assert.equal(drips().length,0);
+    station.sites[0].hold=0;
+    play(station,{type:'shot',actor:station.player,weapon:0});
+    advance(.2);
+    assert.equal(drips().length,0);
+    advance(2);
+    assert.equal(drips().length,1);
+    station.player.x=71.5;station.player.z=18.5;
+    advance(.2);
     assert.equal(level.gain.value,0);
     assert.equal(loops().length,2);
-    const before=active().length;
-    advance(63.1,63);
-    assert.equal(active().length,before+2);
     volume(0);
     assert.equal(active().length,0);
   });

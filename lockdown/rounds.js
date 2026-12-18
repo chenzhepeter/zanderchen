@@ -3,6 +3,17 @@ export function nextLocation(id){
   return rotation[(rotation.indexOf(id)+1)%rotation.length];
 }
 
+// Only layout 3 stored the south tunnel as the second attacker choice.
+// Other versions use four choices and already have the correct indices.
+export function savedSpawnChoice(saved,mapId,team){
+  const key=mapId==='tower'?'spawnPreference':mapId+'SpawnPreference';
+  const index=saved?.[key]?.[team];
+  if(!Number.isInteger(index)||index<0||index>3)return 0;
+  if(mapId==='tower'&&!saved.spawnLayout&&index===1)return 2;
+  if(mapId==='metro'&&team==='unit'&&saved.spawnLayout===3)return index===1?2:0;
+  return index;
+}
+
 // Each map / layout / side combination has one ticket. Rerolls skip the current one.
 export function randomOpening(variantsFor,previous=null,random=Math.random){
   const choices=[];
@@ -51,7 +62,7 @@ export function scenePicker(entry,onSelect){
   }
   controls.querySelectorAll('[data-turn]').forEach(b=>b.addEventListener('click',()=>choose(+b.dataset.turn)));
   tabs.forEach((b,i)=>b.addEventListener('click',()=>{
-    if(current!==i||entry.dataset.random==='true')onSelect(b.dataset.scene,Math.sign(i-current));
+    if(current!==i||b.dataset.scene==='random')onSelect(b.dataset.scene,Math.sign(i-current));
   }));
   entry.addEventListener('pointerdown',e=>{
     if(!e.isPrimary||e.button!==0||e.target.closest('a,button:not(#scene-picker button)'))return;

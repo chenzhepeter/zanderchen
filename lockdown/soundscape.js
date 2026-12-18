@@ -6,10 +6,10 @@ import { clamp, rayWorld } from './match.js';
 
 // Crossfade across the two office door lines instead of changing rooms at a
 // single coordinate. The city is most audible beside the outside facade.
-export function listenerZone(p,time,mapId=p.mapId,express=null){
+export function listenerZone(p,time,mapId=p.mapId){
   if(mapId==='port')return harborZone(p,time);
   if(mapId==='cruise')return cruiseZone(p,time);
-  if(mapId==='metro')return stationZone(p,time,express);
+  if(mapId==='metro')return stationZone(p,time);
   const hall=clamp((15.5-Math.abs(p.x))/5,0,1);
   const edge=Math.min(p.x-BOUNDS.x1,BOUNDS.x2-p.x,p.z-BOUNDS.z1,BOUNDS.z2-p.z);
   const windows=clamp(1-edge/11,0,1);
@@ -32,50 +32,50 @@ const margin=(p,b)=>Math.min(b.w/2-Math.abs(p.x-b.x),b.d/2-Math.abs(p.z-b.z));
 const indoors=(p,b)=>clamp(.5+margin(p,b)/2,0,1);
 
 const carriage=metro.TRAIN.find(b=>b.kind==='car-roof');
-const openings=metro.EXPRESS_WALLS.filter(b=>b.kind==='track-sill');
-const switchboards=metro.PLATFORM.hard.filter(b=>b.h<=3.5);
-const steel=new Set(['express','car-panel','car-end','car-roof','lintel','step']);
+const cabinets=metro.HALL.hard.filter(b=>b.h<3.3);
+const steel=new Set(['car-panel','car-end','car-roof','lintel','step','minor']);
+const leaks=[[12,15],[28,31],[60,22],[88,25]];
 export function metroSurface(p){
-  if(metro.stairsAt(p.x,p.z))return 'stairs';
-  if(p.y>=UPPER/2)return p.x<22?'wet':'stone';
-  return margin(p,carriage)>=0?'metal':'stone';
+  const ramp=metro.stairsAt(p.x,p.z);
+  if(ramp)return ramp.id==='breach'?'stone':'stairs';
+  if(p.y>=UPPER/2)return 'stone';
+  if(margin(p,carriage)>=0)return 'metal';
+  const tracks=p.x<metro.STATION_X?p.z<34:p.x<108&&p.z>=16&&p.z<33;
+  return tracks?'wet':'stone';
 }
 
-// Use the same contact material for sound and the impact particles. Station
-// walls are tiled except for the steel panels and frames along the live track.
+// Use the same contact material for sound and the impact particles.
 export function metroMetal(kind,[x,y,z]){
-  if(kind==='track-wall')return y>.55&&y<3.08;
-  if(kind==='track-lintel')return y<3.1;
-  if(kind==='track-sill')return y>.91;
-  if(kind==='minor')return y<UPPER||x>30;
-  if(kind==='hard')return y<UPPER&&switchboards.some(b=>margin({x,z},b)>-.01);
+  if(kind==='hard')return y>=UPPER&&cabinets.some(b=>margin({x,z},b)>-.01);
   if(kind==='floor')return y<UPPER/2&&margin({x,z},carriage)>=0;
   return steel.has(kind);
 }
 
-function stationZone(p,time,express){
+function stationZone(p,time){
   const high=clamp(p.y/UPPER,0,1);
-  const plaza=high*clamp((25-p.x)/6,0,1),car=(1-high)*indoors(p,carriage);
-  const rain=plaza*(.91+.09*Math.cos(.75*time));
-  let rumble=0,pan=0,pitch=68;
-  if(express){
-    // Distance to the nearest carriage. Ease the pan across the listener
-    // as the train passes, with a soft pulse at each of the four car joints.
-    const dx=express.x-p.x,dz=express.z-p.z;
-    const end=Math.max(0,Math.abs(dx)-express.w/2);
-    const gap=Math.min(...openings.map(b=>Math.max(0,Math.abs(p.x-b.x)-b.w/2)));
-    const level=(1-.76*high)*(1-.49*car)*(.52+.48*clamp(1-gap/8,0,1));
-    const joint=Math.max(0,Math.cos(dx*8*Math.PI/express.w))**3;
-    rumble=level*(.83+.24*joint)/(1+(end*end+dz*dz)/150);
-    const across=dx*.32,d=Math.hypot(across,dz);
-    pan=.78*(across*Math.cos(p.yaw)+dz*Math.sin(p.yaw))/Math.max(1,d);
-    pitch-=6*across/Math.max(1,d);
+  const car=(1-high)*indoors(p,carriage);
+  const tunnel=clamp((metro.STATION_X+3-p.x)/7,0,1)*(1-high);
+  const service=tunnel*clamp((p.z-34)/8,0,1);
+  const gust=.5+.5*Math.sin(.57*time+.4*Math.cos(time*1.37));
+  const cos=Math.cos(p.yaw),sin=Math.sin(p.yaw);
+  const side=(x,z)=>(x*cos+z*sin)/Math.max(1,Math.hypot(x,z))*.7;
+  // One shared hiss for water spilling through the broken roof. Blend
+  // overlapping sources before panning, so crossing a midpoint is seamless.
+  let weight=0,pan=0;
+  for(const [x,z] of leaks){
+    const dx=x-p.x,dz=z-p.z,level=clamp(1-Math.hypot(dx,dz,p.y)/14,0,1)**2;
+    weight+=level;
+    pan+=level*side(dx,dz);
   }
+  const drip=weight*(1-.8*car);
+  const cable=clamp(1-Math.hypot(12-p.x,15-p.z,p.y)/11,0,1);
   return {
-    hall:.85-.68*car-.74*plaza,room:.17+.62*car-.12*plaza,
-    air:.018-.01*car+.024*rain,airCutoff:740-320*car+3400*rain,
-    city:.009+.144*rumble,tone:264+1020*rumble,pan,
-    motor:.034*rumble,motorPan:pan,motorHz:pitch,
+    hall:.78+.18*tunnel-.51*service-.64*car,room:.16+.53*service+.61*car,
+    air:(.016+.013*tunnel+.007*gust)*(1-.60*car-.38*service),
+    airCutoff:710+490*tunnel-330*car-530*service,
+    city:.009+.036*drip,tone:290+2400*drip,pan:weight?pan/weight:0,drip,
+    // The exposed cable in the west arch buzzes in place.
+    motor:.009*cable*(.89+.11*Math.sin(time*13)),motorPan:side(12-p.x,15-p.z),motorHz:100,
   };
 }
 
@@ -216,8 +216,8 @@ export function createSoundscape(ctx,noise,room,mix){
       }
       clearAt=now+.14;
     },
-    update(observer,now,busy,mapId,express){
-      const zone=listenerZone(observer,now,mapId,express),level=busy?.57:1;
+    update(observer,now,busy,mapId){
+      const zone=listenerZone(observer,now,mapId),level=busy?.57:1;
       if(now>=clearAt){
         hall.setTargetAtTime(zone.hall,now,.18);
         office.setTargetAtTime(zone.room??1-zone.hall,now,.18);

@@ -1,72 +1,41 @@
-import { block, UPPER } from './tower.js';
+import { UPPER } from './metro.js';
 
-// The leading end enters the west tunnel at 2:00 and 1:00. At 20 m/s
-// the 80 m consist covers any one sight line for four seconds.
-const arrivals=[120,60];
-export const TRACK_Z=36.5;
-export const TRAIN_LENGTH=80;
-const speed=20;
-
-export function updateExpress(game,previous){
-  const t=game.remaining;
-  const arrival=t>90?arrivals[0]:arrivals[1];
-  game.trainWarning=t>arrival&&t<=arrival+3;
-  if(game.trainWarning&&previous>arrival+3)game.events.push({type:'trainWarning'});
-  const front=(arrival-t)*speed;
-  if(front<0||front>game.map.BOUNDS.x2+TRAIN_LENGTH){
-    if(game.express){
-      game.rays.splice(game.rays.indexOf(game.express),1);
-      game.express=null;
-    }
-    return;
-  }
-  // The tracks are always fenced. Only the ray list changes, so the nav
-  // graph and its distance fields survive the entire pass.
-  if(!game.express){
-    game.express=block(0,TRACK_Z,TRAIN_LENGTH,3.5,3.5,0,'express');
-    game.rays.push(game.express);
-  }
-  game.express.x=front-TRAIN_LENGTH/2;
-}
-
-const hall=(x,z)=>({x,z,y:UPPER});
-const platform=(x,z)=>({x,z,y:0});
-// These waypoints are mid-route commitments, never opponent positions.
+const platform=(x,z)=>({x,z,y:0}),hall=(x,z)=>({x,z,y:UPPER});
+// Each waypoint is public terrain, never an enemy position. Reach the
+// station through the tunnels before committing to a staircase or car.
 const lanes={
-  train:[platform(23.5,15.5),platform(42,15.5),platform(66.5,15.5)],
-  north:[platform(32,6),platform(52,7),platform(73.5,7)],
-  south:[platform(40,27),platform(48,32),platform(67,32)],
-  gates:[hall(35,27),hall(46,16),hall(61,17)],
-  market:[hall(31,45),hall(52,46),hall(66,40)],
-  bypass:[platform(28,50),platform(67,42.5),hall(82,39)],
-  escalator:[platform(46,32),hall(46,20)],
+  train:[platform(40,18.5),platform(49.5,18.5),platform(59,18.5)],
+  north:[platform(39,14.5),platform(50,14.5),platform(61,14.5)],
+  rail:[platform(41,28),platform(59,22),platform(66.5,18.5)],
+  tail:[platform(41,17),hall(50,3)],
+  escape:[platform(28,48.5),platform(52,48.5),hall(55,38)],
+  south:[platform(44,29),platform(70,33),hall(71,45)],
+  bridge:[platform(44,26),platform(62,14),hall(62,3)],
 };
 
 function chooseLane(game,a,site){
-  const slot=a.openingSlot,night=game.variant.id==='metro-night';
-  const busy=lane=>game.actors.filter(b=>b!==a&&b.team==='unit'&&b.hp>0&&b.station?.lane===lane&&b.station.active).length;
-  // After two unsuccessful runs, try the other approach on the same floor.
-  const alternate=(slot%4>=2)!==(a.life%4>=2);
+  const slot=a.openingSlot,split=game.variant.id==='metro-night';
+  const busy=lane=>game.actors.some(b=>b!==a&&b.team==='unit'&&b.hp>0&&b.station?.lane===lane&&b.station.active);
+  const escape=a.z>40;
+  // Prefer a nearby approach on respawn, rotating away from the lane of
+  // a failed run. A turn through either cross-passage remains possible.
   if(site.call==='A'){
-    if(a.y>2)return null;
-    // On the split layout the north service entrance leads straight to A.
-    // Use it before sending a reserve or the third starter across the tracks.
-    if(night&&(a.z<10||slot===4||game.remaining<42)&&busy('north')<2)return 'north';
-    if(!alternate&&busy('train')<2)return 'train';
-    return night?'south':'north';
+    if(escape)return 'rail';
+    const order=slot===4||split&&slot===0?['north','train','rail']:
+      slot===2?['rail','north','train']:['train','north','rail'];
+    return order.find(k=>!busy(k)&&k!==a.station?.lane)??order[0];
   }
-  if(a.y<2)return 'escalator';
-  if(night&&a.life>0&&a.z>25&&!busy('market'))return 'market';
-  if(!busy('bypass')&&game.remaining>50&&(slot===4||a.life>0&&a.life%3===1&&alternate))return 'bypass';
-  return alternate?'market':'gates';
+  if(escape)return 'escape';
+  const order=slot===3?['escape','south','bridge']:split?['south','escape','tail']:['tail','bridge','south'];
+  return order.find(k=>!busy(k)&&k!==a.station?.lane)??order[0];
 }
 
 export function stationApproach(game,a,site){
   let plan=a.station;
   if(!plan||plan.life!==a.life){
     a.via=null;
-    const lane=a.x<20?chooseLane(game,a,site):null;
-    plan=a.station={lane,life:a.life,site:site.call,at:0,active:!!lane,until:game.time+(lane==='bypass'?35:23)};
+    const lane=a.x<36?chooseLane(game,a,site):null;
+    plan=a.station={lane,life:a.life,site:site.call,at:0,active:!!lane,until:game.time+23};
   }
   if(!plan.active)return null;
   if(plan.site!==site.call||game.time>plan.until||game.remaining<25||site.hold>0){

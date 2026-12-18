@@ -1,13 +1,17 @@
-// Echo Station, B2. Both passenger platforms and the old local train are
-// stationary. Only the express on the fenced-off through line is animated.
+// Echo Station · B2. The west tunnel opens onto a fixed, traversable train.
+// All actionable openings and seat partitions are shared with the raycast model.
 import { Model } from './model.js';
-import { PLATFORM, TRAIN, EXPRESS_WALLS, DOOR_LINTELS, ROUTES, UPPER } from './metro.js';
+import { TRAIN, CARS } from './metro.js';
+
+function sequence(seed=7183){
+  return ()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+}
 
 const T=globalThis.THREE,half=Math.PI*.5;
 const both=[-1,1],yaw=s=>s>0?0:Math.PI;
-const ink=0x14212d,black=0x0d161e,steel=0x596d78,rail=0x93a7ae,silver=0xc1d0d2,ivory=0xe5e9e5;
-const green=0x007772,mint=0x43c9ae,amber=0xf2ad32,scarlet=0xb94224,indigo=0x234d65;
-const cool=0xd7f7ff,warm=0xffe5a8;
+const ink=0x14212d,black=0x0d161e,steel=0x51636a,rail=0x93a7ae,silver=0xa3b2ac,ivory=0xc0c2ad;
+const green=0x226763,mint=0x508c83,amber=0xd59441,indigo=0x234d65;
+const cool=0xb6e7ff,warm=0xffb66c;
 
 function batch(group,name,geometry,material){
   const mesh=new T.Mesh(geometry,material);
@@ -46,15 +50,15 @@ function printing(group){
   function ring(x,y,r,color,thickness){
     ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.strokeStyle=color;ctx.lineWidth=thickness;ctx.stroke();
   }
-  for(const [i,title,sub] of [[0,'回 声 站','ECHO STATION'],[1,'北检修库','NORTH DEPOT'],[2,'站厅　↑','CONCOURSE'],[3,'老线站台','LOCAL TRAINS']]){
+  for(const [i,title,sub] of [[0,'回 声 站','ECHO STATION'],[1,'北台信号室','SIGNAL CONTROL'],[2,'站厅　↑','CONCOURSE'],[3,'应急通道','SERVICE ACCESS']]){
     panel(i);
     ring(74,72,43,jade,8);text('04',50,86,41,chalk);
-    text(title,148,78,59,chalk);text(sub,150,117,25,jade);
+    text(title,148,78,59,chalk,260);text(sub,150,117,25,jade,260);
     box(423,9,68,126,'#1c4655');text('B2',432,85,38,chalk);
   }
   panel(4);
   box(12,10,109,124,yellow);text('»',40,102,101,dark);
-  text('快车通过',148,76,54,yellow);text('EXPRESS   /   08',150,117,26,chalk);
+  text('严禁通行',148,76,54,yellow);text('NO ENTRY',150,117,26,chalk);
   panel(5,'#102027');
   text('停 运',30,97,69,yellow);text('NOT IN',270,61,31,yellow);text('SERVICE',270,101,31,yellow);
   for(let x=8;x<504;x+=5)box(x,10,1,123,'#0b151961');
@@ -78,22 +82,19 @@ function printing(group){
   for(let i=0;i<3;i++){
     panel(10+i,'#00625d');
     text('0'+(i+1),25,107,95,chalk);box(157,27,4,88,jade);
-    text('海 岸 线',189,71,43,chalk);text('COASTAL   /   04',191,112,24,chalk);
+    text('回 声 站',189,71,43,chalk);text('ECHO   /   04',191,112,24,chalk);
   }
-  panel(13,'#e4eae6');
-  text('回声站',30,80,59,dark);text('ECHO STATION',32,118,23,'#166359');
-  box(291,26,5,92,'#01685a');text('04',333,105,94,'#00645c');
-  panel(14,'#253c4b');
-  const sky=ctx.createLinearGradient(0,10,0,134);
-  sky.addColorStop(0,'#cd7880');sky.addColorStop(.78,'#f4c98b');sky.addColorStop(1,'#1e6377');
-  box(253,8,252,128,sky);
-  ctx.fillStyle='#fff1b2';ctx.beginPath();ctx.arc(433,70,34,0,Math.PI*2);ctx.fill();
-  for(let k=0;k<4;k++)box(298+17*k,107-10*k,171-36*k,10,dark);
-  box(346,65,17,14,dark);box(293,118,195,3,chalk);
-  text('星 澜 号',24,74,43,chalk);text('A U R O R A',27,112,22,yellow);
-  panel(15,dark);
-  text('站 台',26,84,61,chalk);text('PLATFORM',30,117,22,jade);
-  text('B2',310,107,105,jade);
+
+  for(const [n,label,sub] of [[13,'北站台','NORTH'],[14,'南站台','SOUTH'],[15,'应急道','SERVICE']]){
+    panel(n);
+    text(label,29,83,61,chalk);text(sub,30,116,25,jade);
+    text('B2',307,107,103,n===15?yellow:jade);
+  }
+  // Abrasion and broken paint on old enamel, shared across all LODs.
+  ctx.resetTransform();
+  const rnd=sequence();
+  for(let i=0;i<5800;i++)box(rnd()*sheet.width,rnd()*sheet.height,
+    1+rnd()**5*17,rnd()*3,'#11131648');
 
   const pos=[],uv=[],idx=[];
   function sign(i,x,y,z,width,height,angle=0){
@@ -109,184 +110,27 @@ function printing(group){
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);
-    batch(group,'B2 · 站名、方向与线路图',g,new T.MeshBasicMaterial({map:texture(sheet)}));
+    batch(group,'B2 · 站名、方向与线路图',g,new T.MeshBasicMaterial({map:texture(sheet),color:0xc1c5bc}));
   }
   return {sign,finish};
 }
 
-// Rectangular glazed ceramic tiles, bevels and dark grout. Project in metres
-// so the coursing stays straight across the whole platform and its niches.
-function ceramic(group,model){
-  const canvas=document.createElement('canvas');canvas.width=canvas.height=512;
-  const ctx=canvas.getContext('2d');
-  ctx.fillStyle='#66727d';ctx.fillRect(0,0,512,512);
-  for(let row=0;row<16;row++)for(let col=-1;col<8;col++){
-    const x=col*64+row%2*32,y=row*32;
-    const value=211+(row*43+col*71+row*col*13)%24;
-    ctx.fillStyle='rgb('+value+','+(value+3)+','+(value+4)+')';ctx.fillRect(x+1,y+1,62,30);
-    ctx.fillStyle='#ffffff8c';ctx.fillRect(x+2,y+2,60,2);
-    ctx.fillStyle='#28383c40';ctx.fillRect(x+2,y+28,60,3);
-  }
-  const map=texture(canvas);map.wrapS=map.wrapT=T.RepeatWrapping;
-  const g=model.geometry(),{position:p,normal:n,uv}=g.attributes;
-  for(let i=0;i<p.count;i++){
-    uv.setXY(i,(Math.abs(n.getX(i))>.5?p.getZ(i):p.getX(i))/2.56,
-      (Math.abs(n.getY(i))>.5?p.getZ(i):p.getY(i))/2.56);
-  }
-  batch(group,'B2 · 釉面砖',g,new T.MeshStandardMaterial({vertexColors:true,map,metalness:.09,roughness:.51}));
-}
-
-// Bolt-on details use local X along the longest face of the obstacle.
-function frame(b){
-  const turned=b.d>b.w;
-  const at=(x,y,z)=>[b.x+(turned?z:x),y,b.z+(turned?-x:z)];
-  const box=(model,color,x,y,z,w,h,d)=>model.box(color,...at(x,y,z),w,h,d,0,turned?half:0);
-  const face=s=>yaw(s)+(turned?half:0);
-  return {at,box,face,l:Math.max(b.w,b.d),d:Math.min(b.w,b.d)};
-}
-
-function furniture({matte,metal,tiles,lit,detail,sign},b,i){
-  const {at,box,l,d,face}=frame(b),h=b.h;
-  const high=h>3.5,low=h<1.6;
-  const service=b.z<8||b.x>85;
-  if(high){
-    box(tiles,service?0x98aeae:0xd4dcd7,0,h/2,0,l,h,d);
-    box(metal,ink,0,.145,0,l+.055,.29,d+.055);
-    box(matte,service?indigo:green,0,2.35,0,l+.039,.43,d+.039);
-    box(metal,silver,0,2.07,0,l+.058,.059,d+.058);
-    box(metal,steel,0,h-.18,0,l+.049,.36,d+.049);
-    for(const s of both){
-      box(metal,steel,s*(l*.5-.055),1.79,0,.13,3.58,d+.081);
-      if(l<2.7)continue;
-      const span=Math.min(3.45,l-.58);
-      const board=service?1:i%3===1?14:13;
-      box(metal,ink,0,1.42,s*(d*.5+.033),span+.077,.87,.082);
-      sign(board,...at(0,1.42,s*(d*.5+.081)),span,.8,face(s));
-      box(lit,cool,0,1.9,s*(d*.5+.071),span,.045,.068);
-    }
-    return;
-  }
-  // Low cable trunks and tall switchboards share the same box collision.
-  const body=low?[0x536979,0x4e7571,0x806a46][i%3]:0x91a5ad;
-  box(metal,body,0,h*.5,0,l,h,d);
-  box(matte,ink,0,.085,0,l+.025,.17,d+.025);
-  box(metal,low?steel:silver,0,h-.056,0,l+.047,.116,d+.047);
-  const count=Math.max(1,Math.round(l/(low?1.65:1.15))),panel=l/count;
-  for(const s of both){
-    const z=s*(d/2+.02);
-    for(let j=0;j<count;j++){
-      const x=(j-(count-1)*.5)*panel;
-      box(metal,ink,x,h/2,z,panel-.054,h-.39,.05);
-      box(metal,body,x,h/2,z+s*.023,panel-.098,h-.445,.041);
-      if(low){
-        box(detail,ink,x,h-.39,z+s*.054,panel*.26,.092,.054);
-        box(detail,silver,x,h-.371,z+s*.083,panel*.18,.03,.03);
-      }else{
-        for(let k=0;k<5;k++)box(detail,steel,x,.37+k*.059,z+s*.053,panel*.71,.025,.024);
-        box(detail,steel,x+panel*.33,h*.55,z+s*.077,.035,.247,.066);
-        if(j===0)sign(8,...at(x,h*.67,z+s*.052),panel*.56,.165,face(s));
-        else box(lit,mint,x,h-.37,z+s*.042,.1,.04,.022);
-      }
-    }
-    box(metal,low?amber:ink,s*(l/2-.09),h*.5,0,.087,h+.013,d+.059);
-    if(d>1.14)sign(9,...at(s*(l/2+.018),.39,0),Math.min(d*.7,1),.15,face(s)+half);
-  }
-}
-
-function station(models){
-  const {matte,tiles,metal,lit,detail,sign}=models;
-  // End walls close the west and east map edges left open by the stair plan.
-  for(const x of [-.13,116.13]){
-    tiles.box(0xbfc9cb,x,1.98,17,.26,3.96,34);
-    metal.box(steel,x,.2,17,.31,.4,34);
-    matte.box(green,x,2.25,17,.3,.41,34);
-    const s=x<0?1:-1;
-    for(const z of [6,16,26]){
-      metal.box(ink,x+s*.151,1.5,z,.076,.95,3.3);
-      sign(z===16?0:7,x+s*.196,1.5,z,3.21,.85,s*half);
-    }
-  }
-  for(const b of PLATFORM.outer){
-    tiles.box(0xc4d2d4,b.x,b.h/2,b.z,b.w,b.h,b.d);
-    metal.box(ink,b.x,.18,b.z,b.w+.054,.36,b.d+.054);
-    matte.box(indigo,b.x,2.32,b.z,b.w+.026,.38,b.d+.026);
-    metal.box(steel,b.x,3.74,b.z,b.w+.17,.42,b.d+.17);
-  }
-  for(const [x,z,i] of [[6,1,3],[25,1,13],[36,3,6],[53,1,14],[61,3,7],[77,1,1],[93,1,14],[111,3,0]]){
-    metal.box(steel,x,1.45,z+.043,3.6,1,.1);
-    sign(i,x,1.45,z+.1,3.51,.9);
-  }
-  for(const [x,i] of [[21,4],[45,0],[65,14],[84,4]]){
-    metal.box(steel,x,1.55,51.46,3.55,1,.1);
-    sign(i,x,1.55,51.4,3.48,.91,Math.PI);
-  }
-  for(const [i,b] of [...PLATFORM.hard,...PLATFORM.minor].entries())furniture(models,b,i);
-  for(const b of DOOR_LINTELS){
-    if(b.y>=UPPER)continue;
-    const {box,l,d,at,face}=frame(b);
-    box(metal,ink,0,b.y+b.h/2,0,l,b.h,d);
-    for(const s of both){
-      box(metal,steel,s*(l/2-.046),b.y/2,0,.092,b.y,d);
-      box(metal,amber,s*(l/2-.046),.44,0,.098,.11,d+.028);
-      box(lit,mint,0,b.y+.056,s*d/2,l*.75,.036,.035);
-      sign(b.x<80?1:3,...at(0,b.y+.201,s*(d/2+.008)),1.05,.239,face(s));
-    }
-  }
-
-  // A vault of shallow curved segments over the old line. Leave the full
-  // width of each stair opening clear, including headroom on the top steps.
-  for(const [a,b] of [[0,10.9],[15.1,88.9],[93.1,116]]){
-    const mid=(a+b)/2,span=b-a;
-    for(let i=-6;i<6;i++){
-      const p=i*.94,q=p+.94,low=3.871-.029*p*p,high=3.871-.029*q*q;
-      const y=(low+high)*.5,z=15.5+(p+q)/2,d=Math.hypot(.94,high-low);
-      const angle=-Math.atan2(high-low,.94);
-      matte.box(0x75878b,mid,y,z,span,.121,d+.013,angle);
-      const bays=Math.ceil(span/5.7);
-      for(let j=0;j<=bays;j++){
-        const x=a+.08+(span-.16)*j/bays;
-        metal.box(steel,x,y-.088,z,.174,.17,d+.033,angle);
-      }
-    }
-    for(const s of both){
-      const z=15.5+s*5.55;
-      metal.box(ink,mid,2.87,z,span,.15,.34);
-      metal.box(steel,mid,3.42,15.5+s*3.07,span,.106,.38);
-      lit.box(cool,mid,3.358,15.5+s*3.07,span-.094,.038,.21);
-      lit.box(mint,mid,2.802,z,span-.094,.036,.064);
-    }
-  }
-  // Suspended twin tubes and service trunking flank the vaulted train shed.
-  for(const z of [5,22.8,31.75,44.5]){
-    const start=z>39?18:0,finish=z>39?93:116;
-    for(let x=start+3;x<finish-2;x+=6){
-      if(ROUTES.some(r=>x+2.95>r.x1&&x-2.95<r.x2&&z>r.z1-.75&&z<r.z2+.75))continue;
-      metal.box(steel,x,3.81,z,5.96,.21,.46);
-      metal.box(ink,x,3.659,z,4.65,.1,.54);
-      for(const s of both)lit.box(z===5?warm:cool,x,3.592,z+s*.115,4.4,.054,.123);
-      detail.box(black,x,3.61,z-.55,5.96,.17,.17);
-      detail.box(rail,x,3.662,z-.55,.096,.39,.225);
-    }
-  }
-  for(const [x,z,i] of [[17.4,18.85,0],[26,11.7,3],[46.5,11.7,0],[56,18.85,2],
-    [73,19.2,0],[83.5,14.8,1],[99.5,14.5,3],[22,30,2],[58,31,4],[50,41.5,4],[64,46.5,7]]){
-    const h=z>21?3.1:2.57;
-    metal.box(ink,x,h,z,.111,.75,2.85);
-    for(const s of both){
-      sign(i,x+s*.065,h,z,2.735,.649,s*half);
-      metal.box(steel,x,(h+4)*.5,z+s, .033,4-h,.033);
-    }
-    metal.box(i===4?amber:mint,x,h-.386,z,.117,.043,2.84);
-  }
-}
-
 function seat({matte,metal,detail},b){
-  const side=b.z<15.5?-1:1;
-  if(b.h<1){
+  const side=b.z<18.5?-1:1;
+  if(b.h<1&&b.w>1){
     matte.box(ink,b.x,.25,b.z,b.w,.36,b.d);
     for(let i=-2;i<=2;i++){
-      matte.box(indigo,b.x+i*.59,.467,b.z,.57,.107,.51);
-      matte.box(green,b.x+i*.59,.72,b.z+side*.18,.57,.48,.085,side*.12);
+      matte.box(indigo,b.x+i*.59,.467,b.z,.57,.107,.41);
+      matte.box(green,b.x+i*.59,.72,b.z+side*.13,.57,.48,.085,side*.12);
+    }
+  }else if(b.w<1){
+    // Both partitions sit against the wall of car 02, clear of the objective.
+    const end=b.x<71?-1:1;
+    metal.box(steel,b.x,b.h/2,b.z,b.w-.06,b.h,b.d);
+    for(const z of [-.65,0,.65]){
+      matte.box(indigo,b.x-end*.385,b.h*.42,b.z+z,.052,b.h*.82,.631);
+      matte.box(green,b.x+end*.385,b.h*.52,b.z+z,.052,b.h*.9,.631);
+      detail.box(ink,b.x+end*.39,b.h-.13,b.z+z,.087,.08,.36);
     }
   }else{
     // High-backed seats face in both directions at each carriage partition.
@@ -304,8 +148,8 @@ function seat({matte,metal,detail},b){
 
 function carriageEnds({metal,lit,detail,sign}){
   for(const s of both){
-    const front=s<0,x=front?20:71;
-    const fascia=(m,color,offset,y,z,w,h,d)=>m.box(color,x+s*offset,y,15.5+z,w,h,d);
+    const front=s<0,x=front?46:97;
+    const fascia=(m,color,offset,y,z,w,h,d)=>m.box(color,x+s*offset,y,18.5+z,w,h,d);
     fascia(metal,ink,.012,1.95,0,.1,2.03,4.73);
     fascia(metal,green,.031,.64,0,.14,.6,4.76);
     fascia(metal,steel,.04,.213,0,.155,.235,4.76);
@@ -315,20 +159,20 @@ function carriageEnds({metal,lit,detail,sign}){
       fascia(metal,0x385d6a,.102,2.135,side*1.045,.025,.25,1.97);
       fascia(metal,black,.1,.696,side*1.69,.093,.36,.826);
       for(const offset of [1.53,1.848]){
-        const z=15.5+side*offset;
+        const z=18.5+side*offset;
         metal.tube(silver,x+s*.15,.694,z,.148,.045,.148,0,0,half);
-        lit.tube(front?warm:0xff4931,x+s*.18,.694,z,.105,.038,.105,0,0,half);
+        if(offset===1.53||side===1)lit.tube(front?warm:0xff4931,x+s*.18,.694,z,.105,.038,.105,0,0,half);
       }
-      detail.box(ink,x+s*.13,1.448,15.5+side*.9,.03,.029,1.43,side*.145);
-      detail.box(ink,x+s*.12,1.276,15.5+side*.52,.025,.034,.98,-side*.706);
+      detail.box(ink,x+s*.13,1.448,18.5+side*.9,.03,.029,1.43,side*.145);
+      detail.box(ink,x+s*.12,1.276,18.5+side*.52,.025,.034,.98,-side*.706);
       fascia(metal,ivory,.038,1.752,side*2.324,.1,1.59,.17);
       fascia(lit,front?cool:0xf94433,.094,1.476,side*2.315,.035,.81,.049);
     }
-    sign(5,x+s*.08,2.637,15.5,1.96,.49,s*half);
+    sign(5,x+s*.08,2.637,18.5,1.96,.49,s*half);
     const inner=x-s*.5;
-    metal.box(steel,inner,1.3,15.5,.06,2.6,1.58);
-    sign(6,inner-s*.043,1.52,15.5,1.48,.46,-s*half);
-    for(const side of both)metal.box(ink,inner,1.31,15.5+side*.81,.08,2.62,.042);
+    metal.box(steel,inner,1.3,18.5,.06,2.6,1.58);
+    sign(6,inner-s*.043,1.52,18.5,1.48,.46,-s*half);
+    for(const side of both)metal.box(ink,inner,1.31,18.5+side*.81,.08,2.62,.042);
   }
 }
 
@@ -336,32 +180,54 @@ function localTrain(models){
   const {metal,matte,lit,detail,sign}=models;
   for(const b of TRAIN){
     if(b.kind==='car-seat')seat(models,b);
-    else metal.box(b.kind==='car-roof'?silver:ivory,b.x,b.y+b.h/2,b.z,b.w,b.h,b.d);
+    else metal.box(b.kind==='car-roof'?steel:ivory,b.x,b.y+b.h/2,b.z,b.w,b.h,b.d);
   }
   carriageEnds(models);
-  matte.box(0x36475a,45.5,.005,15.5,50,.01,3.99);
-  for(const s of both){
-    const z=15.5+s*2.5;
-    metal.box(steel,45.5,2.971,z,50.98,.39,.06);
-    matte.box(green,45.5,2.72,z,50.98,.287,.05);
-    lit.box(mint,45.5,2.48,z,50.98,.036,.04);
-    matte.box(amber,45.5,.007,z+s*.71,51.04,.014,.24);
-    matte.box(ink,45.5,.006,z+s*.93,51.05,.012,.054);
-    for(let x=20;x<71;x+=.6)detail.box(0xffce57,x,.014,z+s*.706,.36,.006,.092);
-    metal.box(ink,45.5,2.801,15.5+s*1.29,49.94,.111,.31);
-    metal.box(rail,45.5,2.47,15.5+s*1.14,49.99,.048,.049);
-    for(let x=21;x<70;x+=2.08){
-      detail.box(steel,x,2.65,15.5+s*1.14,.045,.398,.052);
-      for(const k of both){
-        const gripX=x+k*.52;
-        detail.box(ink,gripX,2.358,15.5+s*1.14,.061,.24,.034);
-        for(const j of both)detail.box(amber,gripX+j*.046,2.173,15.5+s*1.14,.023,.175,.033,0,0,j*.54);
-        detail.box(amber,gripX,2.101,15.5+s*1.14,.174,.028,.033);
+  // Rusted fans and bent grilles are visible from the broken decks above.
+  for(const x of CARS){
+    metal.box(0x384142,x+8.5,3.273,18.5,15.74,.04,3.56);
+    for(const s of both){
+      metal.box(ink,x+8.5,3.325,18.5+s*1.67,15.53,.08,.103);
+      metal.box(0x6a5443,x+8.5,3.304,18.5+s*1.42,15.24,.078,.111);
+    }
+    for(const u of [4,12]){
+      metal.box(0x596062,x+u,3.35,18.5,3.62,.16,2.49);
+      for(const offset of [-.87,.87]){
+        metal.tube(ink,x+u+offset,3.425,18.5,.76,.039,.76);
+        for(let j=0;j<6;j++)detail.box(steel,x+u+offset,3.464,18.5,1.37,.035,.148,0,j*Math.PI/6);
+        detail.tube(0x6c5146,x+u+offset,3.49,18.5,.16,.09,.16);
       }
     }
-    for(const [i,x] of [20,37,54].entries()){
+    for(let j=0;j<10;j++){
+      const u=x+8.5+(j-4.5)*1.64;
+      matte.box(j%3===1?0x444d50:0x3e484c,u,.004,18.5,1.64,.008,3.99);
+      detail.box(steel,u+.82,.009,18.5,.024,.006,3.96);
+    }
+  }
+  for(const s of both){
+    const z=18.5+s*2.5;
+    metal.box(steel,71.5,3.057,z,50.98,.342,.06);
+    matte.box(green,71.5,2.72,z,50.98,.287,.05);
+    matte.box(mint,71.5,2.48,z,50.98,.036,.04);
+    metal.box(ink,71.5,2.801,18.5+s*1.29,49.94,.111,.31);
+    metal.box(rail,71.5,2.47,18.5+s*1.14,49.99,.048,.049);
+    for(let x=47;x<96;x+=2.08){
+      detail.box(steel,x,2.65,18.5+s*1.14,.045,.398,.052);
+      for(const k of both){
+        const gripX=x+k*.52;
+        detail.box(ink,gripX,2.358,18.5+s*1.14,.061,.24,.034);
+        for(const j of both)detail.box(amber,gripX+j*.046,2.173,18.5+s*1.14,.023,.175,.033,0,0,j*.54);
+        detail.box(amber,gripX,2.101,18.5+s*1.14,.174,.028,.033);
+      }
+    }
+    for(const [i,x] of CARS.entries()){
       const inner=z-s*.5;
-      lit.box(cool,x+8.5,2.739,15.5+s*1.29,16.58,.041,.18);
+      for(let j=0;j<5;j++){
+        const lamp=x+1.7+j*3.4;
+        const damaged=(i*7+j+s)%4===0;
+        if(!damaged)lit.box(i===2?warm:cool,lamp,2.739,18.5+s*1.29,2.98,.041,.16);
+        else metal.box(ink,lamp,2.73,18.5+s*1.29,2.98,.08,.16,0,0,.08);
+      }
       for(const [pos,w] of [[1,2],[8,6],[15.5,3]]){
         metal.box(ink,x+pos,.19,z,w-.02,.354,.044);
         matte.box(green,x+pos,.757,z,w-.013,.376,.038);
@@ -372,6 +238,18 @@ function localTrain(models){
       sign(10+i,x+1,1.62,inner-s*.027,1.46,.42,yaw(-s));
       for(const [offset,w] of [[8,5.2],[15.4,2]]){
         const wx=x+offset;
+        if(i===1&&offset===8){
+          // The central compartment has welded sheets in place of windows.
+          metal.box(steel,wx,1.59,z,5.53,1.04,.065);
+          for(let n=-3;n<=3;n++){
+            const u=wx+n*.756;
+            metal.box(n%2?0x67574e:0x635b50,u,1.59,z+s*.04,.735,.96,.024);
+            for(const v of [1.18,2])detail.box(black,u,v,z+s*.06,.059,.059,.029);
+          }
+          sign(0,wx,1.62,z+s*.077,1.9,.49,yaw(s));
+          sign(0,wx,1.55,inner-s*.02,2.53,.66,yaw(-s));
+          continue;
+        }
         for(const face of [z,inner]){
           for(const y of [1.125,2.05])metal.box(ink,wx,y,face,w+.22,.082,.09);
           for(const end of both)metal.box(ink,wx+end*w/2,1.587,face,.073,.951,.089);
@@ -393,122 +271,367 @@ function localTrain(models){
         lit.box(warm,door,2.412,z+s*.064,2.778,.036,.043);
         detail.box(amber,door,.011,inner-s*.11,2.98,.01,.104);
       }
+      // Gouged paint along the side stripe, clear of the open windows.
+      const rnd=sequence(1+7*i+s+4);
+      for(let k=0;k<15;k++){
+        const u=x+5.4+5.2*rnd(),v=.55+1.91*rnd();
+        if(v>1.09&&v<2.12)continue;
+        detail.box(0x593c31,u,v,z+s*.03,.08+rnd()*.38,.013+rnd()*.052,.008,0,0,rnd()*.6-.3);
+      }
       if(!i)continue;
       metal.box(ink,x,1.14,z-s*.25,.296,2.264,.573);
       for(const k of both)detail.box(rail,x+k*.085,1.195,z-s*.25,.051,2.355,.603);
-      metal.box(steel,x,2.484,15.5+s*1.42,.192,.729,1.237);
-      metal.box(rail,x,1.138,15.5+s*1.9,.063,2.263,.071);
+      metal.box(steel,x,2.637,18.5+s*1.42,.192,.415,1.121);
+      metal.box(rail,x,1.138,18.5+s*1.9,.063,2.263,.071);
     }
   }
-  for(const x of [37,54]){
-    metal.box(ink,x,2.75,15.5,.36,.229,4);
-    metal.box(steel,x,.012,15.5,.39,.012,4);
+  for(const x of CARS.slice(1)){
+    metal.box(ink,x,2.75,18.5,.36,.229,4);
+    metal.box(steel,x,.012,18.5,.39,.012,4);
+    for(let j=-3;j<=3;j++)detail.box(ink,x+j*.05,.02,18.5,.022,.012,3.89);
   }
 }
 
-function expressLine({matte,metal,tiles,detail,lit,sign}){
-  matte.box(black,58,-.59,36.5,116,.164,5.05);
-  for(let x=.32;x<116;x+=.68)metal.box(steel,x,-.43,36.5,.224,.171,2.68);
-  for(const s of both){
-    const z=36.5+s*2.5;
-    metal.box(ink,58,-.261,z,116,.576,.484);
-    metal.box(steel,58,-.288,36.5+s*.81,116,.207,.17);
-    metal.box(silver,58,-.18,36.5+s*.81,116,.033,.181);
-    matte.box(amber,58,.007,z+s*.451,115.9,.014,.268);
-    matte.box(black,58,.006,z+s*.661,115.9,.012,.086);
-    for(let k=0;k<20;k++){
-      const x=2.65+k*5.79;
-      metal.box(ink,x,3.827,36.5+s*1.15,5.69,.179,.39);
-      lit.box(warm,x,3.723,36.5+s*1.15,3.02,.057,.194);
-    }
-  }
-  for(const {kind,x,y,z,w,h,d} of EXPRESS_WALLS){
-    const s=z<36.5?-1:1,front=z+s*d*.5;
-    tiles.box(0x849daa,x,y+h/2,z,w,h,d);
-    if(kind==='track-wall'){
-      const n=Math.ceil(w/5.6);
-      for(let i=0;i<n;i++){
-        const px=x+((i+.5)/n-.5)*w;
-        metal.box(ink,px,1.81,front,.991*w/n,2.525,.083);
-        metal.box(0x314251,px,1.765,front+s*.046,.974*w/n,2.37,.047);
-        matte.box(amber,px,.975,front+s*.073,.976*w/n,.17,.022);
-        if(i%2===0){
-          sign(i%4?4:14,px,1.897,front+s*.079,3.22,.84,yaw(s));
-        }else for(let j=0;j<8;j++)detail.box(steel,px,1.43+.149*j,front+s*.079,.826*w/n,.069,.05);
+// Broken glass and scattered tickets collect under the open windows.
+// Keep the centre of car 02 and the six pairs of doorways clear.
+function carriageDebris({detail},mark){
+  const random=sequence(1743),shard=new T.OctahedronGeometry(1);
+  for(const [x,side] of [[52,1],[56,-1],[61,1],[77.7,-1],[86,-1],[90,1],[94.8,-1]]){
+    const z=18.5+side*1.18;
+    mark(1+Math.floor(random()*3),x,.015,z,2.4,1.45);
+    for(let i=0;i<32;i++){
+      const u=x+(random()-.5)*2.7,v=z+side*(random()-.7)*1.8;
+      if(i%7===0){
+        const a=random()*5;
+        detail.box(i%2?0xb1a88d:0x838778,u,.024,v,.16,.009,.24,0,a);
+        detail.box(i%2?green:0x975238,u,.031,v,.13,.006,.042,0,a);
+      }else{
+        const r=.018+random()*.064;
+        detail.add(shard,i%3?0x73989c:0x262d34,u,.022,v,r,.012,r*.62,0,random()*6);
       }
-    }else if(kind==='track-sill'){
-      metal.box(ink,x,.964,z,w,.092,.34);
-      matte.box(amber,x,.817,z,w,.16,.273);
-      for(const side of both){
-        const px=x+side*(w*.5-.037);
-        metal.box(steel,px,1.892,z,.126,2.15,.377);
-        lit.box(amber,px,1.875,front+s*.074,.069,1.59,.028);
-      }
-      for(let j=0;j<Math.round(w/.57);j++)detail.box(ink,x-w/2+.32+j*.56,.822,front+s*.023,.237,.139,.023,0,0,.29);
-    }else{
-      metal.box(ink,x,2.953,z,w,.281,d+.084);
-      sign(4,x,3.514,front+s*.021,2.491,.621,yaw(s));
     }
   }
+  shard.dispose();
 }
 
-export function buildMetroTrack(group,materials){
-  const models={matte:new Model(),metal:new Model(),detail:new Model(),lit:new Model(),tiles:new Model(),...printing(group)};
-  station(models);
-  localTrain(models);
-  expressLine(models);
-  models.finish();
-  ceramic(group,models.tiles);
-  batch(group,'B2 · 隧道与车站',models.matte.geometry(),materials.matte);
-  batch(group,'B2 · 车辆、轨道与站台',models.metal.geometry(),materials.metal);
-  batch(group,'B2 · 车灯与站台照明',models.lit.geometry(),materials.lit);
-  const detail=batch(group,'B2 · 扶手与机械零件',models.detail.geometry(),materials.metal);
-  detail.layers.set(1);
-  group.userData.trackDetail=detail;
+// Two ruptured sections in the concrete lining, viewed from the rail beds.
+const breaches=[[12,15],[28,31]];
+const lamps=[[5,16],[21,16],[37,16],[13,30],[37,30]];
+const amberLamps=[7,24,40];
+const archY=(center,z)=>3.22+3.04*Math.sqrt(Math.max(0,1-((z-center)/5.75)**2));
+
+// Dirt is generated once at map load. Separate layers of mineral flecks,
+// run-off and fine cracks keep the paneling readable from both ends of a car.
+function patina(){
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=512;
+  const ctx=canvas.getContext('2d'),rnd=sequence(5162),image=ctx.createImageData(512,512);
+  for(let y=0;y<512;y++)for(let x=0;x<512;x++){
+    const dirt=Math.sin(x*.098+Math.cos(y*.025))*8+Math.sin(y*.05+x*.02454)*7;
+    const shade=212+dirt+rnd()*38;
+    const pos=(y*512+x)*4;
+    image.data[pos]=image.data[pos+1]=image.data[pos+2]=shade;
+    image.data[pos+3]=255;
+  }
+  ctx.putImageData(image,0,0);
+  for(let i=0;i<22;i++){
+    const x=75+rnd()*362,y=75+rnd()*362,r=27+rnd()*48;
+    const stain=ctx.createRadialGradient(x,y,0,x,y,r);
+    stain.addColorStop(0,i%3?'#3f32288e':'#442b169c');
+    stain.addColorStop(1,'#181b1e00');
+    ctx.fillStyle=stain;
+    ctx.fillRect(x-r,y-r,r*2,r*2);
+  }
+  for(let i=0;i<600;i++){
+    const x=rnd()*512,y=rnd()*512,height=18+rnd()**2*164;
+    ctx.fillStyle=i%5?'#2a261e0d':'#581a0a21';
+    ctx.fillRect(x,y,1+rnd()**4*9,height);
+    if(y+height>512)ctx.fillRect(x,0,1,y+height-512);
+  }
+  ctx.strokeStyle='#181b20ad';
+  for(let i=0;i<16;i++){
+    let x=80+rnd()*320,y=25+rnd()*319;
+    ctx.beginPath();ctx.moveTo(x,y);
+    for(let p=0;p<13;p++){
+      x+=rnd()*13-5;y+=rnd()*9;
+      ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+  const map=texture(canvas);
+  map.wrapS=map.wrapT=T.RepeatWrapping;
+  return map;
 }
 
-// Four bodies baked once in train-local coordinates. The express never
-// changes the walking mesh. Its 80 x 3.5 metre silhouette follows one box.
-export function buildExpressTrain(materials){
-  const group=new T.Group(),shell=new Model(),lit=new Model();
-  group.name='08 · 过站快车';
-  shell.box(black,0,1.617,0,79.54,3.212,3.23);
-  for(const x of [-30,-10,10,30]){
-    shell.box(ivory,x,1.811,0,19.679,3.287,3.427);
-    shell.box(steel,x,3.411,0,19.516,.172,2.783);
+// A world-space light wash is baked into the lining and ribs. No point lights
+// follow the camera. Large faces are subdivided at approximately 2m intervals.
+function weathered(model){
+  const g=model.geometry(),{position:p,normal:n,uv}=g.attributes;
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+    const ax=Math.abs(n.getX(i)),ay=Math.abs(n.getY(i));
+    uv.setXY(i,(ax>.6?z:x)/4,(ay>.6?z:y)/4);
+  }
+  return g;
+}
+
+function bake(group,concrete,map){
+  const g=weathered(concrete),{position:p,color:c}=g.attributes;
+  const pool=(x,z)=>Math.max(0,1-(x*x+z*z)/30)**2;
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+    let cold=0,hot=0;
+    for(const [u,v] of lamps)cold+=pool(x-u,z-v)*.65;
+    for(const [u,v] of breaches)cold+=pool(x-u,z-v)*3;
+    for(const u of amberLamps)hot+=pool(x-u,z-33);
+    if(z>44){
+      cold+=pool(x-5,z-48)+pool(x-23,z-48)+pool(x-41,z-48);
+      hot+=pool(x-14,z-48)+pool(x-32,z-48);
+    }
+    const fill=.34+Math.min(y,2)*.24;
+    c.setXYZ(i,c.getX(i)*(fill+cold*.45+hot*2.5),c.getY(i)*(fill+cold+hot),
+      c.getZ(i)*(fill+cold*1.5+hot*.16));
+  }
+  batch(group,'B2 · 断拱与管廊',g,new T.MeshStandardMaterial({
+    vertexColors:true,map,roughness:.86,metalness:.03,
+  }));
+}
+
+// Two independent vaults meet at the real central piers. Skip individual
+// voussoirs at the breaches and expose rough aggregate, rebar and loose wires.
+function vaults({metal,concrete,lit,detail}){
+  const rnd=sequence(2053);
+  for(const center of [16.75,28.25]){
+    const [hx,hz]=breaches[center<22?0:1];
+    const height=z=>archY(center,z);
+    for(let j=0;j<18;j++){
+      const z0=center+5.75*Math.sin(j*Math.PI/18-half);
+      const z1=center+5.75*Math.sin((j+1)*Math.PI/18-half);
+      const h0=height(z0),h1=height(z1);
+      const depth=Math.hypot(z1-z0,h1-h0),angle=-Math.atan2(h1-h0,z1-z0);
+      const y=(h1+h0)*.5,z=(z1+z0)*.5;
+      for(let x=1;x<44;x+=2){
+        if(Math.hypot((x-hx)*.75,z-hz)<1.85)continue;
+        concrete.box(j%3?0x737977:0x646e6e,x,y,z,2,.23,depth+.079,angle);
+      }
+      for(let x=5;x<44;x+=8){
+        if(Math.hypot((x-hx)*.75,z-hz)<1.7)continue;
+        const drop=.17;
+        concrete.box(0x8b9795,x,y-drop*Math.cos(angle),z-drop*Math.sin(angle),.56,.35,depth+.04,angle);
+        detail.box(steel,x-.254,y-.36*Math.cos(angle),z-.36*Math.sin(angle),.054,.046,depth+.04,angle);
+      }
+    }
+    for(let j=0;j<42;j++){
+      const a=j*Math.PI/21,x=hx+2.12*Math.cos(a),z=hz+1.79*Math.sin(a);
+      concrete.box(j%3?0x77807b:0x586664,x,height(z)-rnd()*.31,z,
+        .42+rnd()*.84,.64+rnd()*.53,.61+rnd()*.7,rnd()*.82,rnd()*1.5,rnd()*.69);
+    }
+    lit.box(0xb9e8fa,hx,7.05,hz,6,.14,6);
+    for(let j=0;j<9;j++){
+      const z=hz+1.66-j*.39;
+      const x=hx-1.59+rnd();
+      metal.box(0x503b30,x,height(z)-.32,z,1.9+rnd()*1.6,.035,.035,0,0,-rnd()*.59);
+    }
     for(const s of both){
-      const z=s*1.706;
-      shell.box(ink,x,2.03,z,19.629,1.646,.057);
-      shell.box(scarlet,x,1.075,z,19.631,.35,.042);
-      shell.box(steel,x,.36,z,19.64,.36,.059);
-      lit.box(amber,x,2.957,z,19.56,.071,.06);
-      for(let j=0;j<10;j++){
-        const px=x+(j-4.5)*1.921;
-        if(j===1||j===8){
-          shell.box(steel,px,1.681,z,1.79,2.852,.076);
-          for(const k of both){
-            shell.box(ink,px+k*.448,2.031,z+s*.033,.664,.901,.019);
-            lit.box(warm,px+k*.448,2.283,z+s*.039,.543,.23,.009);
-          }
-          shell.box(ink,px,1.66,z+s*.04,.046,2.775,.01);
-        }else{
-          const tint=j%3===0?0x586974:0x384d5e;
-          shell.box(tint,px,2.07,z+s*.022,1.666,1.168,.033);
-          lit.box(j%3?warm:cool,px,2.437,z+s*.04,1.565,.17,.006);
-          shell.box(ink,px+.406,2.065,z+s*.041,.069,1.18,.005);
-        }
+      const x=hx+s*1.62;
+      // Conduit left dangling at a snapped bracket. All ends above head level.
+      metal.tube(ink,x,4.48,hz,.041,3.21,.041,0,0,s*.19);
+      metal.box(0x825637,x+s*.3,2.84,hz,.05,.22,.05,0,0,s*.19);
+    }
+  }
+  for(let x=5;x<44;x+=8){
+    concrete.box(0x5b6664,x,3.49,22.5,2.06,.75,1.97);
+    metal.box(ink,x,3.13,22.5,2.09,.116,2.0);
+  }
+  for(const [x,z] of lamps){
+    for(const s of both)metal.tube(steel,x+s*1.06,5.25,z,.024,2,.024);
+    metal.box(steel,x,4.25,z,2.96,.155,.58);
+    for(const s of both)lit.box(cool,x,4.141,z+s*.13,2.8,.066,.083);
+  }
+}
+
+function tunnel({metal,concrete,matte,detail,lit,sign}){
+  const shell=0x828987;
+  // Straight strips terminate exactly at the two cross tunnels. The arch
+  // linings, emergency roof and west bulkheads lie outside the movement mesh.
+  for(const [z,side] of [[11,1],[34,-1],[45,1],[52,-1]]){
+    const spans=z===34||z===45?[[0,11],[15,26],[30,44]]:[[0,44]];
+    for(const [a,b] of spans){
+      const center=(a+b)*.5,w=b-a;
+      for(let x=a;x<b;x+=2){
+        const size=Math.min(2,b-x);
+        concrete.box(shell,x+size/2,1.87,z-side*.17,size,3.74,.34);
+      }
+      metal.box(ink,center,.205,z,w,.41,.14);
+      matte.box(z>34?amber:green,center,1.31,z,w,.2,.045);
+      for(const y of [2.33,2.68,2.87]){
+        const r=y<2.4?.115:.077;
+        metal.tube(y<2.4?0x744939:steel,center,y,z+side*.153,r,w,r,0,0,half);
+      }
+      for(let x=a+.5;x<b;x+=3.95){
+        detail.box(ink,x,2.63,z+side*.155,.081,.81,.293);
+        detail.box(steel,x,2.63,z+side*.32,.112,.88,.058);
       }
     }
   }
+  for(const z of [18.5,29.5,48.5]){
+    const tunnel=z<34;
+    concrete.box(shell,-.19,tunnel?3.36:1.84,z===18.5?16.75:tunnel?28.25:z,.38,tunnel?6.72:3.68,tunnel?11.5:7);
+    metal.box(ink,.044,1.5,z,.087,3,4.1);
+    for(let j=0;j<17;j++)metal.box(steel,.095,.084+.166*j,z,.046,.115,3.82);
+    sign(4,.124,1.58,z,2.52,.61,half);
+  }
+  // Emergency run: rusting ducts, broken grilles, industrial warning stripes.
+  for(let x=1;x<44;x+=2)concrete.box(0x696f70,x,3.59,48.5,2,.21,7.18);
   for(const s of both){
-    shell.box(ink,s*39.854,2.119,0,.174,1.963,3.393);
-    shell.box(scarlet,s*39.867,.764,0,.178,.672,3.387);
-    for(const k of both){
-      shell.box(0x293c49,s*39.943,2.011,k*.78,.044,1.147,1.394);
-      lit.box(s>0?cool:0xff2614,s*39.978,.885,k*1.188,.044,.232,.719);
+    metal.box(steel,22,3.265,48.5+s*1.83,44,.39,.79);
+    for(let x=2;x<44;x+=4)metal.box(ink,x,3.221,48.5+s*1.83,.13,.45,.82);
+  }
+  for(let x=5;x<44;x+=9){
+    metal.box(ink,x,3.298,48.5,2.9,.39,.68);
+    for(const s of both)lit.box(x%18===5?cool:warm,x,3.077,48.5+s*.14,2.61,.049,.095);
+  }
+  for(const x of amberLamps){
+    metal.box(black,x,1.875,33.92,.45,.637,.18);
+    lit.box(warm,x,1.875,33.82,.26,.46,.061);
+    for(let j=-1;j<2;j++)detail.box(ink,x,1.875+j*.17,33.78,.28,.027,.03);
+  }
+  for(const x of [13,28])for(const side of both){
+    const z=side===1?45:34;
+    metal.box(ink,x,3.066,z,4.08,.68,.148);
+    sign(side===1?14:15,x,3.066,z+side*.081,2.37,.55,yaw(side));
+    for(const s of both){
+      metal.box(steel,x+s*2.047,1.375,z,.19,2.75,.214);
+      sign(9,x+s*2.047,1.5,z+side*.12,.17,.112,yaw(side));
     }
   }
-  batch(group,'08 · 流线车身',shell.geometry(),materials.metal);
-  batch(group,'08 · 车窗灯影',lit.geometry(),materials.lit);
-  return group;
+  for(const [x,z,n] of [[8,18.5,13],[24,29.5,14],[40,18.5,13],[40,29.5,14],[19,48.5,15],[40,48.5,15]]){
+    const height=z>34?2.86:3.18;
+    metal.box(ink,x,height,z,.106,.635,2.69);
+    for(const s of both){
+      sign(n,x+s*.062,height,z,2.55,.56,s*half);
+      metal.box(steel,x,height+(z>34?.36:1.69),z+s*.91,.053,z>34?.65:3.23,.05);
+    }
+  }
+  for(const x of [4,19,35]){
+    sign(8,x,1.84,11.04,1.51,.37);
+    sign(7,x,1.84,51.96,1.86,.44,Math.PI);
+  }
+}
+
+// One translucent, feathered ballast layer preserves baked floor lighting.
+// The stopped train interrupts the rail bed to keep the aisle completely flat.
+function tracks(group,{metal,detail,matte}){
+  const sheet=document.createElement('canvas');sheet.width=sheet.height=512;
+  const ctx=sheet.getContext('2d'),rnd=sequence(452);
+  ctx.fillStyle='#141b22';ctx.fillRect(0,0,512,512);
+  for(let k=0;k<11500;k++){
+    const x=rnd()*512,y=rnd()*512,r=rnd()*5+1;
+    ctx.fillStyle=['#515555','#59636a','#697177','#52595b','#343a3f','#373f46'][k%6];
+    ctx.beginPath();ctx.moveTo(x-r,y);ctx.lineTo(x,y-r);
+    ctx.lineTo(x+r*1.4,y-r*.32);ctx.lineTo(x+r*.47,y+r);
+    ctx.closePath();ctx.fill();
+    ctx.strokeStyle='#161b1e';ctx.stroke();
+  }
+  const fade=ctx.createLinearGradient(0,0,0,512);
+  for(const [p,c] of [[0,'transparent'],[.19,'black'],[.81,'black'],[1,'transparent']])fade.addColorStop(p,c);
+  ctx.globalCompositeOperation='destination-in';ctx.fillStyle=fade;ctx.fillRect(0,0,512,512);
+  const ballast=texture(sheet);ballast.wrapS=T.RepeatWrapping;
+  const pos=[],uv=[],idx=[];
+  for(const [a,b,z] of [[0,46,18.5],[97,108,18.5],[0,108,29.5]]){
+    const mid=(a+b)*.5,len=b-a;
+    const n=pos.length/3;
+    pos.push(a,.004,z-2.15,a,.004,z+2.15,b,.004,z+2.15,b,.004,z-2.15);
+    uv.push(0,0,0,1,len/4.3,1,len/4.3,0);
+    idx.push(n,n+1,n+2,n,n+2,n+3);
+    for(let x=a+.37;x<b-.12;x+=.75){
+      matte.box(rnd()>.62?0x504d48:0x46403a,x,.017,z,.239,.06,2.76,0,rnd()*.034-.017);
+      for(const s of both){
+        detail.box(0x342c29,x,.052,z+s*.86,.2,.036,.36);
+        detail.box(steel,x,.083,z+s*.995,.077,.06,.072);
+      }
+    }
+    for(const s of both){
+      const v=z+s*.86;
+      metal.box(0x684538,mid,.078,v,len,.092,.106);
+      metal.box(rail,mid,.132,v,len,.03,.149);
+    }
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);
+  batch(group,'B2 · 道砟',g,new T.MeshBasicMaterial({map:ballast,transparent:true,opacity:.63,depthWrite:false}));
+}
+
+// Crossed, feathered shafts beneath the broken lining. Vertex alpha fades
+// before floor level; only the primary camera sees the dust in the beams.
+function shafts(group){
+  const p=[],c=[],indices=[];
+  for(const [x,z] of breaches){
+    for(const a of [0,half]){
+      for(const [dx,w] of [[-.62,.27],[.13,.57],[.94,.19],[0,2.05]]){
+        const base=p.length/3;
+        for(const h of [0,1]){
+          for(const t of [-1,0,1]){
+            const offset=dx+t*w*(1.5-.5*h);
+            p.push(x+offset*Math.cos(a)+1.55*(h-1),.2+6.2*h,z+offset*Math.sin(a)+(z<20?-1:1)*(h-1));
+            c.push(.43,.85,1,t?0:h?.127:.006);
+          }
+        }
+        for(let i=base;i<base+2;i++)indices.push(i,i+1,i+3,i+1,i+4,i+3);
+      }
+    }
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(p,3));
+  g.setAttribute('color',new T.Float32BufferAttribute(c,4));g.setIndex(indices);
+  const shader=new T.MeshBasicMaterial({vertexColors:true,transparent:true,side:T.DoubleSide,
+    depthWrite:false,blending:T.AdditiveBlending,toneMapped:false,forceSinglePass:true});
+  const beams=batch(group,'B2 · 拱顶漏光',g,shader);
+  beams.layers.set(1);
+}
+
+// A dark route diagram and surviving status lamps inside the signal room.
+// Flush against the east wall, out of the circulation space around A.
+function signalPanel({metal,lit,detail,sign}){
+  metal.box(ink,84.966,1.52,6,.068,2.71,3.83);
+  sign(1,84.917,2.40,6,3.1,.81,-half);
+  for(const [i,z] of [4.94,6,7.06].entries()){
+    metal.box(steel,84.91,1.06,z,.066,1.65,1.024);
+    metal.box(black,84.867,1.49,z,.037,.54,.87);
+    for(let j=0;j<6;j++){
+      const v=z+(j-2.5)*.132;
+      detail.box(ink,84.855,.78,v,.08,.44,.057);
+      detail.box(silver,84.809,.65+.18*((i+j)%2),v,.04,.09,.084);
+      if((i+j*2)%5<2)lit.box(i===1?warm:mint,84.838,1.55,v,.026,.045,.088);
+    }
+    for(let j=0;j<3;j++)detail.box(black,84.866,.32+j*.061,z,.031,.031,.73);
+  }
+  for(const z of [4.47,4.67,7.34,7.54])metal.box(rail,84.92,3.44,z,.083,1.04,.08);
+}
+
+export function buildMetroTrack(group,materials,mark){
+  const models={matte:new Model(),metal:new Model(),detail:new Model(),lit:new Model(),concrete:new Model(),...printing(group)};
+  // A solid signal-room wall can be identified from either side of the train.
+  models.sign(1,82.5,2.77,12.527,3.28,.86);
+  models.sign(1,82.5,2.77,10.976,3.28,.86,Math.PI);
+  models.sign(2,44.022,2.07,9.23,2.88,.74,half);
+  models.sign(3,44.022,2.06,40.32,3.07,.84,half);
+  signalPanel(models);
+  tracks(group,models);
+  vaults(models);
+  tunnel(models);
+  localTrain(models);
+  carriageDebris(models,mark);
+  models.finish();
+  const metal=materials.metal.clone();
+  metal.map=patina();
+  bake(group,models.concrete,metal.map);
+  batch(group,'B2 · 轨枕与车厢',models.matte.geometry(),materials.matte);
+  batch(group,'B2 · 车辆、管线与钢轨',weathered(models.metal),metal);
+  batch(group,'B2 · 车灯与隧道照明',models.lit.geometry(),materials.lit);
+  const detail=new T.Group();group.add(detail);
+  batch(detail,'B2 · 扶手与机械零件',models.detail.geometry(),materials.metal).layers.set(1);
+  shafts(detail);
+  group.userData.trackDetail=detail;
 }

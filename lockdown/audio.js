@@ -5,7 +5,7 @@ import { blastSample, createSoundscape, cruiseSurface, glassSample, hornSample, 
 let ctx,output,mix,noise,glass,blast,music,room,space,nextBeat=0,beat=0,lastCombat=-10,audible=false;
 let nextBreath=0,effort=0,lastUpdate=0,nextImpact=0;
 let lastBlast=0,blastLoad=0;
-let horn,splash,nextHorn=0,stageLevel=0,stagePan=0;
+let horn,splash,nextHorn=0,nextStationCue=0,stageLevel=0,stagePan=0;
 const steps=new Map();
 const alerts=new Map();
 const voices=new Map();
@@ -39,7 +39,7 @@ export function volume(v) {
   if(!audible){
     audible=true;
     ctx.resume().catch(()=>{});
-    nextBeat=now+.02;beat=0;lastCombat=-10;nextImpact=0;nextHorn=now+9;
+    nextBeat=now+.02;beat=0;lastCombat=-10;nextImpact=0;nextHorn=now+9;nextStationCue=now+3;
     nextBreath=effort=0;lastUpdate=now-.12;steps.clear();alerts.clear();
   }
   output.gain.setTargetAtTime(Math.min(1,v)*.82,now+.012,.035);
@@ -178,6 +178,22 @@ function impact(game,event,observer){
   }
 }
 
+// Short unsynchronised details reuse the room and the capped voice pool.
+// A falling drip rises in pitch. Loose concrete trails off into fine grit.
+function stationCue(zone,now){
+  if(zone.drip>.14){
+    const f=1420+Math.random()*470;
+    knock(3450,.072,.044*zone.drip,zone.pan,{type:'bandpass'});
+    tone(f,.083,.018*zone.drip,zone.pan,{end:f*1.64,when:now+.008});
+    return now+1.7+Math.random()*3;
+  }
+  const side=Math.random()-.5;
+  knock(270,.85,.067*zone.hall,side);
+  knock(1450,.41,.046*zone.hall,side,{type:'bandpass',when:now+.096});
+  knock(2850,.17,.025*zone.hall,side,{type:'bandpass',when:now+.28});
+  return now+7+Math.random()*8;
+}
+
 const bassNotes=[55,55,65.41,49];
 export function score(game,observer=game.player){
   if(ctx?.state!=='running'||!audible)return;
@@ -185,7 +201,9 @@ export function score(game,observer=game.player){
   const busy=game.time-lastCombat<1.3;
   if(now>=lastUpdate+.12){
     const defusing=game.mapId==='metro'&&game.sites.some(s=>s.hold&&!s.secured);
-    const zone=space.update(observer,now,busy||defusing,game.mapId,game.express);
+    const zone=space.update(observer,now,busy||defusing,game.mapId);
+    if(game.mapId==='metro'&&now>=nextStationCue&&!busy&&!defusing&&game.remaining>24&&
+      !game.prepRemaining&&voices.size<28)nextStationCue=stationCue(zone,now);
     stageLevel=zone.stage??0;stagePan=zone.stagePan??0;
     if(zone.horn&&now>=nextHorn&&!busy&&game.remaining>30&&!game.sites.some(s=>s.hold&&!s.secured)){
       horn??=hornSample(ctx);
@@ -239,11 +257,6 @@ export function play(game,event,observer=game.player){
   if(event.type==='roundLive'){
     tone(660,.16,.095,0,{bus:mix});
     return tone(990,.27,.092,0,{when:ctx.currentTime+.09,bus:mix});
-  }
-  if(event.type==='trainWarning'&&game.mapId==='metro'){
-    const level=observer.y>UPPER/2?.043:.073;
-    tone(1175,.22,level,0,{bus:mix});
-    return tone(880,.31,level,0,{when:ctx.currentTime+.2,bus:mix});
   }
   if(event.type==='step')return footstep(game,event,observer);
   if(event.type==='shot')impact(game,event,observer);

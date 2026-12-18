@@ -6,19 +6,19 @@
   <meta name="description" content="在中心大厦、潮汐港、星澜号和回声站展开 5v5 单人拆弹对局。三分钟双点攻防，每局换边。">
   <title>拆弹倒计时 · 中心大厦、潮汐港、星澜号与回声站</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=5.0">
+  <link rel="stylesheet" href="style.css?v=5.1.2">
   <script defer src="../twowaters/vendor/three.min.js"></script>
   <script>
     // Keep nested imports on the same release as the entry point, even
     // when the browser still has older dependencies in its HTTP cache.
     {
-      const revision='5.0';
+      const revision='5.1.2';
       const modules=[
         'main','view-state','match','rounds','tower','port','equipment','roster','graphics',
         'audio','soundscape','presentation','characters','contacts','nameplates','firstperson',
         'explosion','model','scenery','finishes','wayfinding','skylight','port-scene','port-materials','harbor',
         'cruise','cruise-scene','cruise-sunset','cruise-furniture','cruise-water',
-        'metro','metro-flow','metro-scene','metro-hall','metro-track'
+        'metro','metro-flow','metro-scene','metro-hall','metro-track','metro-platform','metro-atmosphere'
       ];
       const imports={};
       for(const name of modules)imports['./'+name+'.js']='./'+name+'.js?v='+revision;
@@ -42,7 +42,7 @@
       <header class="mast">
         <a href="../index.html">← 返回游戏库</a>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V5.0</b> 更新记录
+          <b>V5.1.2</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -52,7 +52,11 @@
         <p class="intro">每局 3 分钟，结束后换边。同一布局攻守各打一局，再更换点位。</p>
         <div id="scene-picker" role="group" aria-label="左右滑动或按方向键选择场景">
           <button type="button" data-turn="-1" aria-label="上一个场景" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
-          <button type="button" data-scene="tower" aria-pressed="true" aria-label="中心大厦">
+          <button type="button" id="random-opening" data-scene="random" aria-pressed="true" aria-label="随机游戏" title="随机抽取关卡、布局和首局阵营，再点一次可重抽">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h2c6 0 8 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3.5-1.4 5-3.4M14 9.4C15.5 7.4 17 6 19 6h2m-3-3 3 3-3 3"/></svg>
+            <span><small>SHUFFLE</small>随机游戏</span>
+          </button>
+          <button type="button" data-scene="tower" aria-pressed="false" aria-label="中心大厦">
             <svg viewBox="0 0 48 44" aria-hidden="true"><path d="M3 40h42M7 40V18l9-3m0 25V8l15-5v37m0-23 10 3v20M21 12v23m5-25v25m10-11v11M11 22v13"/></svg>
             <span><small>01　HENGYU</small>中心大厦</span>
           </button>
@@ -68,13 +72,9 @@
             <svg viewBox="0 0 48 44" aria-hidden="true"><path d="M3 37V22a21 19 0 0 1 42 0v15M11 30V15q0-6 13-6t13 6v15q0 4-4 4H15q-4 0-4-4ZM11 23h26M24 15v8m-13-8h26M16 34l-7 7m23-7 7 7M14 37h20M19 12h10"/><circle cx="17" cy="28" r="1.7"/><circle cx="31" cy="28" r="1.7"/></svg>
             <span><small>04　ECHO</small>回声站</span>
           </button>
-          <button type="button" id="random-opening" title="随机抽取关卡、布局和首局阵营" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h2c6 0 8 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3.5-1.4 5-3.4M14 9.4C15.5 7.4 17 6 19 6h2m-3-3 3 3-3 3"/></svg>
-            <span><small>SHUFFLE</small><b id="random-label">随机开局</b></span>
-          </button>
           <button type="button" data-turn="1" aria-label="下一个场景" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
         </div>
-        <div id="entry-objectives" aria-live="polite"><b id="entry-layout"></b><span id="entry-A"></span><span id="entry-B"></span><button type="button" id="restore-selection" hidden>恢复手选</button></div>
+        <div id="entry-objectives" aria-live="polite"><b id="entry-layout"></b><span id="entry-A"></span><span id="entry-B"></span><button type="button" id="reroll" hidden>重新抽取</button><button type="button" id="restore-selection" hidden>恢复手选</button></div>
         <p class="entry-label"><b id="side-label">首局选边</b><span id="entry-progress"></span></p>
         <div id="side-picker" role="group" aria-labelledby="side-label" aria-describedby="entry-progress">
           <button type="button" data-side="unit" aria-label="进攻" aria-pressed="true">
@@ -87,7 +87,7 @@
           </button>
         </div>
         <p class="entry-label" id="entry-opening"><b>开局随机分组 · 2 + 3</b><span id="entry-starts" aria-live="polite"></span></p>
-        <button id="start" class="primary" disabled><span id="start-label" aria-live="polite">开始对局</span> <span aria-hidden="true">↗</span></button>
+        <button id="start" class="primary" disabled><span id="start-label" aria-live="polite">进入随机游戏</span> <span aria-hidden="true">↗</span></button>
         <p id="support" role="status">正在加载场景…</p>
       </div>
       <footer class="entry-controls"><span><kbd>← →</kbd> 切换场景</span><span><kbd>W A S D</kbd> 移动</span><span><kbd>Shift</kbd> 加速跑</span><span><kbd>鼠标</kbd> 瞄准 / 射击</span><span><kbd>E</kbd> 拾取补给 / 长按拆弹</span><span><kbd>M</kbd> 地图</span><span><kbd>Tab</kbd> 战绩</span></footer>
@@ -99,9 +99,32 @@
         <form method="dialog"><button aria-label="关闭更新记录" autofocus>×</button></form>
       </header>
       <div class="version-log">
+        <p class="release-date"><time datetime="2026-12-19">2026.12.19</time></p>
+        <section>
+          <h3><b>V5.1.2</b> 回声站恢复四个攻方复活点 <small>当前版本</small></h3>
+          <ul>
+            <li>开局仍从北线、南线隧道出发。阵亡后按 1–4 选择北线隧道、断拱检修台、南线隧道或西应急道。NPC 也能从四处增援。</li>
+            <li>首页继续默认选中「随机游戏」。上一版选过南线隧道的玩家会自动沿用该地点。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V5.1.1</b> 随机游戏与回声站复活点</h3>
+          <ul>
+            <li>首页默认选中第一项「随机游戏」。可预览并重抽关卡、布局和首局阵营，或直接选择右侧的四张地图。</li>
+            <li>回声站进攻方从北线隧道或南线隧道出发，阵亡后按 1、2 选点。应急通道仍可通行，防守方保留四个复活点。</li>
+          </ul>
+        </section>
         <p class="release-date"><time datetime="2026-12-18">2026.12.18</time></p>
         <section>
-          <h3><b>V5.0</b> 回声站 <small>当前版本</small></h3>
+          <h3><b>V5.1</b> 回声站 · 断拱双侧台</h3>
+          <ul>
+            <li>沿北轨、南轨或应急道进站，经过三节停靠列车。全局没有行驶列车，两条轨道均可穿行。</li>
+            <li>车厢争夺要进入 2 号车厢和北侧调度室。南北分守改为北台信号室与南端避难所。两层之间有七条双向通道。</li>
+            <li>破碎拱顶、漏光、余火和潮湿轨床取代露天广场。进攻方从西侧隧道增援，守方从东侧两层回防。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V5.0</b> 回声站</h3>
           <ul>
             <li>第四张地图开放。穿过停运列车，争夺时钟票厅，或从对侧站台绕入夜市。两套布局分别考验快速支援和南北分守。</li>
             <li>倒计时 2:00、1:00 快车进站。提前 3 秒响铃，车身会短暂挡住对侧站台的视线和火力。</li>
@@ -383,8 +406,8 @@
           <figure><figcaption>二楼 · 复活点 3 / 4</figcaption><canvas id="spawn-map-2" width="310" height="282" aria-label="二楼队员、装置与复活点 3 和 4"></canvas></figure>
         </div>
         <div class="map-legend"><span class="blue">蓝色 · 进攻</span><span class="rust">橙色 · 防守</span><span>× 上次倒地点</span><span><i class="medical-cross" aria-hidden="true"></i> 医疗包</span><span><i class="ammo-icon" aria-hidden="true"></i> 弹药包</span></div>
-        <div id="spawn-choices" role="group" aria-label="本方四个复活点" aria-describedby="spawn-note"></div>
-        <p id="spawn-note" class="spawn-note">点击金色方框或按 1–4 选点。默认沿用上次的编号，部分位置随布局变化。</p>
+        <div id="spawn-choices" role="group" aria-label="本方复活点" aria-describedby="spawn-note"></div>
+        <p id="spawn-note" class="spawn-note"></p>
       </div>
     </section>
 

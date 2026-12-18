@@ -1,50 +1,50 @@
-// Echo Station. The northwest corner is the origin, +x east and +z south.
-// B2 (platform) is at y=0, B1 (concourse) is one floor above it.
+// Echo Station. +x east, +z south. The western tunnels only have one floor.
+// The train, stairs, bridges and tactile strips share the same world coordinates.
 import { UPPER, block } from './tower.js';
 export { UPPER, block, ROUND_TIME, DEFUSE_TIME } from './tower.js';
 
-export const BOUNDS={x1:0,z1:0,x2:116,z2:52};
+export const BOUNDS={x1:0,z1:0,x2:120,z2:52};
+export const STATION_X=44;
 const point=([x,z,y=0])=>({x,y,z});
 const spawn=(name,x,z,y=0)=>({name,x,y,z});
 export const ATTACK_SPAWNS=[
-  spawn('老线西口',5,22),spawn('西检修道',5,5),
-  spawn('下沉广场',5,31.5,UPPER),spawn('西北雨棚',5,7,UPPER),
+  spawn('北线隧道',5,17),spawn('断拱检修台',17,14),
+  spawn('南线隧道',5,29.5),spawn('西应急道',18,48.5),
 ];
 export const GUARD_SPAWNS=[
-  spawn('东站台',106,11.5),spawn('东侧信号室',108.5,31),
-  spawn('站务后廊',101,32,UPPER),spawn('东北员工口',111,7,UPPER),
+  spawn('北台东口',100,13),spawn('南线机柜',95,28),
+  spawn('调度后廊',99,4,UPPER),spawn('东廊南口',84,32,UPPER),
 ];
-export const APPROACHES=[
-  [40,15.5],[46,16,UPPER],[42,6],[35,44,UPPER],[49.5,24],
-].map(point);
+export const APPROACHES=[[57,18.5],[50,3,UPPER],[63,22.5],[55,37,UPPER],[47,14.5]].map(point);
 export const VARIANTS=[
-  {id:'metro',name:'票厅争夺',sites:[
-    {call:'A',name:'三号车尾',x:74,y:0,z:24},
-    {call:'B',name:'时钟票厅',x:74,y:UPPER,z:18},
-  ],posts:[[76,23],[76,17],[72,21],[69,17],[75,17]],
-    watch:[[65,23],[67,17,UPPER],[65,18.5],[59,16,UPPER],[67,12]].map(point)},
+  {id:'metro',name:'车厢争夺',sites:[
+    {call:'A',name:'2 号车厢',alarmGrenadeDelay:.45,x:71.5,y:0,z:18.5},
+    {call:'B',name:'北侧调度室',x:73,y:UPPER,z:11},
+  ],posts:[[74,18.5],[69.5,5],[65.5,22],[70,13],[66.5,14.5]],
+    watch:[[66,18.5],[65,4,UPPER],[56,22],[64,15,UPPER],[64,14.5]].map(point)},
   {id:'metro-night',name:'南北分守',sites:[
-    {call:'A',name:'北检修库',x:80,y:0,z:7},
-    {call:'B',name:'南街夜市',x:75,y:UPPER,z:45},
-  ],posts:[[81,6],[76,46],[77,7],[72,42],[84,10]],
-    approaches:[[48,15.5],[38,44,UPPER],[48,32],[42.5,25,UPPER],[44,6]].map(point),
-    watch:[[72,7],[71,40,UPPER],[71,12],[62,42,UPPER],[80,14]].map(point)},
+    {call:'A',name:'北台信号室',x:83,y:0,z:6},
+    {call:'B',name:'南端避难所',alarmGrenadeDelay:2.45,x:64,y:UPPER,z:41},
+  ],posts:[[82,9],[65,44],[80,6],[61,38.5],[85,13.5]],
+    approaches:[[66,10],[55,38,UPPER],[76,15],[60,31,UPPER],[76,2]].map(point),
+    watch:[[73,9],[56,38,UPPER],[72,6],[62,32,UPPER],[75,14]].map(point)},
 ];
 export const MEDKIT_POINTS=[
-  [16,22],[32,11],[49,21],[56,31],[72,46],[87,22],
-  [14,32,UPPER],[32,15,UPPER],[42,39,UPPER],[65,12,UPPER],[91,42,UPPER],
+  [15,13],[22,31],[36,48],[47,10],[58,26],[70,48],[92,12],[101,35],
+  [51,16,UPPER],[55,35,UPPER],[76,24,UPPER],[86,37,UPPER],[100,14,UPPER],
 ].map(point);
 export const AMMO_POINTS=[
-  [20,7],[38,23],[84,28],[19,33,UPPER],[52,40,UPPER],[86,15,UPPER],
+  [17,18],[41,30],[51,42],[91,23],[65,13,UPPER],[85,34,UPPER],
 ].map(point);
 
 export const ROUTES=[
-  ['west','广场西梯',13,7,17],['south-west','西食街梯',28,40,49],
-  ['gates','西闸机扶梯',46,21,31],['clock','时钟厅扶梯',64,21,31],
-  ['south-east','东夜市梯',82,40,49],['east','东站务梯',91,28,18],
-].map(([id,name,x,top,bottom],i)=>({id,name,tag:'0'+(i+1),x1:x-2,x2:x+2,
+  ['tail','车尾梯',50,13,4],['escape','应急梯',55,48,39],
+  ['north','北扶梯',62,13,4],['south','南扶梯',71,35,44],
+  ['breach','坍塌坡',82,35,46],['signal','信号梯',89,13,4],['depot','后勤梯',96,36,45],
+].map(([id,name,x,bottom,top],i)=>({id,name,tag:'0'+(i+1),x1:x-2,x2:x+2,
   z1:Math.min(top,bottom),z2:Math.max(top,bottom),top,bottom}));
-export const holes=ROUTES;
+export const CUTOUTS=[{x1:53,z1:18,x2:65,z2:28},{x1:83,z1:20,x2:94,z2:30}];
+export const holes=[...ROUTES,...CUTOUTS];
 const inside=(r,x,z)=>x>=r.x1&&x<=r.x2&&z>=r.z1&&z<=r.z2;
 export const routePoint=(r,up)=>({x:(r.x1+r.x2)/2,y:up?UPPER:0,
   z:(up?r.top:r.bottom)+(up?1:-1)*Math.sign(r.top-r.bottom)});
@@ -61,119 +61,114 @@ export function stairRailTop(x,z,radius){
   return -Infinity;
 }
 export const RAILS=[];
-export const SLABS=[];
-// The six stair openings occupy disjoint x ranges, leaving one slab to the
-// north and one to the south of each flight. The east flight faces south.
-let left=BOUNDS.x1;
-for(const {x1,x2,z1,z2,bottom} of ROUTES){
-  SLABS.push({...BOUNDS,x1:left,x2:x1},{x1,x2,z1:0,z2:z1},{x1,x2,z1:z2,z2:BOUNDS.z2});
-  left=x2;
+for(const {x1,x2,z1,z2,bottom} of holes){
   for(const x of [x1,x2])RAILS.push(block(x,(z1+z2)/2,.1,z2-z1,1.12,UPPER,'rail'));
-  RAILS.push(block((x1+x2)/2,bottom,x2-x1,.1,1.12,UPPER,'rail'));
+  for(const z of bottom===undefined?[z1,z2]:[bottom])
+    RAILS.push(block((x1+x2)/2,z,x2-x1,.1,1.12,UPPER,'rail'));
 }
-SLABS.push({...BOUNDS,x1:left});
+// A shaft can overlap a skylight in X. Slice at each edge then subtract
+// *all* openings in that strip so the render and projectile slabs coincide.
+export const SLABS=[];
+const edges=[...new Set([STATION_X,BOUNDS.x2,...holes.flatMap(r=>[r.x1,r.x2])])].sort((a,b)=>a-b);
+for(let i=1;i<edges.length;i++){
+  const x1=edges[i-1],x2=edges[i];
+  let z1=0;
+  for(const h of holes.filter(r=>r.x1<x2&&r.x2>x1).sort((a,b)=>a.z1-b.z1)){
+    if(h.z1>z1)SLABS.push({x1,x2,z1,z2:h.z1});
+    z1=Math.max(z1,h.z2);
+  }
+  if(z1<BOUNDS.z2)SLABS.push({x1,x2,z1,z2:BOUNDS.z2});
+}
 export const SLAB_SOLIDS=SLABS.map(({x1,z1,x2,z2})=>
   block((x1+x2)/2,(z1+z2)/2,x2-x1,z2-z1,.24,UPPER-.24,'slab'));
-export const upperAt=(x,z)=>SLABS.some(r=>inside(r,x,z));
+export const upperAt=(x,z)=>x>=STATION_X&&inside(BOUNDS,x,z)&&!holes.some(h=>inside(h,x,z));
 export function surfaces(x,z){
   if(!inside(BOUNDS,x,z))return [];
+  if(x<STATION_X)return [0];
   const stair=stairsAt(x,z);
   if(stair)return [rampY(stair,z)];
-  return z>34&&z<39?[UPPER]:[0,UPPER];
+  return CUTOUTS.some(h=>inside(h,x,z))?[0]:[0,UPPER];
 }
-// A virtual platform edge also catches jumping players. Keep the space
-// between the sills clear for projectiles and sightlines when no train passes.
-export const outside=(x,y,z,r=0)=>y<UPPER-.04&&z>34-r&&z<39+r;
 
-// [west,north,east,south,optional height]. Rendering and collision share
-// these footprints, including equipment cabinets, gates and market counters.
+// [west,north,east,south,optional height]. Low cover leaves standing
+// sightlines. Full-height pieces can also stop a grenade.
 const boxes=(kind,y,h,rows)=>rows.map(([x1,z1,x2,z2,height=h])=>
   block((x1+x2)/2,(z1+z2)/2,x2-x1,z2-z1,height,y,kind));
 export const HALL={
   outer:boxes('wall',UPPER,5.4,[
-    [0,0,116,2],[0,51.5,116,52],[0,2,18,4],[0,46,11,50],[22,2,38,6],[48,2,64,6],
-    [91,2,104,6],[34,47,47,50],[54,47,67,50],[86,45,103,50],[114,2,116,12],
-    [0,49.5,20,51.5],[34,50,66,51.5],[89,50,116,51.5],
+    [43.65,0,44,52],[120,0,120.35,52],[44,-.35,120,0],[44,52,120,52.35],
   ]),
   hard:boxes('hard',UPPER,5.4,[
-    [0,13.5,7,16,2],[0,26.5,6,28.5,2],[9,36.5,17,38.5,1.2],[11,24.5,17,26.5,1.2],
-    [18.5,10,20.5,17],[26.5,20,30,28],[29,10.5,35,12.5,1.2],[36.5,16,40,23],
-    [36.5,30,40,36],[40.5,3,43,13],[48,10.5,54,13,2.4],[48,16.5,57,18.5,2.65],
-    [49,24.5,60,29],[51,34.5,57,38],[67.5,8,70,14],[70,20.5,77,22.5,2.65],
-    [76,11.5,81,13.5,1.25],[72.5,28,74.5,34],[80.5,17,83,27],[87,8.5,93,13],
-    [94,26,97,29],[100.5,16,102.5,21],[107,26.5,116,29],[107.5,34,109.5,39],
-    [13,41.5,21,44,2.65],[33,39.5,38,42,2.65],[42,41.5,49,43.5,2.65],[60,37.5,64,40,1.25],
-    [68.5,43.5,71,50],[73,37.5,76,39,1.3],[88,38.5,93,40.5,2.65],[94,36,104,40],[100,9.5,107,10.5,1.3],
+    [46,8,48,13],[54,3,56,7],[55,12,59,14],[64.5,6,68,8,2.1],[70,3,76,5],
+    [68,9,69.5,14],[72,14,79,15.5],[77.5,7,79,11],[83,4,86,8,2.6],[93,8,98,10,2.4],
+    [102,3,105,13],[106,14,109,16,2.6],[47,21,50,27],[66.5,21,69,25],
+    [75,26,81,28.5,2.55],[97,20,99,26],[101,29,106,31],[45,33,50,36,2.6],
+    [59,36,63,37.5],[59,40,60,45],[62,45,68,46.5],[66.5,38,68,42,2.8],
+    [74,33,78,36],[75,40,78,43],[83,48,88,50],[100,38,103,45],[104,33,109,35,2.3],
+    [110,7,111,13],[110,40,111,47],[114,25,120,27],
   ]),
-  minor:boxes('minor',UPPER,1.15,[
-    [16,30,19,32],[21,34,24,37],[23,15,26,17],[33,24,34,27],[45,12,46,15],
-    [43,16,44,19],[59,10,62,13],[65,15,67,18],[86,19,88,21],[54,41,57,42],
-    [97,20,98,24],[98,29,100,30],[50,20,51,22],[53,22,54,23],[56,20,57,22],
+  minor:boxes('minor',UPPER,1.16,[
+    [53,31,59,33],[73,18,77,20],[86,15,91,17],[108,21,110,24],
+    [48,42,52,45],[87,40,91,43],[92,31.5,96,33],
   ]),
 };
 export const PLATFORM={
   outer:boxes('wall',0,3.96,[
-    [0,0,116,1],[0,39,17,52],[94,39,116,52],[17,51.5,94,52],[0,29,9,34],
-    [9,31,18,34],[99,0,116,3],[97,32,116,34],[30,1,41,3],[57,1,66,3],
+    [0,0,44,11],[0,34,11,45],[15,34,26,45],[30,34,44,45],
+    [44,-.35,120,0],[44,52,120,52.35],[120,0,120.35,52],[-.35,0,0,52,6.3],
   ]),
   hard:boxes('hard',0,3.96,[
-    [0,10.5,7,13],[8,5.5,15,6.5,1.25],[18,2.5,22,5,2.35],[21,8.5,31,9.5],
-    [35,8.5,43,9.5,2.4],[48.5,2,50.5,7],[53,8.5,64,9.5],[66,8,72,10,1.3],
-    [76,9.5,83,11.5],[83,2.5,87,5,2.4],[90,7.5,96,8.5,1.22],[101,9.5,105,12],
-    [107,19.5,116,21.5],[97,24,102,26,1.35],[87.5,26,90,31],[76,18.5,81,21],
-    [79.5,24.5,83,26.5,2.3],[69,26.5,73,28.5,1.35],[60,19,62,22],[35,19,39,21,1.24],
-    [19,22.5,24,25,1.15],[28,27.5,36,29.5,2.35],[31,20.5,34,22.5,1.35],[8,19,11,21],
-    [51,24,54,29],[44,39,49,42.5,2.45],[53,45.5,62,51.5],[69.5,39,72,43,2.35],
-    [35,46,39,52,1.35],[85,39.5,90,43,1.25],[72,47,75,52],[26,39,30,40],[80,39,84,40],
+    ...[5,13,21,29,37].map(x=>[x-.8,21.7,x+.8,23.3]),
+    [9,11,12,14,2.3],[18,19.5,20,21.5,2.2],[30,11,33,14,2.4],[35,25,38,27,2.1],
+    [17,30,20,34,2.1],[21,45,24,47.5,2.3],[33,49,37,52,2.5],
+    [44,2,47,8],[54,5,58,7],[54,11,57,14],[67,3,69,8],[69,11,74,13,2.35],
+    [75,3,79,5],[77,5,78,10],[80,11,85,12.5],[85,4,86,8],[94,7,98,11],
+    [102,1,104,9],[105,11,109,14,2.4],[41.5,14,43.5,16,2.6],[53,23,57,25,2.1],
+    [83,23,86,25,2.3],[102,16,104,23],[60,26,64,28.5,2.4],[89,27,92,30,2.3],
+    [106,25,109,32],[48,36,50,40],[58,33,62,36],[64,38,67,42],[75,35,78,39],
+    [86,41,89,45],[91,33,93,37],[100,37,104,42],[104,46,107,51],
+    [45,43.5,52,45,2.5],[58,43.5,62,45],[74,43.5,79,45],[86,47,93,48.5,2.5],
+    [110,4,111,10],[110,41,111,48],[114,25,120,27],
   ]),
-  minor:boxes('minor',0,1.15,[
-    [14,25,17,27],[18,9,20,12],[33,5,35,6],[52,23,54,25],[37,24,39,26],
-    [40,30,42,32],[72,16,74,18],[42,30,43,31],[78,4,80,5],[85,13,88,15],
-    [89,20,90,23],[94,23,96,24],[76,45,79,46],[32,40,34,42],[57,43,58,45],[78,41,79,42],
+  minor:boxes('minor',0,1.16,[
+    [12,18,14,20],[24,25,27,27],[33,18,35,20],[7,45,9,47],[39,31,41,33],
+    [41,23,44,25],[69,23,73,25],[94,22.5,97,25],[46,30,49,33],[74,29,78,32],
+    [99,31,104,34],[36,43.5,41,45],[65,46,69,47.5],
   ]),
 };
 
-// The stopped train has two pairs of facing doors per car. Its window
-// openings are also real gaps in the ray collision geometry.
+export const CARS=[46,63,80];
 export const TRAIN=[
-  block(20.25,15.5,.5,5,2.85,0,'car-end'),
-  block(70.75,15.5,.5,5,2.85,0,'car-end'),
-  block(45.5,15.5,51,5,.4,2.85,'car-roof'),
+  block(46.25,18.5,.5,5,2.85,0,'car-end'),block(96.75,18.5,.5,5,2.85,0,'car-end'),
+  block(71.5,18.5,51,5,.4,2.85,'car-roof'),
 ];
-for(const [i,x] of [20,37,54].entries()){
-  for(const z of [13.25,17.75]){
+for(const [i,x] of CARS.entries()){
+  for(const z of [16.25,20.75]){
     const panel=(a,b,base,h)=>TRAIN.push(block(x+(a+b)/2,z,b-a,.5,h,base,'car-panel'));
     panel(0,2,0,2.85);
     for(const door of [2,11])panel(door,door+3,2.36,.49);
     for(const [start,end,pane] of [[5,11,10.6],[14,17,16.4]]){
+      if(i===1&&start===5){panel(5,11,0,2.85);continue;}
       panel(start,end,0,1.125);panel(start,end,2.05,.8);
       panel(start,start+.4,1.125,.925);panel(pane,end,1.125,.925);
     }
-    TRAIN.push(block(x+7.5,z===13.25?13.75:17.25,3,.5,.95,0,'car-seat'));
-  }
-  TRAIN.push(block(x+7.75,i===1?16.5:14.5,1.5,2,1.32,0,'car-seat'));
-}
-export const EXPRESS_WALLS=[];
-for(const z of [34.12,38.88]){
-  for(const [a,b] of [[0,36],[44,62],[75,116]])
-    EXPRESS_WALLS.push(block((a+b)/2,z,b-a,.24,3.96,0,'track-wall'));
-  for(const [a,b] of [[36,44],[62,75]]){
-    EXPRESS_WALLS.push(block((a+b)/2,z,b-a,.24,1,0,'track-sill'),
-      block((a+b)/2,z,b-a,.24,1.16,2.8,'track-lintel'));
+    if(i!==1)TRAIN.push(block(x+7.5,z<18?16.7:20.3,3,.4,.95,0,'car-seat'));
   }
 }
+TRAIN.push(...boxes('car-seat',0,1.32,[
+  [53,16.5,54.5,18.5],[64,16.5,64.8,18.6],[78.5,18.4,79.3,20.5],[87,18.5,88.5,20.5],
+]));
 
-// Only service and shop doors can be braced. All stairways and carriage
-// doors stay open even when both teams spend their full wedge inventories.
+// Only service doors can be braced. All stairs and carriage entrances stay open.
 export const DOORWAYS=[
-  [33,9,4,.32],[74,9.75,4,.32],[80.25,22.75,.32,3.5],
-  [50,14.75,.32,3.5,UPPER],[37,37.75,.32,3.5,UPPER],
-  [73.5,35.75,.32,3.5,UPPER],[78.75,21.5,3.5,.32,UPPER],
+  [55.5,9,.32,4],[76,41.25,.32,4.5],[87.5,46,.32,2],
+  [55.5,9.5,.32,5,UPPER],[70.75,14,2.5,.32,UPPER],
+  [59.5,38.75,.32,2.5,UPPER],[76.5,38,.32,4,UPPER],
 ].map(([x,z,w,d,y=0],id)=>({...block(x,z,w,d,2.53,y,'brace'),id}));
 export const DOOR_LINTELS=DOORWAYS.map(({x,z,w,d,y})=>block(x,z,w,d,.34,y+2.53,'lintel'));
 export const SOLIDS=[
   ...HALL.outer,...HALL.hard,...HALL.minor,...PLATFORM.outer,...PLATFORM.hard,...PLATFORM.minor,
-  ...TRAIN,...EXPRESS_WALLS,...DOOR_LINTELS,...RAILS,
-  // The track bed takes impacts even though it is not a walkable surface.
-  block(58,26,116,52,.2,-.2,'floor'),block(69,26,94,52,.2,9.6,'roof'),
+  ...TRAIN,...DOOR_LINTELS,...RAILS,
+  block(60,26,120,52,.2,-.2,'floor'),block(82,26,76,52,.2,9.6,'roof'),
+  block(22,22.5,44,23,.2,6.25,'roof'),block(22,43,44,18,.2,3.96,'roof'),
 ];

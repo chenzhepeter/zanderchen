@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { randomOpening, roundSeries, scenePicker } from '../rounds.js';
+import { randomOpening, roundSeries, savedSpawnChoice, scenePicker } from '../rounds.js';
 import { createMatch } from '../match.js';
 import * as tower from '../tower.js';
 import * as port from '../port.js';
@@ -9,7 +9,8 @@ import * as cruise from '../cruise.js';
 import * as metro from '../metro.js';
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const scenes=Array.from(html.matchAll(/data-scene="([\w-]+)"/g),match=>match[1]);
+const cards=Array.from(html.matchAll(/data-scene="([\w-]+)"/g),match=>match[1]);
+const scenes=cards.filter(id=>id!=='random');
 const maps={tower,port,cruise,metro};
 const sides=Array.from(html.matchAll(/data-side="(\w+)"/g),match=>match[1]);
 
@@ -127,7 +128,7 @@ test('staying after both layouts restarts the map with the next scheduled side',
 function picker(){
   const page=new EventTarget(),entry=new EventTarget();
   page.querySelector=()=>null;
-  const tabs=scenes.map(scene=>Object.assign(new EventTarget(),{
+  const tabs=cards.map(scene=>Object.assign(new EventTarget(),{
     dataset:{scene},setAttribute(key,value){this[key]=value;},
   }));
   const turns=[-1,1].map(turn=>Object.assign(new EventTarget(),{dataset:{turn:String(turn)}}));
@@ -138,7 +139,7 @@ function picker(){
   entry.querySelector=()=>({querySelectorAll:selector=>selector==='[data-scene]'?tabs:turns});
   const moves=[];
   const select=scenePicker(entry,(id,direction)=>{moves.push([id,direction]);select(id);});
-  select('tower');
+  select(cards[0]);
   function send(type,data){
     const e=new Event(type,{cancelable:true});
     for(const [key,value] of Object.entries(data))Object.defineProperty(e,key,{value});
@@ -150,19 +151,21 @@ function picker(){
 
 test('arrow buttons wrap in both directions and direct clicks animate towards the selected card',()=>{
   const {turns,tabs,moves}=picker();
-  for(const button of [turns[0],turns[1],tabs[2],tabs[2],tabs[1]])button.dispatchEvent(new Event('click'));
-  assert.deepEqual(moves,[['metro',-1],['tower',1],['cruise',1],['port',-1]]);
-  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','true','false','false']);
+  for(const button of [turns[0],turns[1],tabs[3],tabs[3],tabs[2]])button.dispatchEvent(new Event('click'));
+  assert.deepEqual(moves,[['metro',-1],['random',1],['cruise',1],['port',-1]]);
+  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','false','true','false','false']);
 });
 
 test('card press and keyboard update the selected map only on the active title screen',()=>{
   const {tabs,entry,page,send}=picker();
-  tabs[1].dispatchEvent(new Event('click'));
+  tabs[2].dispatchEvent(new Event('click'));
   assert.equal(send('keydown',{code:'ArrowRight'}),'cruise');
-  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','false','true','false']);
+  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','false','false','true','false']);
   assert.equal(send('keydown',{code:'ArrowRight'}),'metro');
+  assert.equal(send('keydown',{code:'ArrowRight'}),'random');
   assert.equal(send('keydown',{code:'ArrowRight'}),'tower');
   const left={code:'ArrowLeft'};
+  assert.equal(send('keydown',left),'random');
   assert.equal(send('keydown',left),'metro');
   assert.equal(send('keydown',{...left,repeat:true}),'metro');
   entry.hidden=true;
@@ -179,34 +182,48 @@ test('horizontal swipes work both ways and ignore short drags and vertical scrol
     send('pointermove',{...pointer,clientX,clientY});
     return send('pointerup',{...pointer,clientX,clientY});
   }
-  assert.equal(swipe(10,64),'port');
-  assert.equal(swipe(106,62),'port');
-  assert.equal(swipe(142,159),'port');
-  assert.equal(swipe(164,52),'tower');
-  assert.equal(swipe(164,52),'metro');
   assert.equal(swipe(10,64),'tower');
+  assert.equal(swipe(106,62),'tower');
+  assert.equal(swipe(142,159),'tower');
+  assert.equal(swipe(164,52),'random');
+  assert.equal(swipe(164,52),'metro');
+  assert.equal(swipe(10,64),'random');
 });
 
 test('trackpad momentum cannot undo a scene change',()=>{
   const {send}=picker();
   const wheel=(timeStamp,deltaX,deltaY=0)=>send('wheel',{timeStamp,deltaX,deltaY});
-  assert.equal(wheel(300,20),'tower');
-  assert.equal(wheel(316,25),'port');
-  assert.equal(wheel(336,65),'port');
-  assert.equal(wheel(600,42,63),'port');
-  assert.equal(wheel(710,-41),'tower');
+  assert.equal(wheel(300,20),'random');
+  assert.equal(wheel(316,25),'tower');
+  assert.equal(wheel(336,65),'tower');
+  assert.equal(wheel(600,42,63),'tower');
+  assert.equal(wheel(710,-41),'random');
   assert.equal(wheel(1020,-58),'metro');
   assert.equal(wheel(1030,-80),'metro');
 });
 
 
-test('shuffle belongs to map selection and clicking the drawn card resumes manual mode',()=>{
+test('random game is selected first, can reroll, and yields to any map card',()=>{
   const bar=html.match(/<div id="scene-picker"[\s\S]*?<\/div>/)[0];
-  assert.match(bar,/id="random-opening"/);
+  assert.deepEqual(cards,['random','tower','port','cruise','metro']);
+  assert.match(bar,/id="random-opening"[^>]*aria-pressed="true"[^>]*aria-label="随机游戏"/);
+  assert.equal(bar.match(/aria-pressed="true"/g).length,1);
+  assert.match(html,/id="start-label"[^>]*>进入随机游戏</);
   assert.doesNotMatch(bar,/id="start"/);
   assert.equal(html.match(/id="random-opening"/g).length,1);
-  const {tabs,entry,moves}=picker();
-  entry.dataset.random='true';
+  const {tabs,moves}=picker();
   tabs[0].dispatchEvent(new Event('click'));
-  assert.deepEqual(moves,[['tower',0]]);
+  tabs[1].dispatchEvent(new Event('click'));
+  assert.deepEqual(moves,[['random',0],['tower',1]]);
+});
+
+test('the two-choice save migrates the south tunnel back to slot 3 and four-choice saves keep their slots',()=>{
+  for(const spawnLayout of [2,3,4])for(const i of [0,1,2,3]){
+    const saved={metroSpawnPreference:{unit:i,hostile:i},spawnLayout};
+    assert.equal(savedSpawnChoice(saved,'metro','unit'),spawnLayout===3?[0,2,0,0][i]:i);
+    assert.equal(savedSpawnChoice(saved,'metro','hostile'),i);
+  }
+  assert.equal(savedSpawnChoice({spawnPreference:{unit:1}},'tower','unit'),2);
+  assert.equal(savedSpawnChoice({spawnLayout:2,spawnPreference:{unit:1}},'tower','unit'),1);
+  assert.equal(savedSpawnChoice(null,'metro','unit'),0);
 });
