@@ -2,6 +2,7 @@ import { profileFor } from './roster.js';
 import * as tower from './tower.js';
 import * as port from './port.js';
 import * as cruise from './cruise.js';
+import * as castle from './castle.js';
 import * as metro from './metro.js';
 import { stationApproach } from './metro-flow.js';
 import { GADGETS, TRAP_HITS_REQUIRED, nearestDoor, preparationAllows, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
@@ -23,9 +24,12 @@ export const OPENING_SPAWNS = {
   tower:{unit:[0,2],hostile:[1,3]},
   port:{unit:[0,3],hostile:[0,2]},
   cruise:{unit:[0,3],hostile:[0,3]},
+  castle:{unit:[0,2],hostile:[0,2]},
   metro:{unit:[0,2],hostile:[0,2]},
 };
-const maps={tower,port,cruise,metro};
+const maps={tower,port,cruise,metro,castle};
+// Cases and their badges share an instancing buffer across map changes.
+export const MAX_SUPPLIES=Math.max(...Object.values(maps).map(m=>m.MEDKIT_POINTS.length+m.AMMO_POINTS.length));
 const mapForVariant=new Map(Object.entries(maps).flatMap(([id,map])=>map.VARIANTS.map(v=>[v.id,id])));
 export const sideForRound = round=>round%2===0?'hostile':'unit';
 const FRONT_KITS = [
@@ -71,15 +75,25 @@ export const alive = a=>a.hp>0;
 const sameFloor = (a,b)=>Math.abs(a.y-b.y)<.9;
 const stationary = a=>a.grounded&&a.stride<=.1;
 const eye = a=>[a.x,a.y+(a.crouch?1.15:1.64),a.z];
-const footprint = (b,x,z,r)=>Math.abs(x-b.x)<b.w/2+r && Math.abs(z-b.z)<b.d/2+r;
+export function footprint(b,x,z,r){
+  const dx=x-b.x,dz=z-b.z;
+  if(!b.yaw)return Math.abs(dx)<b.w/2+r&&Math.abs(dz)<b.d/2+r;
+  if(Math.abs(dx)>b.ex+r||Math.abs(dz)>b.ez+r)return false;
+  return Math.abs(dx*b.c-dz*b.s)<b.w/2+r&&Math.abs(dx*b.s+dz*b.c)<b.d/2+r;
+}
 const extent = (b,x,y,z,r,h)=>footprint(b,x,z,r) && y+.035<b.y+b.h && y+h>b.y+.04;
 
 function rayBox(o,d,b) {
-  const x=b.x-o[0], y=b.y+b.h/2-o[1], z=b.z-o[2];
+  const u=b.x-o[0], y=b.y+b.h/2-o[1], v=b.z-o[2];
+  let x=u,z=v,dx=d[0],dz=d[2];
+  if(b.yaw){
+    x=u*b.c-v*b.s;z=u*b.s+v*b.c;
+    dx=d[0]*b.c-d[2]*b.s;dz=d[0]*b.s+d[2]*b.c;
+  }
   const w=b.w*.5,h=b.h*.5,l=b.d*.5;
   let enter=0, exit=Infinity;
   for (let j=0;j<3;j++) {
-    const dir=d[j], c=j===0?x:j===1?y:z, r=j===0?w:j===1?h:l;
+    const dir=j===0?dx:j===1?d[1]:dz, c=j===0?x:j===1?y:z, r=j===0?w:j===1?h:l;
     if (Math.abs(dir)<.000001) { if(Math.abs(c)>r)return Infinity; continue; }
     const a=(c-r)/dir, g=(c+r)/dir;
     enter=Math.max(enter,Math.min(a,g)); exit=Math.min(exit,Math.max(a,g));
@@ -91,7 +105,8 @@ function rayBox(o,d,b) {
 export function rayWorld(game,o,d,limit,throughGlass=false,impact=null) {
   let result=limit;
   if(impact)impact.block=null;
-  for(const b of game.rays){
+  if(game.spatial)result=game.spatial.trace(o,d,limit,game.wedges,rayBox,impact,false);
+  else for(const b of game.rays){
     if(throughGlass&&b.kind==='glass')continue;
     const at=rayBox(o,d,b);
     if(at>=result)continue;
@@ -101,7 +116,7 @@ export function rayWorld(game,o,d,limit,throughGlass=false,impact=null) {
   if(game.map?.rayDeck){
     const at=game.map.rayDeck(o,d,result);
     if(at<result){
-      if(impact)impact.block={kind:'floor'};
+      if(impact)impact.block={kind:'floor',normalY:d[1]>0?-1:1};
       return at;
     }
   }
@@ -118,8 +133,10 @@ export function clearLine(game,o,end,{smoke=true,throughGlass=true}={}) {
   const x=o[0]+d[0]*.5,y=o[1]+d[1]*.5,z=o[2]+d[2]*.5;
   const w=Math.abs(d[0])*.5+.0001,h=Math.abs(d[1])*.5+.0001,l=Math.abs(d[2])*.5+.0001;
   const dir=d.map(v=>v/len);
-  for(const b of game.rays){
-    if(Math.abs(b.x-x)>w+b.w*.5||Math.abs(b.z-z)>l+b.d*.5||Math.abs(b.y+b.h*.5-y)>h+b.h*.5)continue;
+  if(game.spatial){
+    if(game.spatial.trace(o,dir,len-.09,game.wedges,rayBox,null,true)<len-.09)return false;
+  }else for(const b of game.rays){
+    if(Math.abs(b.x-x)>w+(b.ex??b.w*.5)||Math.abs(b.z-z)>l+(b.ez??b.d*.5)||Math.abs(b.y+b.h*.5-y)>h+b.h*.5)continue;
     if(throughGlass&&b.kind==='glass')continue;
     if(rayBox(o,dir,b)<len-.09)return false;
   }
@@ -150,9 +167,11 @@ function playerFloor(game,x,z,y,step){
 
 function blocked(game,x,y,z,r,h) {
   const {BOUNDS}=game.map;
+  const solids=game.spatial?.nearby(x,z,r)??game.solids;
   return !Number.isFinite(y) || x<BOUNDS.x1+r || x>BOUNDS.x2-r || z<BOUNDS.z1+r || z>BOUNDS.z2-r
     || game.map.outside?.(x,y,z,r)
-    || y+.035<game.map.stairRailTop?.(x,z,r) || game.solids.some(b=>extent(b,x,y,z,r,h));
+    || y+.035<game.map.stairRailTop?.(x,z,r) || solids.some(b=>extent(b,x,y,z,r,h))
+    || (game.spatial&&game.wedges.some(b=>extent(b,x,y,z,r,h)));
 }
 
 function walkClear(game,from,to,r=.36) {
@@ -204,13 +223,17 @@ const terrainCache=new Map();
 function terrainFor(map) {
   if(terrainCache.has(map))return terrainCache.get(map);
   const glass=map.SOLIDS.filter(b=>b.kind==='glass');
-  const open=makeNavigation({map,solids:map.SOLIDS.filter(b=>b.kind!=='glass')});
-  const initial=patchNavigation(open,open,glass,glass);
-  const steps=map.ROUTES.flatMap(r=>Array.from({length:16},(_,i)=>{
-    const depth=(r.z2-r.z1)/16;
-    return block((r.x1+r.x2)/2,r.top===r.z2?r.z1+(i+.5)*depth:r.z2-(i+.5)*depth,r.x2-r.x1,depth,map.UPPER*(i+1)/16,0,'step');
+  const count=16;
+  const steps=map.STAIR_SOLIDS??map.ROUTES.flatMap(r=>Array.from({length:count},(_,i)=>{
+    const depth=(r.z2-r.z1)/count;
+    return block((r.x1+r.x2)/2,r.top===r.z2?r.z1+(i+.5)*depth:r.z2-(i+.5)*depth,r.x2-r.x1,depth,map.UPPER*(i+1)/count,0,'step');
   }));
-  const terrain={open,initial,glass,floors:[...map.SLAB_SOLIDS,...steps]};
+  const floors=[...map.SLAB_SOLIDS,...steps];
+  const solids=map.SOLIDS.filter(b=>b.kind!=='glass');
+  const spatial=map.collisionGrid?.(solids,[...map.RAY_SOLIDS,...floors]);
+  const open=makeNavigation({map,solids,spatial,wedges:[]});
+  const initial=patchNavigation(open,open,glass,glass);
+  const terrain={open,initial,glass,floors,spatial};
   terrainCache.set(map,terrain);
   return terrain;
 }
@@ -386,8 +409,8 @@ export function createMatch(variantId='server',round=1,spawnChoice=0,
   const mapId=mapForVariant.get(variantId)??'tower',map=maps[mapId];
   const {ATTACK_SPAWNS,GUARD_SPAWNS,VARIANTS,SOLIDS,MEDKIT_POINTS,AMMO_POINTS}=map;
   const variant=VARIANTS.find(v=>v.id===variantId)||VARIANTS[0];
-  const {initial,floors}=terrainFor(map);
-  const game={map,mapId,variant,round,solids:[...SOLIDS],rays:[...SOLIDS,...floors],nav:{...initial,fields:new Map()},
+  const {initial,floors,spatial}=terrainFor(map);
+  const game={map,mapId,variant,round,spatial,solids:[...SOLIDS],rays:[...(map.RAY_SOLIDS??SOLIDS),...floors],nav:{...initial,fields:new Map()},
     time:0,prepTime,prepRemaining:prepTime,remaining:ROUND_TIME,status:'playing',endReason:'',winner:null,events:[],defuseIntent:null,
     sites:variant.sites.map(site=>({...site,hold:0,defuser:null,runner:null,responder:null,secured:false,securedBy:null})),
     // Only reserve positions vary with the objectives. Both layouts keep
@@ -425,7 +448,8 @@ export function createMatch(variantId='server',round=1,spawnChoice=0,
   }
   game.player=game.actors[0];
   const objective=game.sites.find(site=>sameFloor(game.player,site))??game.sites[0];
-  game.player.yaw=Math.atan2(objective.x-game.player.x,game.player.z-objective.z);
+  game.player.yaw=map===castle&&playerSide==='unit'?castle.gateYaw(game.player)
+    :Math.atan2(objective.x-game.player.x,game.player.z-objective.z);
   Object.assign(game.player,{recoil:0,vx:0,vz:0,vy:0,grounded:true,body:1.7,fallFrom:game.player.y,killer:null,sprinting:false,
     spawnChoice:Number.isInteger(spawnChoice)&&game.spawnOptions[playerSide][spawnChoice]?spawnChoice:0});
   return game;
@@ -593,6 +617,7 @@ function respawn(game,a) {
     weapon:a.loadout.primary,ammo:ammunition(),kit:{...a.loadout},
     equipAt:game.time+.7,checkKitAt:game.time+3+a.id*.24,action:null,actionUntil:0,
   });
+  if(a===game.player&&game.map===castle&&a.team==='unit')a.yaw=castle.gateYaw(p);
   if(a===game.player)Object.assign(a,{vx:0,vz:0,vy:0,recoil:0,grounded:true,body:1.7,fallFrom:p.y,killer:null,sprinting:false});
   if(a!==game.player){
     a.via=null;a.siteCall=site.call;a.stayUntil=0;
@@ -604,7 +629,7 @@ function respawn(game,a) {
 function rebuild(game,changed){
   const {open,floors,glass}=terrainFor(game.map);
   game.solids=[...game.map.SOLIDS.filter(b=>!game.brokenGlass.has(b)),...game.wedges];
-  game.rays=[...game.solids,...floors];
+  game.rays=game.map.RAY_SOLIDS?[...game.map.RAY_SOLIDS,...game.wedges,...floors]:[...game.solids,...floors];
   const obstacles=[...glass.filter(b=>!game.brokenGlass.has(b)),...game.wedges];
   // Route plans and cached steps key off graph identity. No prior distance
   // field is safe after adding or removing a shortcut, even far from the edit.
@@ -668,12 +693,13 @@ function loadMagazine(game,a){
 }
 
 function faceNormal(b,[x,y,z]) {
-  if(b.kind==='floor')return [0,1,0];
-  const dx=x-b.x,dy=y-b.y-b.h/2,dz=z-b.z;
+  if(b.kind==='floor')return [0,b.normalY??1,0];
+  const u=x-b.x,dy=y-b.y-b.h/2,v=z-b.z;
+  const c=b.c??1,s=b.s??0,dx=u*c-v*s,dz=u*s+v*c;
   const ex=Math.abs(Math.abs(dx)-b.w/2),ey=Math.abs(Math.abs(dy)-b.h/2),ez=Math.abs(Math.abs(dz)-b.d/2);
-  if(ex<=ey&&ex<=ez)return [Math.sign(dx),0,0];
+  if(ex<=ey&&ex<=ez)return [Math.sign(dx)*c,0,s?-Math.sign(dx)*s:0];
   if(ey<=ez)return [0,Math.sign(dy),0];
-  return [0,0,Math.sign(dz)];
+  return [s?Math.sign(dz)*s:0,0,Math.sign(dz)*c];
 }
 
 // The tripwire is a sensor. Only the housing and its top light stop bullets.
@@ -833,6 +859,9 @@ function botGoal(game,a,b) {
   if(!lead&&a.heard?.decoy&&a.heard.until>game.time)return a.heard;
   if(game.map===metro){
     const via=stationApproach(game,a,b);
+    if(via)return via;
+  }else if(game.map===castle){
+    const via=castle.castleApproach(game,a,b);
     if(via)return via;
   }
   // The two squads start on separate floors. Optional same-level waypoints
@@ -1048,8 +1077,8 @@ function walkBot(game,a,dt,goal,atSite=false,peeking=false,responding=false){
   const moving=!atSite&&k>.17;
   // Cover the approach from a shared spawn quickly. Slow down to hold an
   // angle on contact, and only re-sprint for a distant post or a public alarm.
-  const tunnelRun=game.map===metro&&a.team==='unit'&&a.x<metro.STATION_X&&!a.target;
-  a.sprinting=moving&&!a.crouch&&Boolean(tunnelRun||(a.team==='hostile'&&(
+  const approachRun=a.team==='unit'&&!a.target&&((game.map===metro&&a.x<metro.STATION_X)||(game.map===castle&&a.x<34));
+  a.sprinting=moving&&!a.crouch&&Boolean(approachRun||(a.team==='hostile'&&(
     game.prepRemaining>0||(!a.target&&!a.plan&&distance(a,goal)>(responding?1.5:7)))));
   if(moving){
     x/=k;z/=k;

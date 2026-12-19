@@ -6,6 +6,7 @@ import { createMatch, OPENING_SPAWNS, tick } from '../match.js';
 import { ROUND_TIME, VARIANTS as tower } from '../tower.js';
 import { VARIANTS as port } from '../port.js';
 import { VARIANTS as cruise } from '../cruise.js';
+import { VARIANTS as castle } from '../castle.js';
 import { VARIANTS as metro } from '../metro.js';
 
 function simulate({variantId,seed,first,prepTime}){
@@ -84,7 +85,7 @@ if(!isMainThread){
   if(!Number.isSafeInteger(offset)||offset<0)throw new Error('BALANCE_START must be a non-negative integer');
   const times=process.argv[3]===undefined?[0,7]:[Number(process.argv[3])];
   const selected=process.argv.slice(4);
-  const variants=[...tower,...port,...cruise,...metro].filter(v=>!selected.length||selected.includes(v.id));
+  const variants=[...tower,...port,...cruise,...metro,...castle].filter(v=>!selected.length||selected.includes(v.id));
   if(selected.length&&variants.length!==selected.length)throw new Error('Expected distinct, known layout IDs');
   if(!Number.isSafeInteger(count)||count<2||count%2||times.some(t=>t!==0&&t!==7))
     throw new Error('Use a positive even round count and either 0 or 7 prep seconds');

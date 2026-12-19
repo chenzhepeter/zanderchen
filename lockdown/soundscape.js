@@ -2,6 +2,7 @@ import { BOUNDS, UPPER } from './tower.js';
 import * as port from './port.js';
 import * as cruise from './cruise.js';
 import * as metro from './metro.js';
+import { FOUNTAINS, PORTALS, inKeep } from './castle.js';
 import { clamp, rayWorld } from './match.js';
 
 // Crossfade across the two office door lines instead of changing rooms at a
@@ -10,6 +11,7 @@ export function listenerZone(p,time,mapId=p.mapId){
   if(mapId==='port')return harborZone(p,time);
   if(mapId==='cruise')return cruiseZone(p,time);
   if(mapId==='metro')return stationZone(p,time);
+  if(mapId==='castle')return castleZone(p,time);
   const hall=clamp((15.5-Math.abs(p.x))/5,0,1);
   const edge=Math.min(p.x-BOUNDS.x1,BOUNDS.x2-p.x,p.z-BOUNDS.z1,BOUNDS.z2-p.z);
   const windows=clamp(1-edge/11,0,1);
@@ -21,6 +23,29 @@ export function listenerZone(p,time,mapId=p.mapId){
     city:.007+windows*(.035+.028*traffic),
     tone:270+windows*(170+220*traffic),
     pan:clamp(side*.66+Math.sin(time*.43)*.15,-.8,.8),
+  };
+}
+
+function castleZone(p,time){
+  let distance=2;
+  for(const door of PORTALS){
+    if(Math.abs(p.y-door.y)>2)continue;
+    const dx=p.x-door.x,dz=p.z-door.z;
+    if(Math.abs(dx*door.c-dz*door.s)<door.w/2+.4)
+      distance=Math.min(distance,Math.abs(dx*door.s+dz*door.c));
+  }
+  const inside=.5+(inKeep(p.x,p.z)?1:-1)*distance/4;
+  const courtyard=1-inside;
+  const fountain=FOUNTAINS[p.x<60?0:1];
+  const x=fountain.x-p.x,z=fountain.z-p.z,d=Math.hypot(x,z);
+  const splash=courtyard*clamp((14-d)/11,0,1);
+  const wind=.75+.17*Math.sin(.45*time)+.08*Math.sin(1.2*time);
+  return {
+    hall:.12+.84*inside,room:.13+.21*inside,
+    air:.008+.036*courtyard*wind,airCutoff:310+780*courtyard,
+    city:.002+.043*splash,tone:780+3020*splash,
+    pan:.86*(x*Math.cos(p.yaw)+z*Math.sin(p.yaw))/Math.max(d,1),
+    birds:courtyard*(1-splash),
   };
 }
 

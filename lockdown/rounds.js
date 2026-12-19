@@ -1,4 +1,4 @@
-const rotation=['tower','port','cruise','metro'];
+const rotation=['tower','port','cruise','metro','castle'];
 export function nextLocation(id){
   return rotation[(rotation.indexOf(id)+1)%rotation.length];
 }

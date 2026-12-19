@@ -4,6 +4,8 @@ import * as portMap from './port.js';
 import { buildPort } from './port-scene.js';
 import * as cruiseMap from './cruise.js';
 import { buildCruise } from './cruise-scene.js';
+import * as castleMap from './castle.js';
+import { buildCastle } from './castle-scene.js';
 import * as metroMap from './metro.js';
 import { buildMetro } from './metro-scene.js';
 import { randomOpening, roundSeries, savedSpawnChoice, scenePicker } from './rounds.js';
@@ -44,6 +46,7 @@ const locations={
   tower:{name:'中心大厦',map:towerMap,floors:['一楼','二楼'],areas:['大厅','连桥']},
   port:{name:'潮汐港',map:portMap,floors:['地面','上层'],areas:['堆场','栈桥']},
   cruise:{name:'星澜号',map:cruiseMap,floors:['主甲板','上层'],areas:['泳池','廊桥']},
+  castle:{name:'雾杉堡',map:castleMap,floors:['一楼','二楼'],areas:['庭院','主堡']},
   metro:{name:'回声站',map:metroMap,floors:['B2 站台','B1 站厅'],areas:['站台','站厅']},
 };
 let locationId='tower',manualSelection=null;
@@ -64,7 +67,7 @@ if(Object.hasOwn(locations,requestedScene))locationId=requestedScene;
 function saveSettings(){
   try{localStorage.setItem(settingKey,JSON.stringify({...settings,locationId:manualSelection?.locationId??locationId,
     spawnPreference:preferences.tower,portSpawnPreference:preferences.port,cruiseSpawnPreference:preferences.cruise,
-    metroSpawnPreference:preferences.metro,spawnLayout:4}));}catch{ /* Browser storage is optional. */ }
+    metroSpawnPreference:preferences.metro,castleSpawnPreference:preferences.castle,spawnLayout:4}));}catch{ /* Browser storage is optional. */ }
 }
 
 const versions=$('versions');
@@ -101,7 +104,7 @@ function boot(){
   function activate(id){
     if(!worlds.has(id)){
       const scene=new T.Scene();
-      const environment=({tower:buildTower,port:buildPort,cruise:buildCruise,metro:buildMetro})[id](scene,renderer);
+      const environment=({tower:buildTower,port:buildPort,cruise:buildCruise,metro:buildMetro,castle:buildCastle})[id](scene,renderer);
       worlds.set(id,{scene,environment,sunlight:id==='tower'?skylight(scene):null});
     }
     const world=worlds.get(id);
@@ -113,12 +116,12 @@ function boot(){
   function canvasLabel(id){
     // Crop the empty margins on the long station plan at the source.
     // Cached projections and click selection both use these canvas sizes.
-    const station=id==='metro';
-    $('minimap').classList.toggle('station',station);
-    $('map').height=station?140:265;
+    const station=id==='metro',castle=id==='castle';
+    $('minimap').classList.toggle('station',station||castle);
+    $('map').height=station?140:castle?184:265;
     $('view').setAttribute('aria-label','拆弹倒计时 · '+locations[id].name+' 3D 游戏画面');
     $('panel-location').textContent=locations[id].name;
-    for(const layer of spawnCanvases)layer.height=station?154:282;
+    for(const layer of spawnCanvases)layer.height=station?154:castle?203:282;
   }
   const spawnCanvases=[$('spawn-map-1'),$('spawn-map-2')];
   let series=roundSeries();
@@ -338,7 +341,7 @@ function boot(){
     highlight(random?'random':locationId);
     const {round,side,layout,completed}=series.plan(locationId);
     const mapName=locations[locationId].name;
-    $('entry-layout').textContent=(random?mapName+' · ':'')+'布局 '+(layout+1)+' / '+game.map.VARIANTS.length+(game.map===metroMap?' · '+game.variant.name:'');
+    $('entry-layout').textContent=(random?mapName+' · ':'')+'布局 '+(layout+1)+' / '+game.map.VARIANTS.length+(game.map===metroMap||game.map===castleMap?' · '+game.variant.name:'');
     for(const site of game.sites)$('entry-'+site.call).textContent=floorLabel(site)+' '+site.call+' 点 · '+site.name;
     $('side-label').textContent=round===1?'首局选边':'本局阵营 · 自动换边';
     $('entry-progress').textContent=completed?'本布局已完成 '+sideName[completed]+' · 1 / 2':'本布局攻守进度 0 / 2';
@@ -463,10 +466,11 @@ function boot(){
     drawMap(true);
   }
   function drawMap(toggle=false){
-    const floor=mapFloor(observer,levelOf(observer),toggle);
+    const current=levelOf(observer),floor=mapFloor(observer,current,toggle);
     const site=game.sites.find(s=>levelOf(s)===floor);
     const level=game.map===metroMap?'B'+(2-floor):(floor+1)+'F';
-    $('map-floor').textContent=level+' '+locations[game.mapId].areas[floor];
+    const area=current===floor?game.map.areaAt?.(observer,floor):null;
+    $('map-floor').textContent=level+' '+(area??locations[game.mapId].areas[floor]);
     $('map-caption').textContent=site.call+' 点 · '+site.name+(site.secured?' · 已拆除':'');
     const [map,...spawnMaps]=charts();
     map.draw(game,observer,floor);
@@ -752,7 +756,10 @@ function boot(){
     const display=motion.sample(game,observer,budget*60);
     if(menuMode){
       const drift=reduced?0:Math.sin(now*.00018);
-      if(game.mapId==='metro'){
+      if(game.mapId==='castle'){
+        camera.position.set(29.4+drift*.42,2.75,40.2);
+        camera.lookAt(48,5.8,21+drift*.6);
+      }else if(game.mapId==='metro'){
         camera.position.set(40.5+drift*.32,1.62,28.7);
         camera.lookAt(53,1.84,15.8+drift*.42);
       }else if(game.mapId==='cruise'){
@@ -954,6 +961,11 @@ function createMap(canvas,map){
   const y=v=>canvas.height*.5+(v-(BOUNDS.z1+BOUNDS.z2)*.5)*scale;
   const panes=SOLIDS.filter(b=>b.kind==='glass');
   function rect(c,xx,zz,w,d){c.fillRect(x(xx-w*.5),y(zz-d*.5),w*scale,d*scale);}
+  function polygon(c,vertices){
+    c.beginPath();
+    for(const [u,v] of vertices)c.lineTo(x(u),y(v));
+    c.closePath();c.fill();
+  }
   const bases=[0,1].map(level=>{
     const c=document.createElement('canvas');c.width=canvas.width;c.height=canvas.height;
     const b=c.getContext('2d');
@@ -970,7 +982,26 @@ function createMap(canvas,map){
       const {x1,x2,z1,z2}=map.WINTER_GARDEN;
       b.fillStyle='#275e54';
       rect(b,(x1+x2)/2,(z1+z2)/2,x2-x1,z2-z1);
-    }else for(const r of level?SLABS:[BOUNDS])rect(b,(r.x1+r.x2)/2,(r.z1+r.z2)/2,r.x2-r.x1,r.z2-r.z1);
+    }else if(map!==castleMap)for(const r of level?SLABS:[BOUNDS])rect(b,(r.x1+r.x2)/2,(r.z1+r.z2)/2,r.x2-r.x1,r.z2-r.z1);
+    if(map===castleMap){
+      if(!level){
+        b.fillStyle='#344937';rect(b,48,30,96,60);
+        b.fillStyle='#5c564a';
+        for(let u=.25;u<96;u+=.5)for(let v=.25;v<60;v+=.5){
+          if(map.onPath(u,v))rect(b,u,v,.58,.58);
+        }
+      }
+      b.fillStyle='#393539';polygon(b,map.OUTLINE);
+      if(level){
+        polygon(b,map.BALCONY);
+        b.fillStyle='#0b171d';
+        for(const poly of map.CUTOUTS)polygon(b,poly);
+      }
+      b.fillStyle='#39616c';
+      for(const r of ROUTES)polygon(b,r.poly);
+      const {x:u,z:v,w,d}=map.LANDING;
+      rect(b,u,v,w,d);
+    }
     if(map===metroMap&&!level){
       for(const z of [18.5,29.5]){
         b.fillStyle='#111e25';rect(b,54,z,108,4.4);
@@ -985,10 +1016,18 @@ function createMap(canvas,map){
     const height=level*UPPER;
     for(const r of SOLIDS){
       if(r.kind==='glass'||r.kind==='skylight')continue;
+      if(map===castleMap){
+        if(level&&r.y<UPPER&&r.kind!=='wall'&&r.kind!=='lintel')continue;
+        b.fillStyle=({hedge:'#74995b',tree:'#9cbb73',bed:'#a78067',fountain:'#3594ac'})[r.kind]??'#827a69';
+      }
       const floor=map===cruiseMap?(level?map.upperHeight:map.groundHeight)(r.x,r.z):height;
       if(r.y>floor+.5||r.y+r.h<=floor+.33)continue;
       if(level&&(r.kind==='container'||r.kind==='reefer'))continue;
-      rect(b,r.x,r.z,Math.max(.49,r.w),Math.max(.49,r.d));
+      if(r.yaw){
+        b.save();b.translate(x(r.x),y(r.z));b.rotate(-r.yaw);
+        const w=Math.max(.36,r.w)*scale,d=Math.max(.36,r.d)*scale;
+        b.fillRect(-w/2,-d/2,w,d);b.restore();
+      }else rect(b,r.x,r.z,Math.max(.49,r.w),Math.max(.49,r.d));
     }
     return c;
   });
@@ -1011,8 +1050,9 @@ function createMap(canvas,map){
       rect(ctx,pane.x,pane.z,Math.max(.36,pane.w),Math.max(.36,pane.d));
     ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 12px system-ui,sans-serif';
     for(const r of ROUTES){
-      const p={x:(r.x1+r.x2)/2,z:(r.z1+r.z2)/2};
-      ctx.fillStyle='#39616c';rect(ctx,p.x,p.z,r.x2-r.x1,r.z2-r.z1);
+      const p=r.points?.[Math.floor(r.points.length/2)]??{x:(r.x1+r.x2)/2,z:(r.z1+r.z2)/2};
+      ctx.fillStyle='#39616c';
+      if(!r.points)rect(ctx,p.x,p.z,r.x2-r.x1,r.z2-r.z1);
       ctx.fillStyle='#dcf1f4';ctx.fillText(r.tag,x(p.x),y(p.z));
     }
     for(const site of game.sites){

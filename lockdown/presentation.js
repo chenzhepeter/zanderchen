@@ -1,7 +1,7 @@
 import { detail, surface, unitBox } from './scenery.js';
-import { WEAPONS, alive } from './match.js';
+import { WEAPONS, MAX_SUPPLIES, alive } from './match.js';
 import { GADGETS, smokeGrowth, smokeDensity } from './equipment.js';
-import { MEDKIT_POINTS, AMMO_POINTS, UPPER, upperAt } from './tower.js';
+import { UPPER, upperAt } from './tower.js';
 import { character, updateCharacter } from './characters.js';
 import { Model, enamel, cloth, bevel } from './model.js';
 import { firstPerson } from './firstperson.js';
@@ -235,7 +235,7 @@ function supplyBadges(scene,capacity){
 // Both pickup types share two draws. Repack only the slots that changed when
 // a case is collected or the round resets. These never cast cached shadows.
 function supplies(scene){
-  const model=new Model(),capacity=MEDKIT_POINTS.length+AMMO_POINTS.length;
+  const model=new Model(),capacity=MAX_SUPPLIES;
   model.add(bevel,0xffffff,0,.12,0,.70,.24,.50);
   model.add(bevel,0xffffff,0,.25,0,.72,.09,.52);
   for(const x of [-.237,.237])model.box(0x343e46,x,.237,0,.053,.129,.536);

@@ -139,7 +139,15 @@ function arc(game,d,dt,world) {
     const point=[d.x+ray[0]*hit,d.y+ray[1]*hit,d.z+ray[2]*hit];
     const [nx,ny,nz]=world.normal(impact.block,point);
     d.x=point[0]+nx*.055;d.y=point[1]+ny*.055;d.z=point[2]+nz*.055;
-    d.vx*=nx?-.29:.67;d.vy*=ny?-.31:.67;d.vz*=nz?-.29:.67;
+    // Preserve tangential motion along angled masonry and curved stair risers.
+    if(nx&&nz){
+      const normalSpeed=d.vx*nx+d.vz*nz;
+      d.vx=d.vx*.67-.96*normalSpeed*nx;
+      d.vz=d.vz*.67-.96*normalSpeed*nz;
+    }else{
+      d.vx*=nx?-.29:.67;d.vz*=nz?-.29:.67;
+    }
+    d.vy*=ny?-.31:.67;
   }else{
     d.x+=d.vx*dt;d.y+=d.vy*dt;d.z+=d.vz*dt;
   }

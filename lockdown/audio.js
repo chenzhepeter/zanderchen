@@ -1,11 +1,12 @@
 import { DEFUSE_TIME, stairsAt, UPPER } from './tower.js';
+import * as castle from './castle.js';
 import { blastSample, createSoundscape, cruiseSurface, glassSample, hornSample, metroMetal, metroSurface,
   portSurface, soundPath, splashSample } from './soundscape.js';
 
 let ctx,output,mix,noise,glass,blast,music,room,space,nextBeat=0,beat=0,lastCombat=-10,audible=false;
 let nextBreath=0,effort=0,lastUpdate=0,nextImpact=0;
 let lastBlast=0,blastLoad=0;
-let horn,splash,nextHorn=0,nextStationCue=0,stageLevel=0,stagePan=0;
+let horn,splash,nextHorn=0,nextAmbientCue=0,stageLevel=0,stagePan=0;
 const steps=new Map();
 const alerts=new Map();
 const voices=new Map();
@@ -39,7 +40,7 @@ export function volume(v) {
   if(!audible){
     audible=true;
     ctx.resume().catch(()=>{});
-    nextBeat=now+.02;beat=0;lastCombat=-10;nextImpact=0;nextHorn=now+9;nextStationCue=now+3;
+    nextBeat=now+.02;beat=0;lastCombat=-10;nextImpact=0;nextHorn=now+9;nextAmbientCue=now+3;
     nextBreath=effort=0;lastUpdate=now-.12;steps.clear();alerts.clear();
   }
   output.gain.setTargetAtTime(Math.min(1,v)*.82,now+.012,.035);
@@ -103,12 +104,18 @@ export function stepSurface(p,mapId=p.mapId){
   if(mapId==='port')return portSurface(p);
   if(mapId==='cruise')return cruiseSurface(p);
   if(mapId==='metro')return metroSurface(p);
+  if(mapId==='castle'){
+    if(castle.stairsAt(p.x,p.z))return 'stairs';
+    if(p.y>=UPPER-.05)return castle.inside(castle.BALCONY,p.x,p.z)?'stone':'teak';
+    return castle.onPath(p.x,p.z)?'stone':'grass';
+  }
   if(stairsAt(p.x,p.z))return 'stairs';
   const x=Math.abs(p.x);
   const carpet=x>15.1&&(p.y>UPPER*.5||(x<32.9&&p.z>-33.4&&p.z<29.4));
   return carpet?'carpet':'stone';
 }
 const textures={
+  grass:{sole:102,grit:3180,volume:.76,tail:.09},
   stone:{sole:155,grit:2140,volume:1,tail:.115},
   carpet:{sole:96,grit:870,volume:.72,tail:.085},
   stairs:{sole:202,grit:2960,volume:1.08,tail:.15},
@@ -163,11 +170,14 @@ function impact(game,event,observer){
   if(level<.12)return;
   nextImpact=ctx.currentTime+.042;
   const kind=event.surface;
-  const metal=['rail','frame','brace','shelf','server','step','container','reefer','tunnel','truck','forklift'].includes(kind)
+  const metal=['rail','frame','brace','shelf','server','bronze','container','reefer','tunnel','truck','forklift'].includes(kind)
+    ||kind==='step'&&game.mapId!=='castle'
     ||kind==='slab'&&game.mapId==='port'||game.mapId==='metro'&&metroMetal(kind,event.to);
-  const wood=['desk','table','kiosk','crate','case'].includes(kind)
+  const wood=['desk','table','kiosk','crate','case','bookcase','cabinet','chest','tree'].includes(kind)
+    ||game.mapId==='castle'&&kind==='slab'
     ||game.mapId==='cruise'&&(kind==='slab'||kind==='floor'||kind==='counter');
-  const soft=kind==='sofa'||(kind==='floor'||kind==='slab')&&stepSurface({x,y,z},game.mapId)==='carpet';
+  const soft=kind==='sofa'||kind==='hedge'||kind==='bed'||
+    (kind==='floor'||kind==='slab')&&['carpet','grass'].includes(stepSurface({x,y,z},game.mapId));
   const pitch=.92+Math.random()*.16;
   const when=ctx.currentTime+.022;
   knock((metal?4660:wood?1170:soft?540:2460)*damp*pitch,soft?.08:.13,
@@ -200,10 +210,16 @@ export function score(game,observer=game.player){
   const now=ctx.currentTime;
   const busy=game.time-lastCombat<1.3;
   if(now>=lastUpdate+.12){
-    const defusing=game.mapId==='metro'&&game.sites.some(s=>s.hold&&!s.secured);
+    const defusing=(game.mapId==='metro'||game.mapId==='castle')&&game.sites.some(s=>s.hold&&!s.secured);
     const zone=space.update(observer,now,busy||defusing,game.mapId);
-    if(game.mapId==='metro'&&now>=nextStationCue&&!busy&&!defusing&&game.remaining>24&&
-      !game.prepRemaining&&voices.size<28)nextStationCue=stationCue(zone,now);
+    if(game.mapId==='metro'&&now>=nextAmbientCue&&!busy&&!defusing&&game.remaining>24&&
+      !game.prepRemaining&&voices.size<28)nextAmbientCue=stationCue(zone,now);
+    if(zone.birds>.5&&now>=nextAmbientCue&&!busy&&!defusing&&game.remaining>30&&voices.size<24){
+      const side=.65*Math.sin(now),f=2130+Math.sin(now*.74)*290;
+      for(const [t,ratio,end] of [[0,1,1.31],[.16,1.23,.98],[.29,1.06,1.2]])
+        tone(f*ratio,.105,.008*zone.birds,side,{end:f*end,when:now+t,bus:mix});
+      nextAmbientCue=now+12+Math.sin(now)*3;
+    }
     stageLevel=zone.stage??0;stagePan=zone.stagePan??0;
     if(zone.horn&&now>=nextHorn&&!busy&&game.remaining>30&&!game.sites.some(s=>s.hold&&!s.secured)){
       horn??=hornSample(ctx);

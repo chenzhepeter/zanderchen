@@ -1,11 +1,12 @@
 import * as tower from './tower.js';
+import { MAX_SUPPLIES } from './match.js';
 
 const {UPPER}=tower;
 const T=globalThis.THREE;
 const cache=new WeakMap();
 function staticBounds(map){
   if(!cache.has(map))cache.set(map,map.SOLIDS.filter(b=>b.h>.15&&b.kind!=='rail').map(b=>({
-    x1:b.x-b.w/2,x2:b.x+b.w/2,z1:b.z-b.d/2,z2:b.z+b.d/2,block:b,
+    x1:b.x-(b.ex??b.w/2),x2:b.x+(b.ex??b.w/2),z1:b.z-(b.ez??b.d/2),z2:b.z+(b.ez??b.d/2),block:b,
   })));
   return cache.get(map);
 }
@@ -45,7 +46,7 @@ function floorBounds(bounds,x,z,y,game){
 // Two footprints per actor, with ten additional low-cost silhouette segments
 // on higher settings. All characters and floor props still share one draw.
 export function contactShadows(scene){
-  const capacity=12*10+tower.MEDKIT_POINTS.length+tower.AMMO_POINTS.length+2;
+  const capacity=12*10+MAX_SUPPLIES+2;
   const density=new T.InstancedBufferAttribute(new Float32Array(capacity),1);
   const clip=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4);
   const plane=new T.PlaneGeometry().rotateX(-Math.PI/2);

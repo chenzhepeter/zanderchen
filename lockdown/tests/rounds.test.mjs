@@ -6,12 +6,13 @@ import { createMatch } from '../match.js';
 import * as tower from '../tower.js';
 import * as port from '../port.js';
 import * as cruise from '../cruise.js';
+import * as castle from '../castle.js';
 import * as metro from '../metro.js';
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const cards=Array.from(html.matchAll(/data-scene="([\w-]+)"/g),match=>match[1]);
 const scenes=cards.filter(id=>id!=='random');
-const maps={tower,port,cruise,metro};
+const maps={tower,port,cruise,metro,castle};
 const sides=Array.from(html.matchAll(/data-side="(\w+)"/g),match=>match[1]);
 
 function current(series,id){
@@ -27,7 +28,7 @@ function finish(series,id,status='won'){
 
 test('random openings cover every map, layout and side equally and rerolls exclude only the current one',()=>{
   const options=scenes.flatMap(mapId=>maps[mapId].VARIANTS.flatMap((_,layout)=>sides.map(side=>({mapId,layout,side}))));
-  assert.equal(options.length,16);
+  assert.equal(options.length,20);
   function drawAll(previous=null){
     const count=options.length-(previous?1:0);
     return Array.from({length:count},(_,i)=>randomOpening(id=>maps[id].VARIANTS,previous,()=>(i+.5)/count));
@@ -40,8 +41,8 @@ test('random openings cover every map, layout and side equally and rerolls exclu
 });
 
 test('each random preview starts the selected match and plays both sides of both layouts before changing maps',()=>{
-  for(let i=0;i<16;i++){
-    const opening=randomOpening(id=>maps[id].VARIANTS,null,()=>i/16);
+  for(let i=0;i<20;i++){
+    const opening=randomOpening(id=>maps[id].VARIANTS,null,()=>i/20);
     const {mapId,layout,side}=opening;
     const series=roundSeries(opening);
     const otherSide=sides.find(s=>s!==side);
@@ -61,13 +62,13 @@ test('each random preview starts the selected match and plays both sides of both
 });
 
 test('either opening side plays both roles on each layout before advancing to the next map',()=>{
-  assert.deepEqual(scenes,['tower','port','cruise','metro']);
+  assert.deepEqual(scenes,['tower','port','cruise','metro','castle']);
   assert.deepEqual(sides,['unit','hostile']);
   for(const [i,first] of scenes.entries())for(const opening of sides){
     const series=roundSeries();
     series.chooseSide(opening);
     let id=first;
-    for(let step=0;step<16;step++){
+    for(let step=0;step<20;step++){
       const side=step%2?sides.find(s=>s!==opening):opening;
       assert.equal(id,scenes[(i+Math.floor(step/4))%scenes.length]);
       assert.equal(maps[id].VARIANTS.length,2);
@@ -82,7 +83,7 @@ test('either opening side plays both roles on each layout before advancing to th
       series.chooseSide(side);
     }
     assert.equal(id,first);
-    assert.deepEqual(series.plan(id),{round:17,side:opening,layout:0,completed:null});
+    assert.deepEqual(series.plan(id),{round:21,side:opening,layout:0,completed:null});
   }
 });
 
@@ -152,26 +153,27 @@ function picker(){
 test('arrow buttons wrap in both directions and direct clicks animate towards the selected card',()=>{
   const {turns,tabs,moves}=picker();
   for(const button of [turns[0],turns[1],tabs[3],tabs[3],tabs[2]])button.dispatchEvent(new Event('click'));
-  assert.deepEqual(moves,[['metro',-1],['random',1],['cruise',1],['port',-1]]);
-  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','false','true','false','false']);
+  assert.deepEqual(moves,[['castle',-1],['random',1],['cruise',1],['port',-1]]);
+  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','false','true','false','false','false']);
 });
 
 test('card press and keyboard update the selected map only on the active title screen',()=>{
   const {tabs,entry,page,send}=picker();
   tabs[2].dispatchEvent(new Event('click'));
   assert.equal(send('keydown',{code:'ArrowRight'}),'cruise');
-  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','false','false','true','false']);
+  assert.deepEqual(tabs.map(tab=>tab['aria-pressed']),['false','false','false','true','false','false']);
   assert.equal(send('keydown',{code:'ArrowRight'}),'metro');
+  assert.equal(send('keydown',{code:'ArrowRight'}),'castle');
   assert.equal(send('keydown',{code:'ArrowRight'}),'random');
   assert.equal(send('keydown',{code:'ArrowRight'}),'tower');
   const left={code:'ArrowLeft'};
   assert.equal(send('keydown',left),'random');
-  assert.equal(send('keydown',left),'metro');
-  assert.equal(send('keydown',{...left,repeat:true}),'metro');
+  assert.equal(send('keydown',left),'castle');
+  assert.equal(send('keydown',{...left,repeat:true}),'castle');
   entry.hidden=true;
-  assert.equal(send('keydown',left),'metro');
+  assert.equal(send('keydown',left),'castle');
   entry.hidden=false;page.querySelector=()=>({});
-  assert.equal(send('keydown',left),'metro');
+  assert.equal(send('keydown',left),'castle');
 });
 
 test('horizontal swipes work both ways and ignore short drags and vertical scrolling',()=>{
@@ -186,7 +188,7 @@ test('horizontal swipes work both ways and ignore short drags and vertical scrol
   assert.equal(swipe(106,62),'tower');
   assert.equal(swipe(142,159),'tower');
   assert.equal(swipe(164,52),'random');
-  assert.equal(swipe(164,52),'metro');
+  assert.equal(swipe(164,52),'castle');
   assert.equal(swipe(10,64),'random');
 });
 
@@ -198,14 +200,14 @@ test('trackpad momentum cannot undo a scene change',()=>{
   assert.equal(wheel(336,65),'tower');
   assert.equal(wheel(600,42,63),'tower');
   assert.equal(wheel(710,-41),'random');
-  assert.equal(wheel(1020,-58),'metro');
-  assert.equal(wheel(1030,-80),'metro');
+  assert.equal(wheel(1020,-58),'castle');
+  assert.equal(wheel(1030,-80),'castle');
 });
 
 
 test('random game is selected first, can reroll, and yields to any map card',()=>{
   const bar=html.match(/<div id="scene-picker"[\s\S]*?<\/div>/)[0];
-  assert.deepEqual(cards,['random','tower','port','cruise','metro']);
+  assert.deepEqual(cards,['random','tower','port','cruise','metro','castle']);
   assert.match(bar,/id="random-opening"[^>]*aria-pressed="true"[^>]*aria-label="随机游戏"/);
   assert.equal(bar.match(/aria-pressed="true"/g).length,1);
   assert.match(html,/id="start-label"[^>]*>进入随机游戏</);

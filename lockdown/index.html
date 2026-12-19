@@ -3,21 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="在中心大厦、潮汐港、星澜号和回声站展开 5v5 单人拆弹对局。三分钟双点攻防，每局换边。">
-  <title>拆弹倒计时 · 中心大厦、潮汐港、星澜号与回声站</title>
+  <meta name="description" content="在中心大厦、潮汐港、星澜号、回声站和雾杉堡展开 5v5 单人拆弹对局。三分钟双点攻防，每局换边。">
+  <title>拆弹倒计时 · 中心大厦、潮汐港、星澜号、回声站与雾杉堡</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=5.1.2">
+  <link rel="stylesheet" href="style.css?v=6.1">
   <script defer src="../twowaters/vendor/three.min.js"></script>
   <script>
     // Keep nested imports on the same release as the entry point, even
     // when the browser still has older dependencies in its HTTP cache.
     {
-      const revision='5.1.2';
+      const revision='6.1';
       const modules=[
         'main','view-state','match','rounds','tower','port','equipment','roster','graphics',
         'audio','soundscape','presentation','characters','contacts','nameplates','firstperson',
         'explosion','model','scenery','finishes','wayfinding','skylight','port-scene','port-materials','harbor',
         'cruise','cruise-scene','cruise-sunset','cruise-furniture','cruise-water',
+        'castle','castle-shell','castle-park','castle-flights','castle-grid','castle-scene','castle-garden','castle-facade','castle-interior',
         'metro','metro-flow','metro-scene','metro-hall','metro-track','metro-platform','metro-atmosphere'
       ];
       const imports={};
@@ -42,7 +43,7 @@
       <header class="mast">
         <a href="../index.html">← 返回游戏库</a>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V5.1.2</b> 更新记录
+          <b>V6.1</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -72,6 +73,10 @@
             <svg viewBox="0 0 48 44" aria-hidden="true"><path d="M3 37V22a21 19 0 0 1 42 0v15M11 30V15q0-6 13-6t13 6v15q0 4-4 4H15q-4 0-4-4ZM11 23h26M24 15v8m-13-8h26M16 34l-7 7m23-7 7 7M14 37h20M19 12h10"/><circle cx="17" cy="28" r="1.7"/><circle cx="31" cy="28" r="1.7"/></svg>
             <span><small>04　ECHO</small>回声站</span>
           </button>
+          <button type="button" data-scene="castle" aria-pressed="false" aria-label="雾杉堡">
+            <svg viewBox="0 0 48 44" aria-hidden="true"><path d="M2 40h44M6 40V19h8v21m20 0V19h8v21M4 19l6-13 6 13m16 0 6-13 6 13M14 26h20M19 26V15h10v11M17 15 24 4l7 11M20 40v-6a4 4 0 0 1 8 0v6M10 24v4m28-4v4M24 19v3M24 4V1h6"/></svg>
+            <span><small>05　MISTPINE</small>雾杉堡</span>
+          </button>
           <button type="button" data-turn="1" aria-label="下一个场景" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
         </div>
         <div id="entry-objectives" aria-live="polite"><b id="entry-layout"></b><span id="entry-A"></span><span id="entry-B"></span><button type="button" id="reroll" hidden>重新抽取</button><button type="button" id="restore-selection" hidden>恢复手选</button></div>
@@ -95,13 +100,29 @@
 
     <dialog id="versions" aria-labelledby="versions-title">
       <header>
-        <div><p class="eyebrow">拆弹倒计时 <b>／</b> 4 张地图</p><h2 id="versions-title">更新记录</h2></div>
+        <div><p class="eyebrow">拆弹倒计时 <b>／</b> 5 张地图</p><h2 id="versions-title">更新记录</h2></div>
         <form method="dialog"><button aria-label="关闭更新记录" autofocus>×</button></form>
       </header>
       <div class="version-log">
         <p class="release-date"><time datetime="2026-12-19">2026.12.19</time></p>
         <section>
-          <h3><b>V5.1.2</b> 回声站恢复四个攻方复活点 <small>当前版本</small></h3>
+          <h3><b>V6.1</b> 雾杉堡 · 月牙花庭 <small>当前版本</small></h3>
+          <ul>
+            <li>沿蔷薇花架切入北塔，或从弧形花园外梯直上法式阳台。三扇落地门通往二楼环廊。</li>
+            <li>仪典大厅改为双层挑空，主梯从中台分成两段弧梯。两翼房间更宽敞，旋梯和后庭侧梯可绕开主厅。</li>
+            <li>一楼 A 点移到花架下，守方可以从前厅穿侧门回防。后庭水榭布局保留室内外夹击路线。</li>
+            <li>重建拱门和门框，消除重叠表面造成的交错花纹。小地图同步显示弧形楼梯、阳台和挑空边缘。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V6.0</b> 雾杉堡 · 林间古堡</h3>
+          <ul>
+            <li>从杉林穿过三座院门，借树篱、花坛和喷泉掩护进入主堡。五座楼梯连接两层，挑空回廊可以俯视礼堂。</li>
+            <li>「蔷薇庭院」争夺花园和藏书阁，「后庭水榭」争夺后庭水池和宴会厅。随机游戏现有 20 种开局组合。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V5.1.2</b> 回声站恢复四个攻方复活点</h3>
           <ul>
             <li>开局仍从北线、南线隧道出发。阵亡后按 1–4 选择北线隧道、断拱检修台、南线隧道或西应急道。NPC 也能从四处增援。</li>
             <li>首页继续默认选中「随机游戏」。上一版选过南线隧道的玩家会自动沿用该地点。</li>
