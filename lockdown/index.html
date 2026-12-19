@@ -6,13 +6,13 @@
   <meta name="description" content="在中心大厦、潮汐港、星澜号、回声站和雾杉堡展开 5v5 单人拆弹对局。三分钟双点攻防，每局换边。">
   <title>拆弹倒计时 · 中心大厦、潮汐港、星澜号、回声站与雾杉堡</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=6.1">
+  <link rel="stylesheet" href="style.css?v=6.2">
   <script defer src="../twowaters/vendor/three.min.js"></script>
   <script>
     // Keep nested imports on the same release as the entry point, even
     // when the browser still has older dependencies in its HTTP cache.
     {
-      const revision='6.1';
+      const revision='6.2';
       const modules=[
         'main','view-state','match','rounds','tower','port','equipment','roster','graphics',
         'audio','soundscape','presentation','characters','contacts','nameplates','firstperson',
@@ -43,7 +43,7 @@
       <header class="mast">
         <a href="../index.html">← 返回游戏库</a>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V6.1</b> 更新记录
+          <b>V6.2</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -106,7 +106,15 @@
       <div class="version-log">
         <p class="release-date"><time datetime="2026-12-19">2026.12.19</time></p>
         <section>
-          <h3><b>V6.1</b> 雾杉堡 · 月牙花庭 <small>当前版本</small></h3>
+          <h3><b>V6.2</b> 雾杉堡通行优化与射速微调 <small>当前版本</small></h3>
+          <ul>
+            <li>移走二楼环廊的立柱和楼梯口的箱子，拓宽两翼门洞，留出主拱门到仪典主梯的直线通道。</li>
+            <li>北塔弧梯从塔门直通藏书阁，花园外梯对齐阳台门。水榭侧梯加宽，梯脚留出更多转身空间。</li>
+            <li>玩家 2 号战术冲锋枪持续射击约每分钟 429 发，3 号狙击枪每秒可射击一次。手枪和 NPC 射击节奏不变。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V6.1</b> 雾杉堡 · 月牙花庭</h3>
           <ul>
             <li>沿蔷薇花架切入北塔，或从弧形花园外梯直上法式阳台。三扇落地门通往二楼环廊。</li>
             <li>仪典大厅改为双层挑空，主梯从中台分成两段弧梯。两翼房间更宽敞，旋梯和后庭侧梯可绕开主厅。</li>

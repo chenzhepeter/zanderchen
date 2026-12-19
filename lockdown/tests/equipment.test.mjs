@@ -213,6 +213,33 @@ test('sidearm fires once every 14 simulation ticks while held',()=>{
   assert.deepEqual(frames,[0,14,28,42,56]);
 });
 
+test('held fire averages 8.4 ticks for the primary and 60 ticks for the sniper',()=>{
+  for(const [weapon,count,period] of [[0,21,8.4],[2,5,60]]){
+    const {game,attacker}=fixture();
+    game.actors=[attacker];
+    selectWeapon(game,weapon);
+    advance(game,1);
+    const frames=[];
+    for(let i=0;i<=240&&frames.length<count;i++){
+      tick(game,dt,{fire:true});
+      if(game.events.some(e=>e.type==='shot'))frames.push(i);
+      game.events.length=0;
+    }
+    assert.deepEqual(frames,Array.from({length:count},(_,i)=>Math.ceil(i*period)));
+  }
+});
+
+test('a pause between bursts does not bank extra primary shots',()=>{
+  const {game,attacker}=fixture();
+  game.actors=[attacker];
+  tick(game,dt,{fire:true});
+  advance(game,1);
+  advance(game,9*dt,{fire:true});
+  assert.equal(attacker.ammo[0].rounds,WEAPONS[0].capacity-2);
+  tick(game,dt,{fire:true});
+  assert.equal(attacker.ammo[0].rounds,WEAPONS[0].capacity-3);
+});
+
 test('the player can drop an opponent with a sniper chest hit, including against crouching targets',()=>{
   for(const crouch of [false,true]){
     const {game,attacker,opponent}=fixture();

@@ -42,14 +42,21 @@ for(const s of [-1,1]){
   flight(s<0?'left':'right',s<0?'北弧梯':'南弧梯',3.3,UPPER-1.6,1.6,15,
     t=>[67.15+4.35*ease(t),30+s*(2.9+7.3*t)]);
 }
-flight('north','北塔旋梯',2.7,UPPER,0,23,t=>[46.98-3*Math.cos(Math.PI*t),9.8+3*Math.sin(Math.PI*t)]);
-flight('garden','花园外梯',3,UPPER,0,23,t=>[36.8+11.2*t,25+1.6*ease(t)-1.35*Math.sin(Math.PI*t)**2]);
-flight('rear','水榭侧梯',3,UPPER,0,23,t=>[74.7+.92*Math.sin(Math.PI*t)**2,50.15-7.4*t]);
+// Each side stair has a straight running line between its landings. The
+// shallow bow keeps the stonework curved without steering into the rails.
+// North faces the tower gate and the library, west faces a French door.
+flight('north','北塔弧梯',3.6,UPPER,0,23,t=>[44+8*t,10.75+.65*ease(t)+.27*Math.sin(Math.PI*t)**2]);
+flight('garden','花园外梯',3.6,UPPER,0,23,t=>[36.8+11.2*t,25+.3*Math.sin(Math.PI*t)**2]);
+flight('rear','水榭侧梯',3.4,UPPER,0,23,t=>[74.56-.22*Math.sin(Math.PI*t)**2,49.15-7.2*t]);
 
-export const BALCONY=[[51.6,21.5],[49.7,21.8],[48.5,22.7],[48,23.8],[48,25.1],
-  [48,28.1],[46.9,28.8],[46,30],[45.6,31.7],[45.7,33.6],[46.3,35.4],[47.5,37],[49.3,38.1],[51.6,38.5]];
-export const HALL=[[69.85,19.8],[73.15,19.8],[73.15,22.8],[74.2,24.9],[75,27.5],[75.2,30],
-  [75,32.5],[74.2,35.1],[73.15,37.2],[73.15,40.2],[69.85,40.2],[67,40.5],[64,40.45],
+// Use the flight's edge vertices for the gap, including after a width change.
+const garden=ROUTES.find(r=>r.id==='garden');
+const lip=garden.points.at(-1);
+export const BALCONY=[[51.6,21.5],[49.7,21.8],[48.5,22.7],side(lip,-garden.width/2),
+  side(lip,garden.width/2),[47.85,28.1],[46.9,28.8],[46,30],[45.6,31.7],[45.7,33.6],
+  [46.3,35.4],[47.5,37],[49.3,38.1],[51.6,38.5]];
+export const HALL=[[69.85,19.8],[73.15,19.8],[73.15,22.8],[74,24.9],[74.5,27.5],[74.65,30],
+  [74.5,32.5],[74,35.1],[73.15,37.2],[73.15,40.2],[69.85,40.2],[67,40.5],[64,40.45],
   [61.3,39.7],[58.8,38],[56.8,35.8],[55.6,33],[55.2,30],[55.6,27],[56.8,24.2],[58.8,22],
   [61.3,20.3],[64,19.55],[67,19.5]];
 const shafts=ROUTES.filter(r=>r.id==='north'||r.id==='rear');
@@ -61,7 +68,7 @@ for(const poly of [...CUTOUTS,BALCONY]){
   const balcony=poly===BALCONY;
   for(let i=0;i<poly.length;i++){
     const a=poly[i],b=poly[(i+1)%poly.length];
-    const gap=balcony?(i===4||i===poly.length-1):poly===HALL?(i===0||i===9):i===poly.length/2-1;
+    const gap=balcony?(i===3||i===poly.length-1):poly===HALL?(i===0||i===9):i===poly.length/2-1;
     SLAB_SOLIDS.push(segment(a,b,.025,.24,UPPER-.24,'slab'));
     if(!gap)RAILS.push({...segment(a,b,.11,1.1,UPPER,'rail'),balcony});
   }

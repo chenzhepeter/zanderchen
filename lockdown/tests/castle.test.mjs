@@ -171,6 +171,37 @@ test('all six flights support two-way movement and block shots at tread height',
   }
 });
 
+test('side stairs, the front entrance and both galleries allow off-centre sprints without steering',()=>{
+  // Start beyond the bottom step and finish beyond the top landing. A test
+  // that aims at each successive tread misses rails intruding into a run.
+  const lanes=[
+    ['north gate to library',[40,10.75,0],[59,11.55,UPPER]],
+    ['garden through French door',[35,25,0],[53,25,UPPER]],
+    ['water court to upper gallery',[74.56,50.95,0],[74.56,39.8,UPPER]],
+    ['front arch to landing',[48.5,30,0],[67,30,keep.LANDING.h]],
+    ['west gallery',[53.6,17,UPPER],[53.6,42,UPPER]],
+    ['east gallery',[76.1,21,UPPER],[76.1,41,UPPER]],
+  ];
+  for(const [name,a,b] of lanes)for(const [start,end] of [[a,b],[b,a]]){
+    const dx=end[0]-start[0],dz=end[1]-start[1],yaw=Math.atan2(dx,-dz);
+    const length=Math.hypot(dx,dz);
+    for(const offset of [-1,-.5,0,.5,1]){
+      const g=createLiveMatch('castle'),p=g.player;
+      g.actors=[p];
+      const lane=([x,z,y])=>({x:x+offset*dz/length,z:z-offset*dx/length,y});
+      const label=name+' offset '+offset;
+      stand(p,lane(start),yaw);
+      const target=lane(end);
+      for(let frame=0;frame<240&&distance(p,target)>.15;frame++){
+        tick(g,dt,{forward:1,sprint:true});
+        assert.ok(p.grounded,label);
+        if(frame>17)assert.ok(p.stride>7,label+' slowed near '+[p.x,p.z]);
+      }
+      assert.ok(distance(p,target)<=.15,label);
+    }
+  }
+});
+
 test('bronze fountains block shots through the column and bowls but not the water jets',()=>{
   const g=createLiveMatch('castle');
   for(const {x,z,h} of keep.FOUNTAINS){

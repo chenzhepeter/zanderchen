@@ -10,9 +10,9 @@ import { GADGETS, TRAP_HITS_REQUIRED, nearestDoor, preparationAllows, throughSmo
 const { ROUND_TIME, DEFUSE_TIME, block } = tower;
 
 export const WEAPONS = [
-  { key:'2', name: '战术冲锋枪', capacity: 26, stock: 104, interval: .118, reload: 1.56, body: 34, head: 100 },
+  { key:'2', name: '战术冲锋枪', capacity: 26, stock: 104, interval: .14, reload: 1.56, body: 34, head: 100 },
   { key:'1', name: '备用手枪', capacity: 12, stock: 36, interval: .225, reload: 1.21, body: 28, closeBody: 34, head: 84 },
-  { key:'3', name: '精确狙击枪', capacity: 5, stock: 20, interval: 1.05, reload: 2.05, body: 108, head: 145 },
+  { key:'3', name: '精确狙击枪', capacity: 5, stock: 20, interval: 1, reload: 2.05, body: 108, head: 145 },
 ];
 export const PREP_TIME = 7;
 export const RESPAWN_TIME = {unit:5,hostile:8};
@@ -775,11 +775,14 @@ function shot(game,a,d,base,critical) {
     hit:dealt>0,region,damage:dealt});
 }
 
-function playerFire(game,focus) {
+function playerFire(game,focus,dt) {
   const p=game.player,m=p.ammo[p.weapon],w=WEAPONS[p.weapon];
-  if(p.reloadAt||game.time<p.next)return;
+  if(p.reloadAt||game.time+1e-8<p.next)return;
   if(m.rounds===0){reload(game);return;}
-  m.rounds--;p.next=game.time+w.interval;
+  // At 60 Hz the primary needs 8.4 ticks per shot. Carry only the fraction
+  // of a tick lost to rounding, never time spent idle or reloading.
+  const due=p.weapon===0&&p.next>game.time-dt+1e-8?p.next:game.time;
+  m.rounds--;p.next=due+w.interval;
   const scope = p.weapon===2&&focus;
   const spread=(p.crouch?.0025:.0047)+p.stride*.0065+p.recoil*.017+(!p.grounded?.052:0)+(p.weapon===2&&!scope?.037:0);
   const d=aimVector({yaw:p.yaw+(random(game)-.5)*spread,pitch:p.pitch+p.recoil*.009+(random(game)-.5)*spread});
@@ -821,7 +824,7 @@ function updatePlayer(game,dt,input) {
   loadMagazine(game,p);
   p.recoil=Math.max(0,p.recoil-dt*(game.time-p.shootAt>.12?6.3:2.2));
   if(p.grounded)advanceGait(game,p,dt,p.crouch||Boolean(input.slow&&!p.sprinting));
-  if(input.fire&&!game.prepRemaining)playerFire(game,input.aim);
+  if(input.fire&&!game.prepRemaining)playerFire(game,input.aim,dt);
 }
 
 function candidates(game,a) {
