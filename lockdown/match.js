@@ -5,6 +5,7 @@ import * as cruise from './cruise.js';
 import * as castle from './castle.js';
 import * as metro from './metro.js';
 import { stationApproach } from './metro-flow.js';
+import { districts } from './districts.js';
 import { GADGETS, TRAP_HITS_REQUIRED, nearestDoor, preparationAllows, throughSmoke, updateEquipment, useEquipment } from './equipment.js';
 
 const { ROUND_TIME, DEFUSE_TIME, block } = tower;
@@ -26,8 +27,9 @@ export const OPENING_SPAWNS = {
   cruise:{unit:[0,3],hostile:[0,3]},
   castle:{unit:[0,2],hostile:[0,2]},
   metro:{unit:[0,2],hostile:[0,2]},
+  ...Object.fromEntries(Object.keys(districts).map(id=>[id,{unit:[0,2],hostile:[0,2]}])),
 };
-const maps={tower,port,cruise,metro,castle};
+export const maps={tower,port,cruise,metro,castle,...districts};
 // Cases and their badges share an instancing buffer across map changes.
 export const MAX_SUPPLIES=Math.max(...Object.values(maps).map(m=>m.MEDKIT_POINTS.length+m.AMMO_POINTS.length));
 const mapForVariant=new Map(Object.entries(maps).flatMap(([id,map])=>map.VARIANTS.map(v=>[v.id,id])));

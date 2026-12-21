@@ -289,7 +289,9 @@ progress{width:100%;height:5px;display:block;margin-top:7px;border:0;accent-colo
 
 #entry{touch-action:pan-y;overscroll-behavior-x:contain;user-select:none}
 #entry .intro{max-width:560px;margin-bottom:19px;font-size:15px}
-#scene-picker{display:grid;grid-template-columns:36px repeat(6,minmax(0,1fr)) 36px;gap:6px;margin:0 0 12px}
+#scene-picker{display:grid;grid-template-columns:36px repeat(5,minmax(0,1fr)) 36px;gap:6px;margin:0 0 12px}
+#scene-picker [data-turn]{grid-row:1 / span 2}
+#scene-picker [data-turn="1"]{grid-column:-2}
 #scene-picker button{display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 4px;color:#e0eaea;background:#0d1d26e8;transition:color .16s,background .16s,border-color .16s}
 #scene-picker button:hover{background:#29404b;border-color:#a5c2cd}
 #scene-picker svg{width:36px;height:38px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
@@ -315,7 +317,7 @@ progress{width:100%;height:5px;display:block;margin-top:7px;border:0;accent-colo
 #entry-objectives button{font-size:12px;min-height:0;padding:0 6px;color:var(--blue)}
 #support{color:#cfdbdd}
 @media(max-width:1060px){
-  #scene-picker{grid-template-columns:30px repeat(6,minmax(0,1fr)) 30px;gap:4px}
+  #scene-picker{grid-template-columns:30px repeat(5,minmax(0,1fr)) 30px;gap:4px}
   #scene-picker button:not([data-turn]){flex-direction:column;gap:3px;padding:6px 1px}
   #scene-picker span{font-size:15px;text-align:center}
   #scene-picker svg{width:30px;height:27px}
@@ -323,7 +325,7 @@ progress{width:100%;height:5px;display:block;margin-top:7px;border:0;accent-colo
 }
 @media(max-width:640px){
   #start{width:100%;min-width:0;white-space:normal}
-  #scene-picker{grid-template-columns:repeat(6,minmax(0,1fr))}
+  #scene-picker{grid-template-columns:repeat(5,minmax(0,1fr))}
   #scene-picker [data-turn]{display:none}
   #scene-picker span{font-size:clamp(11px,3.05vw,15px);letter-spacing:0}
   #entry .intro{font-size:13px}
@@ -344,7 +346,7 @@ progress{width:100%;height:5px;display:block;margin-top:7px;border:0;accent-colo
   #entry .entry-controls{padding-top:6px}
 }
 @media(max-width:510px){
-  #scene-picker{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #scene-picker{grid-template-columns:repeat(2,minmax(0,1fr))}
   #scene-picker button:not([data-turn]){flex-direction:row}
   #entry-layout{width:100%}
   #side-picker span{display:none}

@@ -17,8 +17,8 @@ const {combatVisuals,mistOpacity}=await import('../presentation.js');
 const {character,updateCharacter}=await import('../characters.js');
 const {contactShadows}=await import('../contacts.js');
 
-function setup(){
-  const game=createMatch(),camera=new T.PerspectiveCamera(69,1,.065,140),scene=new T.Scene();
+function setup(id){
+  const game=createMatch(id),camera=new T.PerspectiveCamera(69,1,.065,140),scene=new T.Scene();
   scene.add(camera);
   const combat=combatVisuals(scene,camera);
   function frame(dt=1/60,aim=false,reduced=false){
@@ -28,6 +28,19 @@ function setup(){
   frame();
   return {game,scene,camera,combat,frame};
 }
+
+test('district contact shadows render at upper spawns and on every stair orientation',()=>{
+  for(const id of ['park','observatory','hospital','power']){
+    const {game,frame}=setup(id);
+    const actor=game.actors[1];
+    for(const r of game.map.ROUTES){
+      Object.assign(actor,{x:r.x,z:r.z,y:UPPER/2});
+      frame();
+      Object.assign(actor,game.map.ATTACK_SPAWNS[2]);
+      frame();
+    }
+  }
+});
 
 function taggedScene(){
   const {game,combat,camera,frame}=setup();

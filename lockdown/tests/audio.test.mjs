@@ -4,6 +4,7 @@ import { play, score, startAudio, stepSurface, volume } from '../audio.js';
 import { blastSample, glassSample, hornSample, listenerZone, metroMetal, soundPath } from '../soundscape.js';
 import * as metro from '../metro.js';
 import { block, UPPER } from '../tower.js';
+import { districts } from '../districts.js';
 
 const listener={x:0,y:0,z:0,yaw:0,id:0,hp:100,team:'unit'};
 
@@ -17,6 +18,44 @@ test('the office transition is continuous and city noise follows the facade',()=
   assert.ok(office.air>center.air);
   assert.ok(nearWindow.city>office.city);
   assert.ok(nearWindow.pan>0&&listenerZone({...edge,yaw:Math.PI},2).pan<0);
+});
+
+test('district steps distinguish overhead decks, snow, rainwater and every stair',()=>{
+  const at=(mapId,x,z,y=0)=>stepSurface({mapId,x,z,y});
+  assert.equal(at('park',6,14),'stone');
+  assert.equal(at('park',6,14,UPPER),'teak');
+  assert.equal(at('park',6,50),'wet');
+  assert.equal(at('observatory',6,40),'snow');
+  assert.equal(at('observatory',6,40,UPPER),'stone');
+  assert.equal(at('observatory',40,31),'stone');
+  assert.equal(at('hospital',58,26),'wet');
+  assert.equal(at('hospital',55,48),'wet');
+  assert.equal(at('hospital',55,44),'stone');
+  assert.equal(at('hospital',7,15,UPPER),'teak');
+  assert.equal(at('hospital',55,20,UPPER),'stone');
+  assert.equal(at('power',39,34),'stone');
+  assert.equal(at('power',39,34,UPPER),'metal');
+  for(const map of Object.values(districts))for(const r of map.ROUTES)
+    assert.equal(at(map.id,r.x,r.z,UPPER/2),'stairs');
+});
+
+test('district ambience follows the waterfront, dome, open gardens and turbine exhibits',()=>{
+  const at=(mapId,x,z,y=0,yaw=0)=>listenerZone({x,y,z,yaw},2,mapId);
+  assert.ok(at('park',6,50).sea>at('park',6,14).sea);
+  assert.ok(at('park',63,37).stage>0&&at('park',6,50).stage===0);
+  assert.ok(at('park',63,37).stagePan>0&&at('park',63,37,0,Math.PI).stagePan<0);
+  const dome=at('observatory',40,31),ridge=at('observatory',6,40,UPPER);
+  assert.ok(dome.air<ridge.air&&dome.hall>ridge.hall);
+  const ward=at('hospital',7,15,UPPER),birch=at('hospital',31,25),rain=at('hospital',58,26);
+  assert.ok(ward.room>birch.room&&birch.birds>ward.birds&&rain.city>birch.city);
+  const hall=at('power',38,30),gallery=at('power',6,14);
+  assert.ok(hall.hall>gallery.hall&&hall.motor>gallery.motor);
+  assert.ok(hall.motorPan>0&&at('power',38,30,0,Math.PI).motorPan<0);
+  for(const map of Object.values(districts))for(const spawn of [...map.ATTACK_SPAWNS,...map.GUARD_SPAWNS]){
+    const zone=listenerZone({...spawn,yaw:0},2,map.id);
+    assert.ok(Object.values(zone).every(Number.isFinite));
+    assert.ok(Math.abs(zone.pan)<=1&&Math.abs(zone.motorPan??0)<=1);
+  }
 });
 
 test('harbor sound follows the quay, overhead cover and cold storage',()=>{

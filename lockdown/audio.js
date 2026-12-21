@@ -1,6 +1,7 @@
 import { DEFUSE_TIME, stairsAt, UPPER } from './tower.js';
 import * as castle from './castle.js';
-import { blastSample, createSoundscape, cruiseSurface, glassSample, hornSample, metroMetal, metroSurface,
+import { districts } from './districts.js';
+import { blastSample, createSoundscape, cruiseSurface, districtSurface, glassSample, hornSample, metroMetal, metroSurface,
   portSurface, soundPath, splashSample } from './soundscape.js';
 
 let ctx,output,mix,noise,glass,blast,music,room,space,nextBeat=0,beat=0,lastCombat=-10,audible=false;
@@ -101,6 +102,7 @@ function knock(freq,d,g,p=0,{type='lowpass',when,bus}={}){
 }
 
 export function stepSurface(p,mapId=p.mapId){
+  if(districts[mapId])return districtSurface(p,districts[mapId]);
   if(mapId==='port')return portSurface(p);
   if(mapId==='cruise')return cruiseSurface(p);
   if(mapId==='metro')return metroSurface(p);
@@ -115,6 +117,7 @@ export function stepSurface(p,mapId=p.mapId){
   return carpet?'carpet':'stone';
 }
 const textures={
+  snow:{sole:89,grit:2540,volume:.8,tail:.13},
   grass:{sole:102,grit:3180,volume:.76,tail:.09},
   stone:{sole:155,grit:2140,volume:1,tail:.115},
   carpet:{sole:96,grit:870,volume:.72,tail:.085},
@@ -170,14 +173,16 @@ function impact(game,event,observer){
   if(level<.12)return;
   nextImpact=ctx.currentTime+.042;
   const kind=event.surface;
+  const floor=kind==='floor'||kind==='slab'?stepSurface({x,y,z},game.mapId):null;
   const metal=['rail','frame','brace','shelf','server','bronze','container','reefer','tunnel','truck','forklift'].includes(kind)
+    ||game.mapId==='power'&&(floor==='metal'||['turbine','housing','tram','rotor','cabinet'].includes(kind))
     ||kind==='step'&&game.mapId!=='castle'
     ||kind==='slab'&&game.mapId==='port'||game.mapId==='metro'&&metroMetal(kind,event.to);
   const wood=['desk','table','kiosk','crate','case','bookcase','cabinet','chest','tree'].includes(kind)
+    ||floor==='teak'&&districts[game.mapId]
     ||game.mapId==='castle'&&kind==='slab'
     ||game.mapId==='cruise'&&(kind==='slab'||kind==='floor'||kind==='counter');
-  const soft=kind==='sofa'||kind==='hedge'||kind==='bed'||
-    (kind==='floor'||kind==='slab')&&['carpet','grass'].includes(stepSurface({x,y,z},game.mapId));
+  const soft=kind==='sofa'||kind==='hedge'||kind==='bed'||['carpet','grass','snow'].includes(floor);
   const pitch=.92+Math.random()*.16;
   const when=ctx.currentTime+.022;
   knock((metal?4660:wood?1170:soft?540:2460)*damp*pitch,soft?.08:.13,
@@ -210,7 +215,7 @@ export function score(game,observer=game.player){
   const now=ctx.currentTime;
   const busy=game.time-lastCombat<1.3;
   if(now>=lastUpdate+.12){
-    const defusing=(game.mapId==='metro'||game.mapId==='castle')&&game.sites.some(s=>s.hold&&!s.secured);
+    const defusing=(game.mapId==='metro'||game.mapId==='castle'||districts[game.mapId])&&game.sites.some(s=>s.hold&&!s.secured);
     const zone=space.update(observer,now,busy||defusing,game.mapId);
     if(game.mapId==='metro'&&now>=nextAmbientCue&&!busy&&!defusing&&game.remaining>24&&
       !game.prepRemaining&&voices.size<28)nextAmbientCue=stationCue(zone,now);

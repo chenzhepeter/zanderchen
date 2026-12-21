@@ -139,7 +139,9 @@ export function contactShadows(scene){
         const px=root.x+x*cos-z*sin,pz=root.z+x*sin+z*cos;
         const step=side.tread;
         let limits=floor;
-        if(step){
+        if(step?.kind==='step'){
+          limits=tread.set(step.x-step.w/2,step.z-step.d/2,step.x+step.w/2,step.z+step.d/2);
+        }else if(step){
           const depth=(step.z2-step.z1)/16;
           limits=tread.set(step.x1,side.treadZ,step.x2,side.treadZ+depth);
         }else{

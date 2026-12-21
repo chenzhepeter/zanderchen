@@ -8,6 +8,8 @@ import * as castleMap from './castle.js';
 import { buildCastle } from './castle-scene.js';
 import * as metroMap from './metro.js';
 import { buildMetro } from './metro-scene.js';
+import { districts } from './districts.js';
+import { buildDistrict } from './district-scene.js';
 import { randomOpening, roundSeries, savedSpawnChoice, scenePicker } from './rounds.js';
 import { OPENING_SPAWNS, PREP_TIME, RESPAWN_TIME, WEAPONS, alive, aimVector, clamp, createMatch, distance, equip, nearbyAmmoPack, nearbyMedkit, nearbySite, packGain, rayWorld, reload, selectSpawn, selectWeapon, tick } from './match.js';
 import { GADGETS, TRAP_HITS_REQUIRED, nearestDoor, preparationAllows } from './equipment.js';
@@ -48,6 +50,10 @@ const locations={
   cruise:{name:'星澜号',map:cruiseMap,floors:['主甲板','上层'],areas:['泳池','廊桥']},
   castle:{name:'雾杉堡',map:castleMap,floors:['一楼','二楼'],areas:['庭院','主堡']},
   metro:{name:'回声站',map:metroMap,floors:['B2 站台','B1 站厅'],areas:['站台','站厅']},
+  park:{map:districts.park,name:districts.park.name,floors:['地面','上层'],areas:['游园路','栈桥'],view:[25.4,9,39.6,56,6.8,6.2]},
+  observatory:{map:districts.observatory,name:districts.observatory.name,floors:['下层','上层'],areas:['山脊','观测环'],view:[13,16,3,58,12,10.3]},
+  hospital:{map:districts.hospital,name:districts.hospital.name,floors:['一楼','二楼'],areas:['庭院','空桥'],view:[51.6,6.8,35.7,44,3.5,21]},
+  power:{map:districts.power,name:districts.power.name,floors:['地面','上层'],areas:['机厅','行车桥'],view:[51,8.4,30.5,74,5,22]},
 };
 let locationId='tower',manualSelection=null;
 const preferences=Object.fromEntries(Object.keys(locations).map(id=>[id,{unit:0,hostile:0}]));
@@ -66,8 +72,8 @@ const requestedScene=new URLSearchParams(location.search).get('scene');
 if(Object.hasOwn(locations,requestedScene))locationId=requestedScene;
 function saveSettings(){
   try{localStorage.setItem(settingKey,JSON.stringify({...settings,locationId:manualSelection?.locationId??locationId,
-    spawnPreference:preferences.tower,portSpawnPreference:preferences.port,cruiseSpawnPreference:preferences.cruise,
-    metroSpawnPreference:preferences.metro,castleSpawnPreference:preferences.castle,spawnLayout:4}));}catch{ /* Browser storage is optional. */ }
+    ...Object.fromEntries(Object.entries(preferences).map(([id,value])=>[id==='tower'?'spawnPreference':id+'SpawnPreference',value])),
+    spawnLayout:4}));}catch{ /* Browser storage is optional. */ }
 }
 
 const versions=$('versions');
@@ -104,7 +110,8 @@ function boot(){
   function activate(id){
     if(!worlds.has(id)){
       const scene=new T.Scene();
-      const environment=({tower:buildTower,port:buildPort,cruise:buildCruise,metro:buildMetro,castle:buildCastle})[id](scene,renderer);
+      const build=({tower:buildTower,port:buildPort,cruise:buildCruise,metro:buildMetro,castle:buildCastle})[id]??buildDistrict;
+      const environment=build(scene,renderer,locations[id].map);
       worlds.set(id,{scene,environment,sunlight:id==='tower'?skylight(scene):null});
     }
     const world=worlds.get(id);
@@ -117,11 +124,13 @@ function boot(){
     // Crop the empty margins on the long station plan at the source.
     // Cached projections and click selection both use these canvas sizes.
     const station=id==='metro',castle=id==='castle';
-    $('minimap').classList.toggle('station',station||castle);
-    $('map').height=station?140:castle?184:265;
+    const bounds=districts[id]?.BOUNDS;
+    const chartHeight=canvas=>Math.ceil((canvas.width-24)*bounds.z2/bounds.x2)+24;
+    $('minimap').classList.toggle('station',station||castle||!!bounds);
+    $('map').height=bounds?chartHeight($('map')):station?140:castle?184:265;
     $('view').setAttribute('aria-label','拆弹倒计时 · '+locations[id].name+' 3D 游戏画面');
     $('panel-location').textContent=locations[id].name;
-    for(const layer of spawnCanvases)layer.height=station?154:castle?203:282;
+    for(const layer of spawnCanvases)layer.height=bounds?chartHeight(layer):station?154:castle?203:282;
   }
   const spawnCanvases=[$('spawn-map-1'),$('spawn-map-2')];
   let series=roundSeries();
@@ -341,7 +350,10 @@ function boot(){
     highlight(random?'random':locationId);
     const {round,side,layout,completed}=series.plan(locationId);
     const mapName=locations[locationId].name;
-    $('entry-layout').textContent=(random?mapName+' · ':'')+'布局 '+(layout+1)+' / '+game.map.VARIANTS.length+(game.map===metroMap||game.map===castleMap?' · '+game.variant.name:'');
+    const layoutInfo=['布局 '+(layout+1)+' / '+game.map.VARIANTS.length];
+    if(random||districts[locationId])layoutInfo.unshift(mapName);
+    if(game.map===metroMap||game.map===castleMap||districts[locationId])layoutInfo.push(game.variant.name);
+    $('entry-layout').textContent=layoutInfo.join(' · ');
     for(const site of game.sites)$('entry-'+site.call).textContent=floorLabel(site)+' '+site.call+' 点 · '+site.name;
     $('side-label').textContent=round===1?'首局选边':'本局阵营 · 自动换边';
     $('entry-progress').textContent=completed?'本布局已完成 '+sideName[completed]+' · 1 / 2':'本布局攻守进度 0 / 2';
@@ -756,7 +768,12 @@ function boot(){
     const display=motion.sample(game,observer,budget*60);
     if(menuMode){
       const drift=reduced?0:Math.sin(now*.00018);
-      if(game.mapId==='castle'){
+      const preview=locations[game.mapId].view;
+      if(preview){
+        const [x,y,z,u,v,w]=preview;
+        camera.position.set(x+drift*.36,y,z);
+        camera.lookAt(u,v,w+drift*.53);
+      }else if(game.mapId==='castle'){
         camera.position.set(29.4+drift*.42,2.75,40.2);
         camera.lookAt(48,5.8,21+drift*.6);
       }else if(game.mapId==='metro'){
@@ -983,6 +1000,7 @@ function createMap(canvas,map){
       b.fillStyle='#275e54';
       rect(b,(x1+x2)/2,(z1+z2)/2,x2-x1,z2-z1);
     }else if(map!==castleMap)for(const r of level?SLABS:[BOUNDS])rect(b,(r.x1+r.x2)/2,(r.z1+r.z2)/2,r.x2-r.x1,r.z2-r.z1);
+    if(level&&map.bridges)for(const bridge of map.bridges)polygon(b,bridge.poly);
     if(map===castleMap){
       if(!level){
         b.fillStyle='#344937';rect(b,48,30,96,60);

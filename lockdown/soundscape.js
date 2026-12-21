@@ -3,6 +3,7 @@ import * as port from './port.js';
 import * as cruise from './cruise.js';
 import * as metro from './metro.js';
 import { FOUNTAINS, PORTALS, inKeep } from './castle.js';
+import { districts } from './districts.js';
 import { clamp, rayWorld } from './match.js';
 
 // Crossfade across the two office door lines instead of changing rooms at a
@@ -12,6 +13,7 @@ export function listenerZone(p,time,mapId=p.mapId){
   if(mapId==='cruise')return cruiseZone(p,time);
   if(mapId==='metro')return stationZone(p,time);
   if(mapId==='castle')return castleZone(p,time);
+  if(districts[mapId])return districtZone(p,time,districts[mapId]);
   const hall=clamp((15.5-Math.abs(p.x))/5,0,1);
   const edge=Math.min(p.x-BOUNDS.x1,BOUNDS.x2-p.x,p.z-BOUNDS.z1,BOUNDS.z2-p.z);
   const windows=clamp(1-edge/11,0,1);
@@ -55,6 +57,78 @@ const chillers=port.PROPS.filter(b=>b.kind==='reefer'&&b.y===0);
 const shed={x:-7,z:-20,w:24,d:12},cabin={x:18,z:14,w:10,d:8};
 const margin=(p,b)=>Math.min(b.w/2-Math.abs(p.x-b.x),b.d/2-Math.abs(p.z-b.z));
 const indoors=(p,b)=>clamp(.5+margin(p,b)/2,0,1);
+
+// Match the two shallow tiled patches in hospital-scene.js. The rain film
+// makes the sole hiss, without the deep splash of the ship's swimming pool.
+const pools=[{x:55.6,z:48,w:14.1,d:4.7},{x:57.5,z:26.4,w:9.4,d:6.1}];
+const wards=districts.hospital.blocks.filter(b=>b.kind==='roof');
+const stageWhale=districts.park.blocks.find(b=>b.kind==='whale');
+const mainScope=districts.observatory.blocks.find(b=>b.kind==='scope');
+const turbines=districts.power.blocks.filter(b=>b.kind==='turbine');
+const distance=(p,b)=>Math.hypot(b.x-p.x,b.z-p.z);
+
+export function districtSurface(p,map){
+  if(map.stairsAt(p.x,p.z))return 'stairs';
+  const high=p.y>UPPER/2;
+  if(map.id==='park')return high?'teak':map.upperAt(p.x,p.z)?'stone':'wet';
+  if(map.id==='power')return high?'metal':'stone';
+  if(map.id==='hospital'){
+    if(!high)return pools.some(b=>margin(p,b)>=0)?'wet':'stone';
+    return wards.some(b=>margin(p,b)>=0)?'teak':'stone';
+  }
+  return !high&&distance(p,mainScope)>20?'snow':'stone';
+}
+
+// Feed the existing two noise beds and reflection taps. Only the listener
+// samples the environment, irrespective of the number of visible props.
+function districtZone(p,time,map){
+  const covered=p.y<UPPER/2&&map.upperAt(p.x,p.z);
+  const gust=.5+.5*Math.sin(time*.54+Math.sin(time*.24));
+  const cos=Math.cos(p.yaw),sin=Math.sin(p.yaw);
+  const side=b=>.77*((b.x-p.x)*cos+(b.z-p.z)*sin)/Math.max(distance(p,b),1);
+  if(map.id==='park'){
+    const shore=clamp(1-(map.BOUNDS.z2-p.z)/27,0,1);
+    const swell=.5+.5*Math.cos(time*1.4+.68*Math.sin(time));
+    return {
+      hall:.14,room:covered?.42:.08,
+      air:(.012+.01*gust)*(covered?.5:1),airCutoff:covered?720:2110,
+      sea:(.005+shore*(.018+.035*swell))*(covered?.55:1),tone:340+780*swell,pan:.7*sin,
+      stage:clamp(1-distance(p,stageWhale)/17,0,1),stagePan:side(stageWhale),
+    };
+  }
+  if(map.id==='observatory'){
+    const dome=clamp((17-distance(p,mainScope))/5,0,1);
+    const wind=(1-.78*dome)*(covered?.57:1);
+    return {
+      hall:.09+.83*dome,room:covered?.29:.08,
+      air:.006+(.016+.02*gust)*wind,airCutoff:510+wind*(1670+1110*gust),
+      city:.003+.02*wind,tone:160+175*gust,pan:-side(mainScope),
+    };
+  }
+  if(map.id==='hospital'){
+    let inside=0;
+    for(const roof of wards)inside=Math.max(inside,indoors(p,roof));
+    const pool=distance(p,pools[0])<distance(p,pools[1])?pools[0]:pools[1];
+    const rain=clamp((margin(p,pool)+8)/8,0,1)*(p.y>UPPER/2?.45:1);
+    const garden=1-inside;
+    return {
+      hall:.18+.3*inside,room:.12+.67*inside,
+      air:.008+garden*(.009+.01*gust),airCutoff:470+1460*garden,
+      city:.003+.021*rain,tone:680+2160*rain,pan:side(pool),birds:garden*(1-rain),
+    };
+  }
+  // A tall museum hall with rain on the roof and a quiet exhibit hum.
+  // Blend the two displays into one panned oscillator at the crossover.
+  const [a,b]=turbines;
+  const left=clamp(1-distance(p,a)/20,0,1),right=clamp(1-distance(p,b)/20,0,1);
+  return {
+    hall:covered?.68:.95,room:covered?.4:.12,
+    air:.012+.006*gust,airCutoff:covered?590:1070,
+    city:covered?.005:.012,tone:820+360*gust,pan:.24*sin,
+    motor:.008*Math.max(left,right),motorHz:73,
+    motorPan:(left*side(a)+right*side(b))/Math.max(.01,left+right),
+  };
+}
 
 const carriage=metro.TRAIN.find(b=>b.kind==='car-roof');
 const cabinets=metro.HALL.hard.filter(b=>b.h<3.3);

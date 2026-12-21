@@ -361,7 +361,14 @@ function ease(x,lo,hi){
   return t*t*(3-2*t);
 }
 
-function treadHeight(stair,z,base,side){
+function treadHeight(stair,x,z,base,side){
+  if(stair.steps){
+    const t=.5+((x-stair.x)*stair.dx+(z-stair.z)*stair.dz)/stair.length;
+    const step=stair.steps[clamp(Math.ceil(t*stair.steps.length)-1,0,stair.steps.length-1)];
+    if(Math.abs(step.h-base)>=.56)return base;
+    if(side)side.tread=step;
+    return step.h+.025;
+  }
   const depth=(stair.z2-stair.z1)/16;
   const positive=stair.top===stair.z2;
   const n=Math.ceil((positive?z-stair.z1:stair.z2-z)/depth);
@@ -380,7 +387,7 @@ function support(side,x,z,base,map){
   side.tread=null;
   side.slopeX=side.slopeZ=0;
   const stair=map.stairsAt(x,z);
-  if(stair)return treadHeight(stair,z,base,side);
+  if(stair)return treadHeight(stair,x,z,base,side);
   const height=base>UPPER*.5?map.upperHeight:map.groundHeight;
   if(!height)return base>UPPER-.3?UPPER:base<.3?0:base;
   const y=height(x,z);
@@ -425,16 +432,17 @@ function feet(v,a,dt,reset,fall,map){
     const swingUp=Math.max(0,-s*swing);
     const lift=swingUp*pace*.42;
     let target=floor+lift;
-    if(moving&&dz){
+    if(moving&&(dz||map.hasXStairs&&dx)){
       // Clear the next riser during swing instead of snapping up a full step.
       const sign=Math.sign(dz);
       const advance=reset?0:clamp((footZ-side.lastZ)*sign*4.3,0,.32);
       // Keep the toe clear while a lifted foot rolls back during planting.
       const reachAhead=clamp(travel+s*lead,side.lift>.04?.24:.035,.56);
       const ahead=footZ+sign*Math.max(advance,Math.abs(dz)*moving*reachAhead);
-      const stair=map.stairsAt(footX,ahead);
+      const aheadX=map.hasXStairs?footX+dx*moving*reachAhead:footX;
+      const stair=map.stairsAt(aheadX,ahead);
       if(stair){
-        const next=treadHeight(stair,ahead,a.y);
+        const next=treadHeight(stair,aheadX,ahead,a.y);
         if(next>floor)target=Math.max(target,next+.016+lift*.37);
       }
     }
