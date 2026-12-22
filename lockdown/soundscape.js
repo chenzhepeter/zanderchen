@@ -4,11 +4,19 @@ import * as cruise from './cruise.js';
 import * as metro from './metro.js';
 import { FOUNTAINS, PORTALS, inKeep } from './castle.js';
 import { districts } from './districts.js';
+import polar from './polar.js';
 import { clamp, rayWorld } from './match.js';
 
 // Crossfade across the two office door lines instead of changing rooms at a
 // single coordinate. The city is most audible beside the outside facade.
 export function listenerZone(p,time,mapId=p.mapId){
+  if(mapId==='polar'){
+    const covered=polar.isSheltered(p.x,p.z,p.y);
+    const gust=.5+.29*Math.sin(time*.39+p.x*.02)+.21*Math.cos(time*.79);
+    return {hall:covered?.44:.06,room:covered?.21:.04,
+      air:(.018+.027*gust)*(covered?.4:1),airCutoff:covered?510:930+1150*gust,
+      city:.005+.014*gust,tone:175+135*gust,pan:.5*Math.sin(time*.15)};
+  }
   if(mapId==='port')return harborZone(p,time);
   if(mapId==='cruise')return cruiseZone(p,time);
   if(mapId==='metro')return stationZone(p,time);

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInThisContext} from 'node:vm';
-import {createMatch, reload, selectWeapon, WEAPONS} from '../match.js';
+import {createConquest, createMatch, reload, selectWeapon, WEAPONS} from '../match.js';
+import {flagFixtures} from '../flag-view.js';
 import {UPPER, ROUTES, SOLIDS} from '../tower.js';
 import {smokeDensity, smokeGrowth, throughSmoke} from '../equipment.js';
 import {nameplates} from '../nameplates.js';
@@ -16,6 +17,66 @@ globalThis.document={createElement:()=>({style:{},getContext:()=>({
 const {combatVisuals,mistOpacity}=await import('../presentation.js');
 const {character,updateCharacter}=await import('../characters.js');
 const {contactShadows}=await import('../contacts.js');
+
+test('all twenty polar rigs render with finite positions and pole height follows the signal',()=>{
+  const g=createConquest(),scene=new T.Scene(),camera=new T.PerspectiveCamera(69,1,.065,265);
+  const fixtures=flagFixtures(scene,g.map);
+  const cloth=scene.children.filter(m=>m.geometry?.type==='PlaneGeometry');
+  assert.equal(cloth.length,5);
+  fixtures(g,0,false);
+  const neutral=cloth[1].position.y;
+  Object.assign(g.flags[1],{raising:'unit',progress:.5});
+  fixtures(g,1,false);
+  assert.ok(cloth[1].position.y>neutral+1);
+  const combat=combatVisuals(scene,camera);
+  g.player.hp=0;
+  g.player.fallAt=0;
+  combat.update(g,1/60,true,g.actors[2],false,0,0,false);
+  scene.updateMatrixWorld();
+  const rigs=scene.children.filter(m=>m.isSkinnedMesh);
+  assert.equal(rigs.length,20);
+  for(const m of rigs){
+    assert.ok(m.geometry.attributes.position.array.every(Number.isFinite));
+    assert.ok(m.skeleton.bones.every(b=>b.matrixWorld.elements.every(Number.isFinite)));
+  }
+});
+
+test('polar shadows follow the snow on high ground and across the steep radar approach',()=>{
+  const game=createConquest(),scene=new T.Scene(),a=game.actors[1];
+  game.actors=[a];game.medkits=[];game.ammoPacks=[];
+  const v=character(scene,a),figures=new Map([[a.id,v]]);
+  const contacts=contactShadows(scene),mesh=scene.getObjectByName('ground-contacts');
+  const m=new T.Matrix4(),options={dynamicShadows:true};
+  for(const z of [18,34,39,55]){
+    Object.assign(a,{x:93,y:game.map.groundHeight(93,z),z});
+    updateCharacter(v,a,game,1,a,true,options);
+    contacts(figures,game,options);
+    assert.ok(mesh.count>=2);
+    for(let i=0;i<mesh.count;i++){
+      mesh.getMatrixAt(i,m);
+      const [x,y,z]=m.elements.slice(12,15);
+      assert.ok(Math.abs(y-game.map.groundHeight(x,z)-.017)<.001);
+    }
+  }
+});
+
+test('foot contacts stay on the raised station and rock surfaces',()=>{
+  const game=createConquest(),scene=new T.Scene(),a=game.actors[1];
+  game.actors=[a];game.medkits=[];game.ammoPacks=[];
+  const v=character(scene,a),figures=new Map([[a.id,v]]);
+  const contacts=contactShadows(scene),mesh=scene.getObjectByName('ground-contacts');
+  const m=new T.Matrix4(),options={dynamicShadows:true};
+  for(const {x,y,z} of [game.map.station.spawn,...game.map.perches]){
+    Object.assign(a,{x,y,z});
+    updateCharacter(v,a,game,1,a,true,options);
+    contacts(figures,game,options);
+    assert.ok(mesh.count>=2);
+    for(let i=0;i<mesh.count;i++){
+      mesh.getMatrixAt(i,m);
+      assert.ok(Math.abs(m.elements[13]-y-.017)<.01);
+    }
+  }
+});
 
 function setup(id){
   const game=createMatch(id),camera=new T.PerspectiveCamera(69,1,.065,140),scene=new T.Scene();

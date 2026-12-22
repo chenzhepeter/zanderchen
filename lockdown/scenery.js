@@ -319,7 +319,7 @@ export function buildTower(scene,renderer){
     }else if(kind==='sofa'){
       box(m.cloth,x,y+.35,z,w,h*.62,d);
       box(m.trim,x,y+.11,z,w*.93,.18,d*.88);
-      box(m.cloth,x,y+h*.68,z-d*.36,w,h*.4,d*.25,.047);
+      box(m.cloth,x,y+h*.68,z-d*.36,w-.06,h*.4,d*.25,.047);
       for(let i=0;i<4;i++){
         box(m.cloth,x-w*.375+i*w*.25,y+.46,z+d*.07,w*.239,.16,d*.59,.039);
       }
@@ -344,7 +344,7 @@ export function buildTower(scene,renderer){
         box(m.anodized,x,y+h*.5,z+end*d*.493,w*.92,h*.94,.13);
         box(m.trim,x,y+h*.52,z+end*d*.504,w*.75,h*.73,.045);
       }
-      for(let j=0;j<=3;j++)box(m.anodized,x,y+h/2,z+(j-1.5)*d*.32,w*1.042,h,.042);
+      for(let j=0;j<=3;j++)box(m.anodized,x,y+h/2,z+(j-1.5)*d*.32,w*1.042,h-.08,.042);
     }else if(kind==='shelf'){
       box(m.trim,x,y+h*.5,z,w,.11,d);
       for(const a of [-.46,.46])for(const b of [-.46,.46])box(m.anodized,x+w*a,y+h/2,z+d*b,.095,h,.12);
@@ -375,7 +375,13 @@ export function buildTower(scene,renderer){
     }else if(kind==='glass'){
       windows.push(b);
     }else if(kind==='frame'){
-      box(m.anodized,x,y+h/2,z,w,h,d);
+      // The glass over a doorway shares its end posts with adjacent panes.
+      // Recess the posts into the horizontal rails to keep each face unique.
+      if(h>Math.max(w,d)){
+        if(y>UPPER&&SOLIDS.some(p=>p.kind==='frame'&&p.x===x&&p.z===z&&
+          p.w===w&&p.d===d&&p.y<y&&p.y+p.h>=y+h-.001))continue;
+        box(m.anodized,x,y+h/2,z,w>d?w-.02:w,h-.04,d>w?d-.02:d);
+      }else box(m.anodized,x,y+h/2,z,w,h,d);
     }else if(kind==='wall'){
       if(Math.abs(x)===34||z===30||z===-34)continue;
       const lining=x<0?m.oak:y===0?m.panel:m.concrete;
@@ -414,8 +420,10 @@ export function buildTower(scene,renderer){
     const w=r.x2-r.x1,c=(r.x1+r.x2)/2,s=(r.z2-r.z1)/16;
     for(let i=0;i<16;i++){
       const y=(i+1)*UPPER/16,z=r.z2-(i+.5)*s;
-      box(m.concrete,c,y/2,z,w,y,s+.018);
-      box(m.stone,c,y-.015,z,w+.04,.079,s,.013,true);
+      // Butt the concrete blocks together and seat each stone tread on top.
+      const treadY=y-.015,thickness=.079,riser=treadY-thickness/2;
+      box(m.concrete,c,riser/2,z,w,riser,s);
+      box(m.stone,c,treadY,z,w+.04,thickness,s,.013,true);
       box(m.brass,c,y+.023,z+s*.412,w-.24,.009,.057);
       if(i%3===0)for(const x of [r.x1+.16,r.x2-.16]){
         box(m.anodized,x,y+.43,z,.08,.94,.08);

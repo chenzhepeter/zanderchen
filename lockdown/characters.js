@@ -24,6 +24,16 @@ const looks={
     {width:1.075,height:-.013,tilt:-.022,jaw:1.03,skin:0xb77853,hair:0x78736b,coat:0x8c674f,trim:0x5e6155,hat:'knit'},
   ],
 };
+// The second fireteam has its own winter coats and headgear. Reuse the
+// five equipment patterns without reusing the corresponding faces.
+for(const [team,colors] of Object.entries({
+  unit:[0x658eb2,0x315778,0x568b9f,0x4766a0,0x3b7089],
+  hostile:[0xc4794a,0x935531,0xad582e,0xd88d4d,0x95593b],
+})){
+  const squad=looks[team];
+  for(let i=0;i<5;i++)squad.push({...squad[(i+2)%5],coat:colors[i],
+    hat:squad[(i+3)%5].hat,trim:team==='unit'?0x99d7df:0xf2b581});
+}
 const legLength=.385,sole=.088;
 const models=new Map();
 const arms=new Map();
@@ -184,7 +194,7 @@ function backpack(body,look,slot,police,vest,patch){
 
 function uniform(rig,actor){
   const {pelvis,torso,sides,look}=rig;
-  const police=actor.team==='unit',slot=actor.slot;
+  const police=actor.team==='unit',slot=actor.slot%5;
   const fabric=look.coat,accent=look.trim;
   const pants=police?[0x384e66,0x3d5872,0x41566c,0x374e61,0x283e52][slot]
     :[0x584d3c,0x625343,0x80765c,0x564630,0x555647][slot];
@@ -365,9 +375,10 @@ function treadHeight(stair,x,z,base,side){
   if(stair.steps){
     const t=.5+((x-stair.x)*stair.dx+(z-stair.z)*stair.dz)/stair.length;
     const step=stair.steps[clamp(Math.ceil(t*stair.steps.length)-1,0,stair.steps.length-1)];
-    if(Math.abs(step.h-base)>=.56)return base;
+    const top=step.y+step.h;
+    if(Math.abs(top-base)>=.56)return base;
     if(side)side.tread=step;
-    return step.h+.025;
+    return top+.025;
   }
   const depth=(stair.z2-stair.z1)/16;
   const positive=stair.top===stair.z2;
@@ -388,7 +399,7 @@ function support(side,x,z,base,map){
   side.slopeX=side.slopeZ=0;
   const stair=map.stairsAt(x,z);
   if(stair)return treadHeight(stair,x,z,base,side);
-  const height=base>UPPER*.5?map.upperHeight:map.groundHeight;
+  const height=base>UPPER*.5&&map.upperHeight?map.upperHeight:map.groundHeight;
   if(!height)return base>UPPER-.3?UPPER:base<.3?0:base;
   const y=height(x,z);
   if(Math.abs(y-base)>=.56)return base;

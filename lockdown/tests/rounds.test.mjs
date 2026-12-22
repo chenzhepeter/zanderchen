@@ -226,3 +226,12 @@ test('the two-choice save migrates the south tunnel back to slot 3 and four-choi
   assert.equal(savedSpawnChoice({spawnLayout:2,spawnPreference:{unit:1}},'tower','unit'),1);
   assert.equal(savedSpawnChoice(null,'metro','unit'),0);
 });
+
+test('old polar spawn choices retain their flank and the station is never restored on a new round',()=>{
+  for(const index of [0,1,2,3]){
+    const saved={polarSpawnPreference:{unit:index},spawnLayout:4};
+    assert.equal(savedSpawnChoice(saved,'polar','unit'),index<2?0:1);
+    saved.spawnLayout=5;
+    assert.equal(savedSpawnChoice(saved,'polar','unit'),index<2?index:0);
+  }
+});

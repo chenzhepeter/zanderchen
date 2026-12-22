@@ -3,6 +3,12 @@
 import { BOUNDS, UPPER, SOLIDS, ROUTES, DOORWAYS, holes } from './tower.js';
 const T=globalThis.THREE;
 
+// The offline build injects these JPEGs as data URLs. Web games fetch
+// only the textures used by the selected map.
+export function textureURL(name){
+  return typeof LOCKDOWN_JPEG==='undefined'?'assets/'+name+'.jpg':LOCKDOWN_JPEG[name];
+}
+
 function canvas(w,h){
   const c=document.createElement('canvas');
   c.width=w;c.height=h;
@@ -29,7 +35,7 @@ export function finish(name,color,roughness,meters){
   // Keep the shader stable even if the image is still downloading.
   new Uint32Array(normal.image.data.buffer).fill(0xffff8080);
   wear.image.data.fill(255);normal.needsUpdate=wear.needsUpdate=true;
-  const map=tile(new T.TextureLoader().load(new URL('assets/'+name+'.jpg',import.meta.url).href,texture=>{
+  const map=tile(new T.TextureLoader().load(textureURL(name),texture=>{
     const ctx=canvas(size,size);
     ctx.drawImage(texture.image,0,0,size,size);
     const pixels=ctx.getImageData(0,0,size,size).data;

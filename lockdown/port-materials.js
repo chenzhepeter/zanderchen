@@ -1,5 +1,6 @@
 import { UPPER, SOLIDS, SLABS, ROUTES } from './port.js';
 import { Model } from './model.js';
+import { textureURL } from './finishes.js';
 
 const T=globalThis.THREE;
 export const paint=[0xaa4b32,0x295967,0x465971,0x864232,0xb38846,0x466e65,0xd0d5c9];
@@ -174,7 +175,7 @@ function mirror(){
 
 export function wetYard(scene,weatherTexture){
   const reflection=mirror(),mask=groundMask();
-  const grain=new T.TextureLoader().load(new URL('assets/concrete.jpg',import.meta.url).href);
+  const grain=new T.TextureLoader().load(textureURL('concrete'));
   grain.wrapS=grain.wrapT=T.RepeatWrapping;grain.anisotropy=4;
   const uniforms={uMask:{value:mask},uGrain:{value:grain},uWeather:{value:weatherTexture},uClock:{value:0},uMirror:{value:reflection.target.texture},
     uProject:{value:reflection.matrix},uGloss:{value:1},uRain:{value:1}};

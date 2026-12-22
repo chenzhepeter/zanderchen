@@ -31,7 +31,8 @@ function dome({body,metal,glow},cx,cy,cz,r,azimuth,main){
       quad(point(u,a),point(v,a),point(v,b),point(u,b),tint);
       quad(point(u,a,.987),point(u,b,.987),point(v,b,.987),point(v,a,.987),2);
       if(index%3===0)beam(metal,steel,point(u,a,.984),point(u,b,.984),r*.011);
-      if(k%4===0)beam(metal,sky,point(u,a),point(v,a),r*.006);
+      // The lower ring already covers the rib at the foot of each panel.
+      if(k>0&&k%4===0)beam(metal,sky,point(u,a),point(v,a),r*.006);
     }
   }
   for(let i=0;i<m;i++){
@@ -117,7 +118,7 @@ function instruments(ctx){
         sign(main?'主镜  /  MERIDIAN':'西塔  /  WEST',...side(0,y+.12,w/2+.069),w*.63,.72,t,'#132734','#f4dbaf');
         for(let k=0;k<12;k++)glow.box(k%3?honey:ice,...side((k-5.5)*.23,y-.45,w/2+.065),.052,k%3?.11:.22,.012,0,t);
       }
-      for(const q of [-1,1])metal.box(sky,...side(q*w*.415,h/2,w/2+.03),.19,h,.115,0,t);
+      for(const q of [-1,1])metal.box(sky,...side(q*w*.415,h/2,w/2+.03),.19,h-.16,.115,0,t);
     }
     for(const [dy,rad,col] of [[0,.57,ink],[.19,.566,bronze],[.37,.54,steel],[.6,.52,sky]])
       metal.add(barrel,col,x,h+dy,z,w*rad,.21,w*rad);
@@ -144,16 +145,18 @@ function fittings({map,body,metal,glow,sign}){
       for(const side of [-1,1]){
         metal.box(ink,...at(0,.66,side*d/2),w-.24,.52,.07,0,t);
         for(let i=0;i<6;i++)glow.box(i>3?honey:ice,...at((i-2.5)*.18,.68,side*(d/2+.04)),.115,.07,.018,0,t);
-        metal.box(bronze,...at(side*(w/2-.1),h/2,0),.09,h,d+.03,0,t);
+        metal.box(bronze,...at(side*(w/2-.1),h/2,0),.09,h-.36,d+.03,0,t);
       }
     }else if(b.kind==='drum'||b.kind==='wall'){
       const drum=b.kind==='drum';
-      metal.box(steel,...at(0,.13,0),w,.26,d+.062,0,t);
-      metal.box(ink,...at(0,h-.143,0),w,.19,d+.055,0,t);
-      metal.box(drum?bronze:pearl,...at(0,h-.027,0),w,.068,d+.103,0,t);
+      // Wrap both ends of the wall. The bronze rim steps above the pearl
+      // cap where a curved section meets the straight portal at the south.
+      metal.box(steel,...at(0,.14,0),w+.046,.24,d+.062,0,t);
+      metal.box(ink,...at(0,h-.143,0),w+.036,.19,d+.055,0,t);
+      metal.box(drum?bronze:pearl,...at(0,h-(drum?.008:.028),0),w+.082,.13,d+.103,0,t);
       if(h>2){
-        glow.box(drum?honey:ice,...at(0,h-.28,0),w*.86,.038,d+.029,0,t);
-        for(const u of [-1,1])metal.box(steel,...at(u*(w*.5-.09),h*.5,0),.074,h-.5,d+.036,0,t);
+        glow.box(drum?honey:ice,...at(0,h-(drum?.31:.28),0),w*.86,.038,d+.029,0,t);
+        for(const u of [-1,1])metal.box(steel,...at(u*(w*.5-.09),h*.5,0),.074,h-.5,d+.058,0,t);
       }
     }
   }

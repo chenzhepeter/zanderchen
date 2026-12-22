@@ -28,7 +28,7 @@ function flight([name,x,z,dir,length=8,width=3.8],i){
 
 // Sweep over the distinct wall coordinates, merging adjacent runs. The
 // resulting slab rectangles never overlap, even at multi-way junctions.
-function buildDeck(decks,routes){
+export function buildDeck(decks,routes){
   const rects=decks.map(rect),edges=[...rects,...routes];
   const axis=key=>[...new Set(edges.flatMap(r=>[r[key+'1'],r[key+'2']]))].sort((a,b)=>a-b);
   const xs=axis('x'),zs=axis('z'),tiles=[],slabs=[],rails=[];

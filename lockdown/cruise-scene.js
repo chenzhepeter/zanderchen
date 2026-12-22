@@ -104,9 +104,9 @@ function decking(scene,structure,trim,glass,lit){
 
   // Edge caps, risers and railings share an evaluated centre line.
   const orientation=new T.Matrix4(),rotation=new T.Euler(),up=xyz(0,1,0);
-  function beam(model,tone,p,q,width,h){
+  function beam(model,tone,p,q,width,h,overlap=.006){
     rotation.setFromRotationMatrix(orientation.lookAt(q,p,up));
-    model.box(tone,(p.x+q.x)/2,(p.y+q.y)/2,(p.z+q.z)/2,width,h,p.distanceTo(q)+.006,
+    model.box(tone,(p.x+q.x)/2,(p.y+q.y)/2,(p.z+q.z)/2,width,h,p.distanceTo(q)+overlap,
       rotation.x,rotation.y,rotation.z);
   }
   const posts=new Set();
@@ -118,18 +118,18 @@ function decking(scene,structure,trim,glass,lit){
       if(!posts.has(id)){
         posts.add(id);
         structure.box(steel,p.x,p.y+.557,p.z,.074,1.11,.074);
-        trim.box(navy,p.x,p.y+.08,p.z,.12,.16,.12);
+        trim.box(navy,p.x,p.y+.08,p.z,.15,.16,.15);
       }
       if(!i)continue;
       const q=at((i-1)/count);
-      function line(model,color,width,height,offset){
-        beam(model,color,xyz(p.x,p.y+offset,p.z),xyz(q.x,q.y+offset,q.z),width,height);
+      function line(model,color,width,height,offset,overlap){
+        beam(model,color,xyz(p.x,p.y+offset,p.z),xyz(q.x,q.y+offset,q.z),width,height,overlap);
       }
       line(structure,upper?bronze:bone,.122,.109,1.106);
       if(upper){
         line(glass,0x81cddd,.035,.91,.58);
         line(structure,navy,.16,.14,.035);
-        line(lit,cyan,.175,.027,-.055);
+        line(lit,cyan,.175,.027,-.055,.036);
         line(structure,bone,.16,.285,-.21);
         if(p.y>4.22||q.y>4.22){
           const h=Math.max(p.y,q.y)-UPPER;
@@ -138,10 +138,11 @@ function decking(scene,structure,trim,glass,lit){
         }
       }else{
         for(const drop of [.35,.61,.87])line(structure,steel,.036,.038,drop);
-        line(structure,paint,.28,.24,.1);
-        line(structure,bone,.28,10,-5);
-        line(structure,navy,.3,1.64,-2.74);
-        line(structure,amber,.32,.08,-1.7);
+        // Tuck the hull below the teak deck and let the trim wrap its end faces.
+        line(structure,paint,.28,.28,.08,.036);
+        line(structure,bone,.25,9.96,-5.02);
+        line(structure,navy,.3,1.64,-2.74,.036);
+        line(structure,amber,.32,.08,-1.7,.036);
       }
     }
   }
@@ -197,7 +198,7 @@ function decking(scene,structure,trim,glass,lit){
     const x=(r.x1+r.x2)/2,w=r.x2-r.x1,d=(r.top-r.bottom)/16,sign=Math.sign(d);
     for(let j=0;j<16;j++){
       const z=r.bottom+(j+.5)*d,y=UPPER*(j+1)/16;
-      structure.box(paint,x,y/2-.042,z,w,y-.04,Math.abs(d)+.008);
+      structure.box(paint,x,y/2-.038,z,w-.026,y-.032,Math.abs(d)+.008);
       structure.box(0xc49061,x,y-.022,z,w,.065,Math.abs(d));
       trim.box(bronze,x,y+.016,z-sign*.22,w-.12,.014,.061);
       if(j%2===0)for(const edge of [r.x1+.11,r.x2-.11]){

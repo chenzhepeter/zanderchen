@@ -139,15 +139,11 @@ function arc(game,d,dt,world) {
     const point=[d.x+ray[0]*hit,d.y+ray[1]*hit,d.z+ray[2]*hit];
     const [nx,ny,nz]=world.normal(impact.block,point);
     d.x=point[0]+nx*.055;d.y=point[1]+ny*.055;d.z=point[2]+nz*.055;
-    // Preserve tangential motion along angled masonry and curved stair risers.
-    if(nx&&nz){
-      const normalSpeed=d.vx*nx+d.vz*nz;
-      d.vx=d.vx*.67-.96*normalSpeed*nx;
-      d.vz=d.vz*.67-.96*normalSpeed*nz;
-    }else{
-      d.vx*=nx?-.29:.67;d.vz*=nz?-.29:.67;
-    }
-    d.vy*=ny?-.31:.67;
+    // Reflect along the local normal, preserving motion along walls and snow slopes.
+    const rebound=(ny?.98:.96)*(d.vx*nx+d.vy*ny+d.vz*nz);
+    d.vx=d.vx*.67-rebound*nx;
+    d.vy=d.vy*.67-rebound*ny;
+    d.vz=d.vz*.67-rebound*nz;
   }else{
     d.x+=d.vx*dt;d.y+=d.vy*dt;d.z+=d.vz*dt;
   }

@@ -174,7 +174,7 @@ function furnishings(b,model,trim,lights){
         box(plank,0,y,s*d/2,l,.16,.064);
         box(plank,s*l*.5,y,0,.064,.16,d);
       }
-      for(const x of [-.44,0,.44])box(plank,x*l,h/2,s*d/2,.095,h,.076);
+      for(const x of [-.44,0,.44])box(plank,x*l,h/2,s*d/2,.095,h-.044,.076);
       for(let k=1;k<h/.23;k++)box(0x644a33,0,k*.23,s*d*.5,l,.015,.009);
       box(0xd6ccab,l*.24,h*.65,s*(d/2+.016),.265,.196,.017);
       box(slate,l*.32*s,h/2,0,.05,h+.03,d+.044);
@@ -198,12 +198,14 @@ function furnishings(b,model,trim,lights){
     for(let i=0;i<=count;i++)box(ochre,(l-.086)*(i/count-.5),.565,0,.075,1.055,.075);
   }else if(b.kind==='wall'){
     const perimeter=l>40;
-    box(perimeter?0x647480:0x819196,0,h/2,0,l,h,d);
-    if(h<1.6)return;
+    const paint=perimeter?0x647480:0x819196;
+    if(h<1.6)return box(paint,0,h/2,0,l,h,d);
+    const base=.68,cap=.17;
+    box(paint,0,(base+h-cap)/2,0,l,h-base-cap,d);
     box(slate,0,.34,0,l,.68,d+.025);
-    box(ink,0,h-.08,0,l+.03,.17,d+.07);
-    box(ochre,0,.72,0,l,.043,d+.045);
-    for(let x=-l/2+.05;x<l/2;x+=perimeter?4:2.7)box(slate,x,h/2,0,.105,h,d+.064);
+    box(ink,0,h-cap/2,0,l+.03,cap,d+.09);
+    box(ochre,0,.72,0,l+.03,.043,d+.045);
+    for(let x=-l/2+.075;x<l/2;x+=perimeter?4:2.7)box(slate,x,(h-cap)/2,0,.105,h-cap,d+.064);
     if(!perimeter)for(let x=-l/2+.16;x<l/2;x+=.18)box(silver,x,h*.58,0,.025,h*.74,d+.018,0,trim);
   }else if(b.kind==='roof'){
     box(slate,0,h/2,0,l,h,d);

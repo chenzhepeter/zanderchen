@@ -1,6 +1,7 @@
 // B2 concrete, trackside cabinets and blast damage. The art is built from
 // the same footprints as navigation. Only small loose fragments are cosmetic.
 import { Model } from './model.js';
+import { textureURL } from './finishes.js';
 import { PLATFORM, DOOR_LINTELS, STATION_X, CUTOUTS } from './metro.js';
 
 const T=globalThis.THREE;
@@ -19,7 +20,7 @@ function concrete(group,model){
     const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
     uv.setXY(i,(Math.abs(n.getX(i))>.7?z:x)/3.5,(Math.abs(n.getY(i))>.7?z:y)/3.5);
   }
-  const map=new T.TextureLoader().load(new URL('assets/concrete.jpg',import.meta.url).href);
+  const map=new T.TextureLoader().load(textureURL('concrete'));
   map.colorSpace=T.SRGBColorSpace;
   map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=4;
   group.add(new T.Mesh(g,new T.MeshStandardMaterial({vertexColors:true,roughness:.89,map})));
@@ -93,8 +94,8 @@ export function buildPlatform(group,m,fires,mark){
   // Both arch mouths lead to the platform. The approach tunnel is taller
   // than the B2 soffit, so cap the arch ends above the deck here.
   stone.box(0x787e7d,43.73,5.4,22.5,.51,2.9,23);
-  stone.box(0x929a99,43.75,1.98,5.5,.5,3.96,11);
-  stone.box(0x929a99,43.75,1.98,39.5,.5,3.96,11);
+  stone.box(0x929a99,43.75,1.98,5.5,.5,3.96,11.06);
+  stone.box(0x929a99,43.75,1.98,39.5,.5,3.96,11.06);
   for(const x of [13,28]){
     stone.box(0x808c8d,x,3.62,39.5,4,.68,11);
     lit.box(0xf7a257,x,3.26,39.5,.29,.05,1.74);
@@ -111,7 +112,7 @@ export function buildPlatform(group,m,fires,mark){
     const n=Math.ceil(Math.max(w,d)/3.5);
     for(let i=0;i<n;i++){
       const u=(i+.5)/n-.5;
-      stone.box(shade,x+(w>d?w*u:0),h/2,z+(d>w?d*u:0),w>d?w/n:w,h,d>w?d/n:d);
+      stone.box(shade,x+(w>d?w*u:0),(h+.27)/2,z+(d>w?d*u:0),w>d?w/n:w,h-.27,d>w?d/n:d);
     }
     trim.box(ink,x,.135,z,w+.04,.27,d+.04);
     if(h>2.65){
@@ -154,13 +155,14 @@ export function buildPlatform(group,m,fires,mark){
     }
   }
   for(const {x,z,w,d,h} of PLATFORM.minor){
-    trim.box(0x43595e,x,h/2,z,w,h,d);
-    trim.box(ink,x,h-.076,z,w+.032,.105,d+.032);
+    // Stand the cabinet skin clear of the emergency tunnel wall.
+    trim.box(0x43595e,x,(h-.105)/2,z,w,h-.105,d+.024);
+    trim.box(ink,x,h-.0525,z,w+.032,.105,d+.056);
     for(const s of [-1,1]){
-      for(const t of [-1,1])trim.box(steel,x+s*(w/2-.03),h/2,z+t*(d/2-.03),.115,h,.115);
+      for(const t of [-1,1])trim.box(steel,x+s*(w/2-.03),(h-.105)/2,z+t*(d/2-.03),.115,h-.105,.115);
       for(let j=0;j<5;j++)trim.box(ink,x+s*(w/2+.02),h*.47+j*.084,z,.05,.047,d*.58);
-      trim.box(amber,x,.33,z+s*(d/2+.008),w*.95,.09,.023);
-      trim.box(ink,x,.72,z+s*(d/2+.014),.63,.21,.031);
+      trim.box(amber,x,.33,z+s*(d/2+.021),w*.95,.09,.023);
+      trim.box(ink,x,.72,z+s*(d/2+.026),.63,.21,.031);
     }
   }
   for(const b of DOOR_LINTELS)if(b.y<4){

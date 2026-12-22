@@ -237,7 +237,8 @@ function wall(m,b,index,outer=false){
 function furnish(m,b,index){
   const {length:l,depth:d,box,at,art}=mount(b,m),h=b.h,t=d/2;
   if(b.kind==='pillar'){
-    box('stone',stone,0,h/2,0,l,h,d);
+    // The plinth and capital own the two ends of the column.
+    box('stone',stone,0,(.36+h-.48)/2,0,l,h-.36-.48,d);
     for(const [y,a,w] of [[.1,.2,.18],[.28,.16,.093],[h-.12,.24,.24],[h-.30,.12,.16],[h-.42,.12,.08]])
       box('trim',ivory,0,y,0,l+w,a,d+w);
     for(const s of sides){

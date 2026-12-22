@@ -1,4 +1,5 @@
 import { Model } from './model.js';
+import { textureURL } from './finishes.js';
 import { siteFixtures, worldLight } from './scenery.js';
 import { buildMetroHall } from './metro-hall.js';
 import { buildMetroTrack } from './metro-track.js';
@@ -190,7 +191,7 @@ function transfers(scene,m){
   const signs=new T.BufferGeometry();
   signs.setAttribute('position',new T.Float32BufferAttribute(positions,3));
   signs.setAttribute('uv',new T.Float32BufferAttribute(uv,2));signs.setIndex(indices);
-  const concrete=new T.TextureLoader().load(new URL('assets/concrete.jpg',import.meta.url).href);
+  const concrete=new T.TextureLoader().load(textureURL('concrete'));
   concrete.colorSpace=T.SRGBColorSpace;
   concrete.wrapS=concrete.wrapT=T.RepeatWrapping;concrete.repeat.set(.085,.085);
   const aged=m.matte.clone();aged.map=concrete;

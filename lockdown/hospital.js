@@ -85,7 +85,7 @@ furnish('bed',U,1.2,[[6,26.7,2.3,1,14],[18.8,39.5,2.3,1,-33],[40,8.9,2.3,1,29],
 // gardens and the bridge. The overhang is solid for thrown equipment.
 for(const [x1,z1,x2,z2] of [
   [2,8,21,43],[21,5,43,19.6],[43,5,61,8],[43,14,61,16.2],
-  [61,5,81,29],[66,29,81,45],[18,39,36,47],
+  [61,5,81,29],[66,29,81,45],[21,39,36,43],[18,43,36,47],
 ])blocks.push(block((x1+x2)/2,(z1+z2)/2,x2-x1,z2-z1,.22,U+3.68,'roof'));
 
 export default district({

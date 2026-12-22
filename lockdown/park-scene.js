@@ -24,7 +24,8 @@ function waterfront({body,metal,glow}){
       beam(metal,cream,edge(a,16),edge(b,16),.23);
       beam(metal,teal,edge(a,14.5),edge(b,14.5),.16);
       beam(metal,cream,edge(a,16),edge(b,14.5),.09);
-      beam(glow,j%8<4?honey:mint,wheel(a,15.97,1.48*side),wheel(b,15.97,1.48*side),.11);
+      // Leave a small joint between the coloured lamps on the wheel rim.
+      beam(glow,j%8<4?honey:mint,wheel(a+.0008,15.97,1.48*side),wheel(b-.0008,15.97,1.48*side),.11);
       if(j%2===0)beam(metal,brass,edge(a,14.5),edge(a+.1,1.9),.095);
     }
     metal.tube(brass,103+side*1.48,19,17,2.1,.72,2.1,0,0,pi/2);
@@ -115,7 +116,7 @@ function carousel({body,metal,glow}){
     body.add(petal,i%2?cream:rose,x,6.31,z,1,1,1,0,a);
     const at=(r,y,t=0)=>[x+r*s+t*c,y,z+r*c-t*s];
     body.box(i%2?teal:slate,...at(3.56,2.73),.83,2.84,.088,0,a);
-    metal.box(brass,...at(3.59,2.73,.435),.06,3.54,.15,0,a);
+    metal.box(brass,...at(3.59,2.73,.435),.06,3.54,.18,0,a);
     glow.box(honey,...at(6.26,4.72),1.22,.077,.07,0,a);
     glow.box(honey,...at(6.25,4.65,.737),.14,.14,.14,0,a);
     beam(metal,brass,at(6.27,5.04),at(.57,7.68),.057);
@@ -183,10 +184,11 @@ function furnish({body,metal,glow,sign},b,index){
     for(let i=0;i<16;i++){
       const u=(w-.43)*((i%8)/7-.5),v=i<8?.17:-.18;
       beam(body,i%2?0x365944:0x537c45,pos(u,1.05,v),pos(u+.2*Math.sin(i),1.32+.15*Math.cos(i),1.93*v),.165);
-      if(i%3===0)body.box(index%2?0xe8924c:0xc14555,...pos(u,1.45,v),.16,.14,.168,0,yaw+i);
+      if(i%3===0)body.box(index%2?0xe8924c:0xc14555,...pos(u,1.45,v),.2,.14,.2,0,yaw+i);
     }
   }else if(kind==='booth'){
-    box(body,tint,0,h/2,0,w,h,d);
+    // End the wall inside the roof trim, below the balcony rail.
+    box(body,tint,0,(h-.16)/2,0,w,h-.16,d);
     for(const side of [-1,1]){
       box(body,ink,0,h*.56,side*(d/2+.015),w-.35,h*.53,.05);
       box(body,slate,side*(w/2+.015),h*.56,0,.05,h*.53,d-.4);
@@ -198,8 +200,9 @@ function furnish({body,metal,glow,sign},b,index){
     box(metal,slate,0,h-.17,0,w+.24,.3,d+.21);
     box(glow,honey,0,h-.33,0,w+.19,.046,d+.18);
   }else if(kind==='arch'){
-    box(body,teal,0,h/2,0,w,h,d);
-    for(const side of [-1,1])box(metal,brass,side*(w/2-.11),h/2,0,.105,h,d+.065);
+    // The plinth closes the base and the teal post owns the entire top face.
+    box(body,teal,0,(h+.5)/2,0,w,h-.5,d);
+    for(const side of [-1,1])box(metal,brass,side*(w/2-.11),h/2,0,.105,h-.16,d+.065);
     box(body,slate,0,.27,0,w+.04,.54,d+.12);
     box(metal,brass,0,h-.42,0,w+.03,.12,d+.12);
   }else if(kind==='float'){

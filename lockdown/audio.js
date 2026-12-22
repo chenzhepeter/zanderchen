@@ -1,6 +1,7 @@
 import { DEFUSE_TIME, stairsAt, UPPER } from './tower.js';
 import * as castle from './castle.js';
 import { districts } from './districts.js';
+import polar from './polar.js';
 import { blastSample, createSoundscape, cruiseSurface, districtSurface, glassSample, hornSample, metroMetal, metroSurface,
   portSurface, soundPath, splashSample } from './soundscape.js';
 
@@ -102,6 +103,7 @@ function knock(freq,d,g,p=0,{type='lowpass',when,bus}={}){
 }
 
 export function stepSurface(p,mapId=p.mapId){
+  if(mapId==='polar')return polar.stairsAt(p.x,p.z)?'stairs':polar.isSheltered(p.x,p.z,p.y)?'metal':'snow';
   if(districts[mapId])return districtSurface(p,districts[mapId]);
   if(mapId==='port')return portSurface(p);
   if(mapId==='cruise')return cruiseSurface(p);
@@ -274,6 +276,11 @@ export function score(game,observer=game.player){
 const ranges={shot:42,reload:15,equipment:20,blast:43,fog:17,decoy:20,glassBreak:35,braceBroken:22,trapHit:14,trapBroken:20};
 export function play(game,event,observer=game.player){
   if(!audible||ctx?.state!=='running')return;
+  if(event.type==='flagCaptured'||event.type==='flagNeutralized'){
+    const ours=game.player.team===event.team;
+    tone(ours?554:392,.18,.065,0,{bus:mix});
+    return tone(ours?830:277,.32,.055,0,{when:ctx.currentTime+.115,bus:mix});
+  }
   if(event.type==='prepCount')return tone(495,.14,.083,0,{bus:mix});
   if(event.type==='roundLive'){
     tone(660,.16,.095,0,{bus:mix});

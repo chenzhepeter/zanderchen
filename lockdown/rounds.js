@@ -4,11 +4,13 @@ export function nextLocation(id){
 }
 
 // Only layout 3 stored the south tunnel as the second attacker choice.
-// Other versions use four choices and already have the correct indices.
 export function savedSpawnChoice(saved,mapId,team){
   const key=mapId==='tower'?'spawnPreference':mapId+'SpawnPreference';
   const index=saved?.[key]?.[team];
   if(!Number.isInteger(index)||index<0||index>3)return 0;
+  // The old polar bays were ordered north to south. Keep the same flank
+  // across the change to two bases. The temporary station is never saved.
+  if(mapId==='polar')return saved.spawnLayout===4?Math.floor(index/2):index<2?index:0;
   if(mapId==='tower'&&!saved.spawnLayout&&index===1)return 2;
   if(mapId==='metro'&&team==='unit'&&saved.spawnLayout===3)return index===1?2:0;
   return index;

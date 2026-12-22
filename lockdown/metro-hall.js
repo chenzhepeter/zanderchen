@@ -1,5 +1,6 @@
 // Echo Station • B1. Heights below are measured from the transfer floor.
 import { Model } from './model.js';
+import { textureURL } from './finishes.js';
 import { CUTOUTS, HALL, DOOR_LINTELS, ROUTES, UPPER } from './metro.js';
 
 const T=globalThis.THREE,half=Math.PI/2;
@@ -339,7 +340,7 @@ function wall(m,b,outer=false){
   const n=Math.ceil(l/4);
   for(let i=0;i<n;i++){
     const u=((i+.5)/n-.5)*l;
-    box('tile',0xb9c4c2,u,top/2,0,l/n,top,t*2);
+    box('tile',0xb9c4c2,u,(top+.28)/2,0,l/n,top-.28,t*2);
     if(h>top)box('stone',0xb5baba,u,(h+top)/2,0,l/n,h-top,t*2);
   }
   for(const [y,height,tint] of [[.14,.28,ink],[2.39,.34,band(z)],[2.66,.055,steel],[3.62,.13,slate]]){
@@ -456,7 +457,7 @@ export function buildMetroHall(group,materials,mark){
     else wall(m,b);
   }
   signs(m);
-  const concrete=new T.TextureLoader().load(new URL('assets/concrete.jpg',import.meta.url).href);
+  const concrete=new T.TextureLoader().load(textureURL('concrete'));
   concrete.colorSpace=T.SRGBColorSpace;concrete.anisotropy=2;
   masonry(hall,'断拱混凝土',m.stone,concrete,3.6,false);
   masonry(hall,'剥落的釉面墙',m.tile,porcelain(random),5.4,true);

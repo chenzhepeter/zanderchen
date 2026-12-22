@@ -46,7 +46,7 @@ function floorBounds(bounds,x,z,y,game){
 // Two footprints per actor, with ten additional low-cost silhouette segments
 // on higher settings. All characters and floor props still share one draw.
 export function contactShadows(scene){
-  const capacity=12*10+MAX_SUPPLIES+2;
+  const capacity=12*20+MAX_SUPPLIES+2;
   const density=new T.InstancedBufferAttribute(new Float32Array(capacity),1);
   const clip=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4);
   const plane=new T.PlaneGeometry().rotateX(-Math.PI/2);
@@ -86,10 +86,15 @@ export function contactShadows(scene){
   const pose=new T.Object3D(),floor=new T.Vector4(),tread=new T.Vector4();
   const unbounded=new T.Vector4(-200,-200,200,200);
   const start=new T.Vector3(),end=new T.Vector3();
-  let dx,dz;
+  let dx,dz,terrain;
   let count=0;
 
   function stamp(x,y,z,angle,w,d,alpha,limit,slopeX=0,slopeZ=0){
+    if(terrain&&limit!==tread){
+      const [nx,ny,nz]=terrain.terrainNormal(x,z);
+      y=terrain.groundHeight(x,z);
+      slopeX=-nx/ny;slopeZ=-nz/ny;
+    }
     pose.position.set(x,y+.017,z);
     pose.rotation.y=angle;
     pose.scale.set(w,1,d);
@@ -116,6 +121,7 @@ export function contactShadows(scene){
 
   return (figures,game,options={})=>{
     const map=game.map??tower;
+    const snow=map.terrainNormal?map:null;
     const {stairsAt,ROUTES}=map;
     const sun=(scene.parent||scene).children.find(node=>node.isDirectionalLight&&node.castShadow);
     const drop=sun?sun.position.y-sun.target.position.y:52;
@@ -128,9 +134,14 @@ export function contactShadows(scene){
       const root=v.skin.position,yaw=-v.skin.rotation.y,cos=Math.cos(yaw),sin=Math.sin(yaw);
       const down=actor.hp<=0;
       const fall=down?Math.min(1,((game.effectTime??game.time)-actor.fallAt)/.45):0;
-      const upper=root.y>UPPER/2;
+      const upper=root.y>UPPER/2&&(!map.groundHeight||!!map.upperHeight);
       const height=upper?map.upperHeight:map.groundHeight;
-      const level=height?height(root.x,root.z):upper?UPPER:0;
+      const surface=height?height(root.x,root.z):upper?UPPER:0;
+      // Elevated rock shelves and the station deck have their own support.
+      // Projecting these silhouettes onto the snow makes them show downstairs.
+      const raised=snow&&root.y>surface+.075;
+      const level=raised?root.y:surface;
+      terrain=raised?null:snow;
       const stairs=stairsAt(root.x,root.z);
       if(!stairs)floorBounds(floor,root.x,root.z,level,game);
       for(const side of v.sides){
@@ -146,7 +157,7 @@ export function contactShadows(scene){
           limits=tread.set(step.x1,side.treadZ,step.x2,side.treadZ+depth);
         }else{
           // Beyond a stair edge the solved ankle can be over an open shaft.
-          if(Math.abs(side.floor-(height?height(px,pz):level))>.03)continue;
+          if(!snow&&Math.abs(side.floor-(height?height(px,pz):level))>.03)continue;
           if(stairs)limits=unbounded;
         }
         // The solver already determined the support height; sampling again at
@@ -156,14 +167,14 @@ export function contactShadows(scene){
       }
       // A long projection would float over the step below. Fade into just
       // the two clipped footprints as the character approaches the stairs.
-      if(!options.dynamicShadows||!v.shadow||stairs||Math.abs(root.y-level)>.025)continue;
+      if(!options.dynamicShadows||!v.shadow||stairs||raised||Math.abs(root.y-level)>.025)continue;
       let weight=v.shadow;
       for(const r of ROUTES){
         const margin=Math.max(r.x1-root.x,root.x-r.x2,r.z1-root.z,root.z-r.z2);
         weight*=Math.min(1,margin/.58);
       }
       if(weight<=.01)continue;
-      if(height){
+      if(height&&!terrain){
         // Stop long sunset shadows before they float off a raised deck or
         // stretch over water. The short shoe contacts above follow slopes.
         for(let t=.12;t<2.1;t+=.12){
@@ -185,6 +196,7 @@ export function contactShadows(scene){
         segment(side.elbow,side.elbow,level,.26,.18*weight,.26);
       }
     }
+    terrain=snow;
     for(const group of [game.medkits,game.ammoPacks,game.sites])for(const item of group){
       if(item.used)continue;
       const kit=group!==game.sites;

@@ -5,6 +5,7 @@ import { decorate as park } from './park-scene.js';
 import { decorate as observatory } from './observatory-scene.js';
 import { decorate as hospital } from './hospital-scene.js';
 import { decorate as power } from './power-scene.js';
+import { decorate as polar, snowMaterial, snowTint } from './polar-scene.js';
 
 const T=globalThis.THREE;
 const styles={
@@ -16,11 +17,13 @@ const styles={
     sun:[-.48,1,.42],intensity:3.05,ambient:1.64,ground:0xd5dfd9,deck:0xe1e4db,trim:0x30616c,accent:0xb88846},
   power:{decorate:power,horizon:0x455f72,sky:0x0c192b,fog:0x506676,light:0x91cfff,
     sun:[.35,1,-.4],intensity:2.7,ambient:1.35,ground:0x8897a2,deck:0x959c9d,trim:0x253643,accent:0xf8a432},
+  polar:{decorate:polar,horizon:0xf4fbff,sky:0x629bd1,radius:250,fog:0xe1eff8,light:0xfff0d8,
+    sun:[-.27,.51,.91],intensity:4.08,ambient:1.67,ground:0xf3faff,trim:0x293e51,accent:0xffab32},
 };
 
 // One directional lookup per pixel. Clouds are part of the sky only.
 function sky(scene,style){
-  const dome=new T.Mesh(new T.SphereGeometry(126,40,20),new T.ShaderMaterial({
+  const dome=new T.Mesh(new T.SphereGeometry(style.radius??126,40,20),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,
     uniforms:{sun:{value:new T.Vector3(...style.sun).normalize()},zenith:{value:new T.Color(style.sky)},
       horizon:{value:new T.Color(style.horizon)}},
@@ -86,20 +89,24 @@ function signs(scene){
 
 function pavement(scene,map,style,high,ground){
   const y=high?map.UPPER:0,positions=[],colors=[],uv=[],indices=[],tint=new T.Color();
+  const isPolar=map.id==='polar';
   const [park,ice,clinic,industrial]=['park','observatory','hospital','power'].map(id=>id===map.id);
-  const obstacles=map.SOLIDS.filter(b=>b.kind!=='stringer'&&b.kind!=='rail'&&b.y<=y+.2&&b.y+b.h>y+.28);
+  const obstacles=map.SOLIDS.filter(b=>isPolar?b.kind!=='roof'&&b.kind!=='lintel':
+    b.kind!=='stringer'&&b.kind!=='rail'&&b.y<=y+.2&&b.y+b.h>y+.28);
   const bins=Array.from({length:Math.ceil(map.BOUNDS.x2)+1},()=>[]);
   for(const b of obstacles){
     const extent=(b.ex??b.w/2)+2;
     for(let i=Math.max(0,Math.floor(b.x-extent));i<=Math.min(bins.length-1,b.x+extent);i++)bins[i].push(b);
   }
   const oak=park&&high;
-  const material=!oak&&ground?ground:finish(oak?'oak':clinic?'limestone':'concrete',0xffffff,
-    industrial||park?.52:.78,oak?3.2:clinic?3.6:5.4);
+  const material=isPolar?snowMaterial():!oak&&ground?ground:
+    finish(oak?'oak':clinic?'limestone':'concrete',0xffffff,
+      industrial||park?.52:.78,oak?3.2:clinic?3.6:5.4);
   material.vertexColors=true;
   const size=material.userData.meters;
   function piece(x1,z1,x2,z2,rise=0){
-    const nx=Math.ceil((x2-x1)*1.6),nz=Math.ceil((z2-z1)*1.6);
+    const density=isPolar?1:1.6;
+    const nx=Math.ceil((x2-x1)*density),nz=Math.ceil((z2-z1)*density);
     for(let i=0;i<=nx;i++)for(let j=0;j<=nz;j++){
       const x=x1+(x2-x1)*i/nx,z=z1+(z2-z1)*j/nz+rise*i/nx;
       let dist=2;
@@ -120,6 +127,7 @@ function pavement(scene,map,style,high,ground){
       }
       if(clinic&&!high&&z>26&&z<35)tint.setHex(0xacc9c3);
       if(park&&!high&&z>48+1.4*Math.cos(x*.17))tint.setHex(0xcfa574);
+      if(isPolar)snowTint(tint,x,z);
       if(industrial){
         const lit=Math.pow(Math.max(0,Math.cos((x-5)*.52)*.5+.5),3)*Math.pow(Math.cos((z-9)*.15),6);
         tint.r+=lit*.76;tint.g+=lit*.29;tint.b+=lit*.06;
@@ -127,7 +135,9 @@ function pavement(scene,map,style,high,ground){
       tint.multiplyScalar(shade*(1+weather)*(high||!map.upperAt(x,z)?1:.8));
       const n=positions.length/3;
       if(i<nx&&j<nz)indices.push(n,n+1,n+nz+1,n+1,n+nz+2,n+nz+1);
-      positions.push(x,y,z);uv.push(x/size,z/size);colors.push(tint.r,tint.g,tint.b);
+      // The 1 m polar grid shares its diagonal and heights with rayTerrain.
+      positions.push(x,isPolar?map.groundHeight(x,z):y,z);
+      uv.push(x/size,z/size);colors.push(tint.r,tint.g,tint.b);
     }
   }
   for(const b of high?map.SLABS:[map.BOUNDS])piece(b.x1,b.z1,b.x2,b.z2);
@@ -142,20 +152,27 @@ function pavement(scene,map,style,high,ground){
   return material;
 }
 
-function structure({map,body,metal,glow,sign},style){
+export function structure({map,body,metal,glow,sign},style){
   const H=map.UPPER,{trim,accent}=style;
   for(const b of map.shell){
-    if(b.custom)continue;
+    // The turbine hall already has full-height perimeter walls.
+    if(b.custom||(b.kind==='edge'&&map.id==='power'))continue;
     const {x,y,z,w,h,d,yaw=0}=b;
     const colour=b.color??map.colors[b.kind]??trim;
-    body.box(colour,x,y+h/2,z,w,h,d,0,yaw);
-    if(b.kind==='wall'||b.kind==='edge'){
-      metal.box(trim,x,y+.105,z,w+.033,.21,d+.033,0,yaw);
-      metal.box(trim,x,y+h-.057,z,w+.034,.114,d+.034,0,yaw);
+    // Each exposed face belongs to one material. The observatory wraps
+    // its own walls, so only the boundary there needs standard trim.
+    const wall=b.kind==='edge'||(b.kind==='wall'&&map.id!=='observatory');
+    const base=wall?.21:b.kind==='lintel'?.14:0,cap=wall?.114:0;
+    body.box(colour,x,y+(base+h-cap)/2,z,w,h-base-cap,d,0,yaw);
+    if(wall){
+      // Project across the wall only. The ends meet adjacent door headers.
+      const width=w+(w<d?.034:0),depth=d+(w>=d?.034:0);
+      metal.box(trim,x,y+base/2,z,width,base,depth,0,yaw);
+      metal.box(trim,x,y+h-cap/2,z,width,cap,depth,0,yaw);
     }
     if(b.kind==='lintel'){
-      metal.box(accent,x,y+.07,z,w+.045,.14,d+.045);
-      glow.box(0xe4f7ff,x,y-.014,z,w*.71,.024,d*.71);
+      metal.box(accent,x,y+base/2,z,w+.045,base,d+.045,0,yaw);
+      glow.box(0xe4f7ff,x,y-.023,z,w*.71,.024,d*.71,0,yaw);
     }
   }
   for(const b of map.SLAB_SOLIDS)body.box(0x778691,b.x,b.y+.115,b.z,b.w,.23,b.d);
@@ -166,8 +183,9 @@ function structure({map,body,metal,glow,sign},style){
   for(const b of map.RAILS){
     const yaw=b.yaw??(b.d>b.w?Math.PI/2:0),l=Math.max(b.w,b.d),n=Math.ceil(l/1.85);
     const c=Math.cos(yaw),s=Math.sin(yaw);
-    for(const [dy,h,w,col] of [[-.12,.27,.15,trim],[.4,.78,.066,trim],[.72,.046,.081,accent],[1.03,.08,.12,accent]]){
-      metal.box(col,b.x,H+dy,b.z,l,h,w,0,yaw);
+    for(const [dy,h,w,col,length] of [[-.12,.27,.15,trim,l+.04],[.4,.78,.066,trim,l],
+        [.72,.046,.092,accent,l+.032],[1.03,.08,.12,accent,l]]){
+      metal.box(col,b.x,H+dy,b.z,length,h,w,0,yaw);
     }
     for(let j=0;j<n;j++){
       const u=l*((j+.5)/n-.5);
@@ -179,8 +197,9 @@ function structure({map,body,metal,glow,sign},style){
     const yaw=Math.atan2(-dx,-dz);
     for(const [i,step] of r.steps.entries()){
       const {x,z,h}=step;
-      body.box(trim,x,h/2,z,step.w,h,step.d);
-      metal.box(0x97a3a5,x,h-.027,z,step.w+.006,.058,step.d+.006);
+      const tread=.058;
+      body.box(trim,x,(h-tread)/2,z,step.w,h-tread,step.d);
+      metal.box(0x97a3a5,x,h-tread/2,z,step.w,tread,step.d);
       const edge=run*.5-.036;
       metal.box(i%5?0x424d52:accent,x-edge*dx,h+.006,z-edge*dz,w,.012,.06,0,yaw);
       if(i%3===0)for(const s of [-1,1]){
@@ -191,9 +210,9 @@ function structure({map,body,metal,glow,sign},style){
     for(const side of [-1,1]){
       const [x,z]=r.at(.5,side*w/2);
       const length=Math.hypot(l,H),slope=Math.atan2(H,l);
-      for(const [dy,h,tint] of [[.46,.94,trim],[.99,.083,accent]]){
-        if(dx)metal.box(tint,x,H/2+dy,z,length,h,.13,0,0,dx*slope);
-        else metal.box(tint,x,H/2+dy,z,.13,h,length,-dz*slope);
+      for(const [dy,h,thickness,tint] of [[.46,.94,.13,trim],[.99,.083,.17,accent]]){
+        if(dx)metal.box(tint,x,H/2+dy,z,length,h,thickness,0,0,dx*slope);
+        else metal.box(tint,x,H/2+dy,z,thickness,h,length,-dz*slope);
       }
       for(let i=0;i<=6;i++){
         const [u,v]=r.at(i/6,side*w/2);
@@ -202,7 +221,7 @@ function structure({map,body,metal,glow,sign},style){
     }
     // Flush sign below the top landing, clear of the player's head.
     const [x,z]=r.at(1);
-    sign(r.tag+'   '+r.name,x+dx*.025,H-.59,z+dz*.025,w-.2,.72,yaw+Math.PI);
+    sign(r.tag+'   '+r.name,x+dx*.036,H-.59,z+dz*.036,w-.2,.72,yaw+Math.PI);
     body.box(trim,x,H-.59,z,w,.76,.036,0,yaw);
   }
 }
@@ -210,21 +229,22 @@ function structure({map,body,metal,glow,sign},style){
 export function buildDistrict(scene,renderer,map){
   const style=styles[map.id],{x2:w,z2:d}=map.BOUNDS;
   const dome=sky(scene,style);
-  scene.fog=new T.FogExp2(style.fog,map.id==='power'?.014:.0105);
+  const isPolar=map.id==='polar';
+  scene.fog=new T.FogExp2(style.fog,isPolar?.0114:map.id==='power'?.014:.0105);
   const sun=new T.DirectionalLight(style.light,style.intensity);
   sun.target.position.set(w/2,2,d/2);
-  sun.position.set(...style.sun).normalize().multiplyScalar(92).add(sun.target.position);
+  sun.position.set(...style.sun).normalize().multiplyScalar(isPolar?128:92).add(sun.target.position);
   const span=Math.hypot(w,d)*.51;
-  Object.assign(sun.shadow.camera,{left:-span,right:span,top:span,bottom:-span,near:1,far:193});
+  Object.assign(sun.shadow.camera,{left:-span,right:span,top:span,bottom:-span,near:1,far:isPolar?248:193});
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.autoUpdate=false;sun.shadow.normalBias=.052;sun.shadow.bias=-.00009;
-  scene.add(sun,sun.target,new T.HemisphereLight(0xe3f2ff,0xafa18b,style.ambient));
+  scene.add(sun,sun.target,new T.HemisphereLight(isPolar?0xb7d9ff:0xe3f2ff,isPolar?0x9bb6c6:0xafa18b,style.ambient));
   const ground=pavement(scene,map,style,false);
-  pavement(scene,map,style,true,ground);
+  if(!isPolar)pavement(scene,map,style,true,ground);
   const {sign,build}=signs(scene);
   const ctx={map,scene,sign,body:new Model(),metal:new Model(),glow:new Model()};
   structure(ctx,style);
-  style.decorate(ctx);
+  const weather=style.decorate(ctx);
   build();
   for(const key of ['body','metal','glow']){
     const mat=key==='glow'?new T.MeshBasicMaterial({vertexColors:true,toneMapped:false}):
@@ -245,7 +265,7 @@ export function buildDistrict(scene,renderer,map){
     mesh.castShadow=mesh.receiveShadow=key!=='glow';
     scene.add(mesh);
   }
-  const fixtures=siteFixtures(scene,[]);
+  const fixtures=isPolar?null:siteFixtures(scene,[]);
   let reflection,lastSize=-1;
   function rebind(next){
     renderer=next;reflection?.dispose();reflection=worldLight(renderer,scene);
@@ -253,7 +273,7 @@ export function buildDistrict(scene,renderer,map){
     sun.shadow.map?.dispose();sun.shadow.map=null;lastSize=-1;
   }
   rebind(renderer);
-  return {rebind,update(game,camera,profile){
+  return {rebind,update(game,camera,profile,time=game.time,reduced=false){
     const size=profile.shadows?profile.shadowSize:0;
     if(lastSize!==size){
       lastSize=size;sun.shadow.map?.dispose();sun.shadow.map=null;
@@ -262,6 +282,7 @@ export function buildDistrict(scene,renderer,map){
       sun.shadow.needsUpdate=!!size;
     }
     if(sun.shadow.needsUpdate)renderer.shadowMap.needsUpdate=true;
-    dome.position.copy(camera.position);fixtures(game);
+    dome.position.copy(camera.position);fixtures?.(game);
+    if(isPolar)weather(time,reduced,profile);
   }};
 }

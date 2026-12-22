@@ -138,7 +138,7 @@ const curtain=drape();
 function lounge({l,d,h,body,trim,fabric,foliage,b,seed}){
   const hut=b.kind==='cabana',accent=hut?foam:Math.sin(seed)>.25?coral:sea;
   const length=l-(hut?.48:.06),depth=d-(hut?.48:.04),height=h*.49;
-  body.box(mahogany,0,height*.37,0,length,.74*height,depth);
+  body.box(mahogany,0,height*.37,0,length,.74*height,depth-.03);
   trim.box(teak,0,height*.53,depth*.5,length,.048,.035);
   const count=Math.max(1,Math.round(length/.85)),span=(length-.2)/count;
   for(let i=0;i<count;i++){
@@ -153,8 +153,8 @@ function lounge({l,d,h,body,trim,fabric,foliage,b,seed}){
   if(!hut)return;
   body.box(ivory,0,2.97,0,l,.11,d);
   for(const s of pair){
-    body.box(teak,0,2.83,s*(d*.5-.085),l,.19,.17);
-    body.box(teak,s*(l*.5-.085),2.83,0,.17,.19,d-.34);
+    body.box(teak,0,2.825,s*(d*.5-.085),l,.18,.17);
+    body.box(teak,s*(l*.5-.085),2.825,0,.17,.18,d-.34);
     for(const t of pair){
       const x=s*(l*.5-.11),z=t*(d*.5-.115);
       body.box(mahogany,x,1.37,z,.123,2.74,.123);
@@ -184,7 +184,7 @@ function seats({body,trim,fabric,l,d,b}){
   const n=Math.max(1,Math.round(l/.61)),w=l/n;
   if(rise>0){
     body.box(slate,0,rise/2,0,l,rise,d);
-    trim.box(teak,0,rise,0,l,.054,d+.025);
+    trim.box(teak,0,rise,0,l+.025,.054,d+.025);
     trim.box(brass,0,rise-.075,d*.5,l-.12,.04,.02);
   }
   body.box(slate,0,rise+.32*h,0,l-.05,.14,d*.58);
@@ -208,18 +208,20 @@ function bottle(model,x,y,z,k){
 
 function drinks({b,body,trim,light,l,d,h}){
   if(b.kind==='shelf'){
-    body.box(mahogany,0,h*.5,-d*.28,l,h,d*.44);
+    // The back panel fits between the uprights. Each shelf starts at its front face.
+    const inside=l-.21,back=d*.44;
+    body.box(mahogany,0,h*.5,(back-d)*.5,inside,h,back);
     for(const s of pair)body.box(teak,s*(l-.105)*.5,h*.5,0,.105,h,d);
     const rows=Math.max(2,Math.floor((h-.56)/.51)),step=(h-.55)/rows;
     for(let i=0;i<=rows;i++){
       const y=h-.05-i*step;
-      body.box(teak,0,y,0,l-.21,.087,d);
+      body.box(teak,0,y,back*.5,inside,.087,d-back);
       light.box(warm,0,y-.048,d*.39,l-.24,.025,.053);
       if(!i)continue;
       const count=Math.floor((l-.23)/.23);
       for(let k=0;k<count;k++)if((k+i)%4)bottle(trim,(k-(count-1)*.5)*.23,y+.044,d*.28,k+3*i);
     }
-    body.box(navy,0,.26,0,l-.215,.52,d-.02);
+    body.box(navy,0,.26,back*.5,l-.215,.52,d-back-.02);
     return;
   }
   const serve=b.kind==='kitchen',depth=serve?d:d-.65,z=(depth-d)/2;
