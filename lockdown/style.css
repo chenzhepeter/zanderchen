@@ -427,13 +427,13 @@ progress{width:100%;height:5px;display:block;margin-top:7px;border:0;accent-colo
 }
 
 /* Mode choice stays above the map picker and is independent of rotations. */
-#mode-picker{display:flex;gap:5px;margin-bottom:11px}
+#mode-picker{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:11px}
 #mode-picker button{display:flex;align-items:center;justify-content:center;gap:9px;font-weight:750;padding:9px 18px;font-size:16px;background:#0d1d26e8}
 #mode-picker button:hover{background:#263e49}
 #mode-picker button[aria-pressed=true]{background:#efc88c;color:#17222b}
 #mode-picker small{font:700 13px ui-monospace,monospace;opacity:.85}
-#game:not(.conquest) .team-flag,.conquest #side-picker svg:not(.team-flag){display:none}
-.conquest #entry .intro{display:block}
+#game:not(.conquest,.control) .team-flag,:is(.conquest,.control) #side-picker svg:not(.team-flag){display:none}
+:is(.conquest,.control) #entry .intro{display:block}
 #mode-picker svg{width:20px;height:20px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linejoin:round;stroke-linecap:round}
 #entry h1{font-size:clamp(48px,min(8vw,11vh),110px);margin:10px 0 18px}
 #entry .intro{max-width:615px;margin-bottom:13px}
@@ -455,9 +455,9 @@ progress{width:100%;height:5px;display:block;margin-top:7px;border:0;accent-colo
 #plan-image svg,#plan-thumb svg{display:block;width:100%;height:auto}
 #plan-caption{margin:10px 16px 16px}
 .match em,#flag-states em{font-style:normal}
-.conquest .match-strip{display:flex;flex-direction:column;align-items:center}
-.conquest .match{width:100%;justify-content:space-between;text-align:center}
-.conquest .match strong{flex:auto}
+:is(.conquest,.control) .match-strip{display:flex;flex-direction:column;align-items:center}
+:is(.conquest,.control) .match{width:100%;justify-content:space-between;text-align:center}
+:is(.conquest,.control) .match strong{flex:auto}
 .match small{display:none}
 .conquest .match span{width:clamp(136px,17vw,174px);padding:3px 4px;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
 .conquest .match small{display:block;font-size:clamp(10px,1vw,12px);line-height:1.6;white-space:normal;text-wrap:balance}
@@ -472,9 +472,9 @@ progress{width:100%;height:5px;display:block;margin-top:7px;border:0;accent-colo
 #flag-states .contested{border-color:#ffda69;background:#653d1ee8}
 #flag-states em{color:var(--ink);font-size:11px}
 #blockade{color:#ffe6a7;background:#402219ed;font-size:12px;font-weight:700;padding:5px 8px}
-.conquest .objective{color:var(--flag-color);font-weight:700}
-.conquest .objective b{border-color:currentColor;border-radius:50%;margin-bottom:2px}
-.conquest .objective span{padding:2px 5px;border-radius:2px;background:#0a1725b5;color:white;font-size:10px}
+:is(.conquest,.control) .objective{color:var(--flag-color);font-weight:700}
+:is(.conquest,.control) .objective b{border-color:currentColor;border-radius:50%;margin-bottom:2px}
+:is(.conquest,.control) .objective span{padding:2px 5px;border-radius:2px;background:#0a1725b5;color:white;font-size:10px}
 .conquest #result-sites{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .conquest #result-sites div{padding:8px 5px 8px 43px}
 .conquest #result-sites b{width:26px;height:26px;left:8px;font-size:16px}
@@ -482,6 +482,45 @@ progress{width:100%;height:5px;display:block;margin-top:7px;border:0;accent-colo
 .conquest #scoreboard{max-height:95vh;overflow:auto}
 .conquest #scoreboard :is(th,td){padding-block:clamp(2px,.55vh,6px)}
 .conquest #result-scores #scoreboard{max-height:none}
+.control #entry{background:linear-gradient(90deg,#0e1a22f7 0%,#14232ce6 22%,#14232c90 48%,#14232c11 67%,transparent),linear-gradient(0deg,#101b21ef,transparent 24%,transparent 82%,#13212db8)}
+.control #entry .intro,.control #support{text-shadow:0 1px 4px #09151d}
+.control .brief{max-width:550px}
+#mall-brief{display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px;justify-content:space-between;padding:14px 17px;margin-bottom:16px;background:#14212cf0;border:1px solid var(--line);border-left:3px solid var(--gold)}
+#mall-brief h2{font-size:clamp(22px,3vw,32px);letter-spacing:.06em;margin:2px 0 0}
+#mall-brief .eyebrow{font-size:10px}
+.mall-floors{font-size:13px;line-height:2}
+.mall-floors div{display:flex;align-items:center;gap:10px}
+.mall-floors b{color:var(--gold);margin-left:auto}
+.mall-floors small{font:700 12px monospace;color:var(--muted);margin-right:14px}
+.control #side-picker{margin-bottom:8px}
+#mall-gates{display:flex;align-items:center;gap:7px;margin-bottom:14px;font-size:13px}
+#mall-gates span{margin-right:6px;color:var(--muted)}
+#mall-gates button{flex:1;min-height:33px;padding:5px 9px}
+.control #result-sites{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.control #result-sites div{padding:7px 4px 7px 40px}
+.control #result-sites b{width:24px;height:24px;left:8px;font-size:15px}
+.control #result-sites dd{font-size:12px;gap:0 8px}
+@media(max-width:760px){.control #result-sites{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.control .match-strip{width:min(354px,96vw)}
+.control .match span{width:35%;font-weight:700;font-size:13px;font-variant-numeric:tabular-nums}
+.control .match b{font-size:22px}
+.control .objective b{width:28px;height:28px;line-height:25px;font-size:15px}
+.control .score-teams caption{font-size:13px}
+#control-strip{display:flex;width:100%;align-items:center;justify-content:space-between;gap:6px;padding:7px 10px 9px;background:var(--panel);position:relative;color:var(--point-color);font-size:12px;font-variant-numeric:tabular-nums}
+#control-strip::after{content:"";position:absolute;bottom:0;left:0;width:var(--remaining);height:3px;background:currentColor}
+#control-location{color:var(--ink)}
+#control-clock{color:#ddd}
+#control-strip.closing #control-clock{color:#ffca62}
+@media(max-width:720px){
+  .control .match-strip{top:8px;left:50%;right:auto;transform:translateX(-50%)}
+  .control #minimap,.control #pause{top:102px}
+  .control #mouse-hint{display:none}
+}
+@media(max-width:500px){
+  #mode-picker button{flex:1;gap:4px;padding-inline:5px}
+  #mode-picker svg{display:none}
+  #mode-picker small{font-size:11px}
+}
 @media(max-height:790px){
   #entry{padding-block:14px;gap:8px}
   #entry h1{font-size:clamp(42px,9vh,78px);margin:7px 0 10px}

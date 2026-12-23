@@ -1,9 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pixelDensity, profiles, resolutionControl, summarize } from '../graphics.js';
+import { scopeFov, pixelDensity, profiles, resolutionControl, summarize } from '../graphics.js';
 import { PREP_TIME, createMatch, tick } from '../match.js';
 import { createOpeningMatch } from './match-fixture.mjs';
 import { displayMotion } from '../view-state.js';
+
+test('single-pass zoom keeps the original 16 degree sight picture at every aspect ratio',()=>{
+  for(const [w,h] of [[1366,768],[768,1366],[1000,1000],[3840,2160]]){
+    const radius=h*.5*Math.tan(8*Math.PI/180)/Math.tan(scopeFov(w,h)*Math.PI/360);
+    assert.ok(Math.abs(radius-.28*Math.min(w,h))<1e-6);
+  }
+});
 
 test('physical pixel and scale limits apply on large and high density displays',()=>{
   for(const p of Object.values(profiles)){

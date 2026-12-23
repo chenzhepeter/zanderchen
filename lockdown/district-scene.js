@@ -22,7 +22,7 @@ const styles={
 };
 
 // One directional lookup per pixel. Clouds are part of the sky only.
-function sky(scene,style){
+export function sky(scene,style){
   const dome=new T.Mesh(new T.SphereGeometry(style.radius??126,40,20),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,
     uniforms:{sun:{value:new T.Vector3(...style.sun).normalize()},zenith:{value:new T.Color(style.sky)},

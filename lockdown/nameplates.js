@@ -1,16 +1,10 @@
 import { alive, clearLine } from './match.js';
 
-// The scope replaces the middle of the normal view with a second camera.
-// Both share a pose, but use different focal lengths and viewport sizes.
-function project(point,camera,width,height,optic,lensSize,tag){
+function project(point,camera,width,height,tag){
   point.applyMatrix4(camera.matrixWorldInverse);
   const depth=-point.z;
   if(depth<=camera.near||depth>=camera.far)return false;
-  let scale=height*.5*camera.projectionMatrix.elements[5]/depth;
-  if(optic&&Math.hypot(point.x,point.y)*scale<lensSize*.5){
-    scale=lensSize*.5*optic.projectionMatrix.elements[5]/depth;
-    if(Math.hypot(point.x,point.y)*scale>=lensSize*.5)return false;
-  }
+  const scale=height*.5*camera.projectionMatrix.elements[5]/depth;
   const x=width*.5+point.x*scale,y=height*.5-point.y*scale;
   if(x<0||x>width||y<0||y>height)return false;
   tag.x=Math.round(Math.max(25,Math.min(width-25,x)));
@@ -39,7 +33,7 @@ export function nameplates(layer,combat){
         layer.append(element);
       }
     },
-    update(game,camera,width,height,optic,lensSize,map){
+    update(game,camera,width,height,map){
       visible.length=0;
       camera.position.toArray(from);
       for(const a of game.actors){
@@ -49,7 +43,7 @@ export function nameplates(layer,combat){
         if(alive(a)&&combat.headPosition(a.id,point)){
           point.toArray(end);
           // Test the head itself, not the label floating above an obstruction.
-          show=project(point,camera,width,height,optic,lensSize,tag)&&clearLine(game,from,end);
+          show=project(point,camera,width,height,tag)&&clearLine(game,from,end);
         }
         if(!show){
           if(!tag.element.hidden)tag.element.hidden=true;

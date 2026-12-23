@@ -1,12 +1,15 @@
 import { profileFor } from './roster.js';
 
-const points=stats=>100*stats.kills+200*(stats.captures??stats.defuses)+300*stats.wins;
+export const CONTROL_BONUS=10;
+const points=stats=>100*stats.kills+300*stats.wins+
+  (stats.controlScore!==undefined?CONTROL_BONUS*stats.controlScore:200*(stats.captures??stats.defuses));
 
 function roundStats(game,actor){
   return {
     games:1,wins:Number(game.winner===actor.team),kills:actor.killCount,
     deaths:actor.deathCount,damage:actor.damageDealt,
-    ...(game.mode==='conquest'?{captures:actor.captures,draws:Number(game.status==='draw')}:
+    ...(game.mode==='control'?{controlScore:actor.controlScore,draws:Number(game.status==='draw')}:
+      game.mode==='conquest'?{captures:actor.captures,draws:Number(game.status==='draw')}:
       {defuses:game.sites.filter(s=>s.secured&&s.securedBy===actor.id).length}),
   };
 }
@@ -15,9 +18,11 @@ export function roundPoints(game,actor){
   return points(roundStats(game,actor));
 }
 
-export function createLeaderboard(storage,conquest=false){
-  const storageKey=conquest?'lockdown-conquest-leaderboard-v1':'lockdown-leaderboard-v1';
-  const fields=['games','wins','kills','deaths','damage',...(conquest?['captures','draws']:['defuses'])];
+export function createLeaderboard(storage,mode='defuse'){
+  if(typeof mode==='boolean')mode=mode?'conquest':'defuse';
+  const conquest=mode==='conquest',drawsAllowed=mode!=='defuse';
+  const storageKey=drawsAllowed?'lockdown-'+mode+'-leaderboard-v1':'lockdown-leaderboard-v1';
+  const fields=['games','wins','kills','deaths','damage',...(drawsAllowed?[conquest?'captures':'controlScore','draws']:['defuses'])];
   // Identity follows the team slot through respawns and side changes.
   const names={player:profileFor('unit',0,true).name};
   for(const team of ['unit','hostile'])for(let slot=0;slot<(conquest?10:5);slot++)
@@ -25,7 +30,7 @@ export function createLeaderboard(storage,conquest=false){
   function valid(key,row){
     return Object.hasOwn(names,key)&&row&&row.games>0&&
       fields.every(k=>Number.isSafeInteger(row[k])&&row[k]>=0)&&
-      (conquest?row.wins+row.draws<=row.games:row.wins<=row.games&&row.defuses<=row.games*2)&&
+      (drawsAllowed?row.wins+row.draws<=row.games:row.wins<=row.games&&row.defuses<=row.games*2)&&
       Number.isSafeInteger(points(row));
   }
   if(storage===undefined){
@@ -50,8 +55,8 @@ export function createLeaderboard(storage,conquest=false){
     totals=next;
   }
   function record(game){
-    if((game.mode==='conquest')!==conquest||recorded.has(game))return false;
-    const draw=conquest&&game.status==='draw'&&game.winner===null;
+    if((game.mode??'defuse')!==mode||recorded.has(game))return false;
+    const draw=drawsAllowed&&game.status==='draw'&&game.winner===null;
     if(!draw&&(!['won','lost'].includes(game.status)||!['unit','hostile'].includes(game.winner)))return false;
     refresh();
     for(const actor of game.actors){

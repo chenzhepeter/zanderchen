@@ -7,6 +7,7 @@ import {flagFixtures} from '../flag-view.js';
 import {UPPER, ROUTES, SOLIDS} from '../tower.js';
 import {smokeDensity, smokeGrowth, throughSmoke} from '../equipment.js';
 import {nameplates} from '../nameplates.js';
+import {scopeFov} from '../graphics.js';
 
 // Exercise the real scene graph and skin transforms without a browser/GPU.
 const source=readFileSync(new URL('../../twowaters/vendor/three.min.js',import.meta.url),'utf8');
@@ -112,9 +113,11 @@ function taggedScene(){
   const tag=layer.children.find(el=>el.textContent===actor.name);
   camera.position.set(-3,1.64,4);
   Object.assign(actor,{x:-3,y:0,z:-5});
-  function draw(optic=null){
+  function draw(scoped=false){
+    camera.fov=scoped?scopeFov(640,640):69;
+    camera.updateProjectionMatrix();
     frame(.2);
-    names.update(game,camera,640,640,optic,360);
+    names.update(game,camera,640,640);
   }
   return {game,names,layer,actor,tag,draw};
 }
@@ -148,17 +151,19 @@ test('nameplates follow the visible head and disappear behind obstacles, smoke a
   assert.ok(layer.children.some(el=>el.textContent==='Cole'&&el.className==='blue'));
 });
 
-test('nameplates respect the magnified viewport and the gap outside the lens',()=>{
+test('nameplates stay aligned through the reticle edge and disappear outside the zoomed view',()=>{
   const {actor,tag,draw}=taggedScene();
-  const optic=new T.PerspectiveCamera(16,1,.065,140);
   actor.x+=.6;
   draw();
   const normal=tag.style.transform;
-  draw(optic);
+  draw(true);
   assert.equal(tag.hidden,false);
   assert.notEqual(tag.style.transform,normal);
   actor.x+=1.3;
-  draw(optic);
+  draw(true);
+  assert.equal(tag.hidden,false);
+  actor.x+=1;
+  draw(true);
   assert.equal(tag.hidden,true);
   draw();
   assert.equal(tag.hidden,false);

@@ -5,15 +5,16 @@ import { Script } from 'node:vm';
 import { sourceStamp } from '../tools/build-offline.mjs';
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const loader=new Script(html.match(/<script id="startup">([\s\S]*?)<\/script>/)[1]);
+const source=html.match(/<script id="startup">([\s\S]*?)<\/script>/)[1];
+const loader=new Script(source);
 
-function page(protocol='file:'){
+function page(protocol='file:',startup=loader){
   const scripts=[];
   const start={disabled:true,hidden:false},support={dataset:{}},retry={hidden:true,addEventListener(_,fn){this.click=fn;}};
   const state={start,support,retry,scripts,reloads:0};
   const context={
     location:{protocol,search:'',reload(){state.reloads++;}},
-    console:{error(){}},URLSearchParams,
+    console:{error(){}},URLSearchParams,THREE:{},
     setTimeout(fn){state.slow=fn;return 1;},
     clearTimeout(){state.slow=null;},
     document:{
@@ -23,9 +24,28 @@ function page(protocol='file:'){
       head:{appendChild(script){scripts.push(script);}},
     },
   };
-  loader.runInNewContext(context);
+  startup.runInNewContext(context);
   return state;
 }
+
+test('a failed module request retries the complete bundle, a runtime error does not',async()=>{
+  for(const message of ['Failed to fetch dynamically imported module','Cannot read properties of null']){
+    const script=new Script(source.replace("await import('./main.js');","throw new TypeError('"+message+"');"));
+    const p=page('http:',script);
+    const loading=p.ready();
+    p.scripts.at(-1).onload();
+    await new Promise(resolve=>setImmediate(resolve));
+    if(message.startsWith('Failed')){
+      assert.match(p.scripts.at(-1).src,/game\.local\.js\?v=/);
+      p.start.disabled=false;
+      p.scripts.at(-1).onload();
+    }else{
+      assert.match(p.scripts.at(-1).src,/three\.min\.js$/);
+    }
+    await loading;
+    assert.equal(p.retry.hidden,message.startsWith('Failed'));
+  }
+});
 
 test('double-click entry loads a classic script without importing modules and can recover from a slow load',async()=>{
   const p=page(),loading=p.ready();

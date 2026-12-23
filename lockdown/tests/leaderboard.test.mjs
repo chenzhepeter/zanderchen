@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLeaderboard, roundPoints } from '../leaderboard.js';
-import { createConquest, tick } from '../match.js';
+import { createConquest, createControl, tick } from '../match.js';
 import { createLiveMatch } from './match-fixture.mjs';
 
 function store(){
@@ -9,6 +9,33 @@ function store(){
   return {getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,value)};
 }
 const player=board=>board.rows().find(r=>r.key==='player');
+
+test('control time earns individual credit without changing the team score or other modes',()=>{
+  const storage=store(),board=createLeaderboard(storage,'control');
+  const g=createControl(1,0,{seed:1});
+  Object.assign(g.player,{controlScore:20,killCount:2});
+  g.scores.unit=50;
+  assert.equal(board.record(g),false);
+  g.time=g.map.ROUND_TIME;
+  tick(g,1/60);
+  assert.equal(g.status,'won');
+  assert.equal(roundPoints(g,g.player),700);
+  assert.equal(board.record(g),true);
+  assert.equal(board.record(g),false);
+  assert.equal(createLeaderboard(storage).record(g),false);
+  assert.equal(createLeaderboard(storage,'conquest').record(g),false);
+  const draw=createControl(2,0,{seed:2,playerSide:'hostile'});
+  draw.time=draw.map.ROUND_TIME;
+  tick(draw,1/60);
+  assert.equal(board.record(draw),true);
+  const restored=createLeaderboard(storage,'control');
+  const p=player(restored);
+  assert.deepEqual([p.games,p.wins,p.draws,p.controlScore,p.points],[2,1,1,20,700]);
+  assert.equal(restored.rows().length,11);
+  assert.equal(g.scores.unit,50);
+  assert.deepEqual(createLeaderboard(storage).rows(),[]);
+  assert.deepEqual(createLeaderboard(storage,true).rows(),[]);
+});
 
 test('conquest captures, draws and twenty players persist without touching defuse totals',()=>{
   const storage=store(),defuse=createLeaderboard(storage),flags=createLeaderboard(storage,true);

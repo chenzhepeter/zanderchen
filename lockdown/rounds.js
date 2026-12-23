@@ -8,6 +8,7 @@ export function savedSpawnChoice(saved,mapId,team){
   const key=mapId==='tower'?'spawnPreference':mapId+'SpawnPreference';
   const index=saved?.[key]?.[team];
   if(!Number.isInteger(index)||index<0||index>3)return 0;
+  if(mapId==='mall')return index<2?index:0;
   // The old polar bays were ordered north to south. Keep the same flank
   // across the change to two bases. The temporary station is never saved.
   if(mapId==='polar')return saved.spawnLayout===4?Math.floor(index/2):index<2?index:0;

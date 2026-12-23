@@ -11,7 +11,11 @@ import { buildMetro } from './metro-scene.js';
 import { districts } from './districts.js';
 import { buildDistrict } from './district-scene.js';
 import polar from './polar.js';
-import { createConquest } from './match.js';
+import { mall } from './mall.js';
+import { buildGalleria } from './mall-atrium.js';
+import { controlPanel, controlColor, controlLabel } from './control-view.js';
+import { createConquest, createControl, routeBetween } from './match.js';
+import { inControl } from './control.js';
 import { flagFixtures, flagPanel, teamLabel, flagColor, teamStanding } from './flag-view.js';
 import { setupPlan, drawRelief, drawClimbs } from './polar-plan.js';
 import { randomOpening, roundSeries, savedSpawnChoice, scenePicker } from './rounds.js';
@@ -24,7 +28,7 @@ import { skylight } from './skylight.js';
 import { combatVisuals, mistOpacity } from './presentation.js';
 import { nameplates } from './nameplates.js';
 import { play, score, startAudio, volume } from './audio.js';
-import { profiles, pixelDensity, resolutionControl, gpuTimer, performancePanel } from './graphics.js';
+import { profiles, scopeFov, pixelDensity, resolutionControl, gpuTimer, performancePanel } from './graphics.js';
 import { mouseCapture, mouseLook } from './mouse-look.js';
 import { defuseNotice, defuseProgress, defuseSeconds, displayMotion, firstPersonView, frameCounter, minimapLayer, primaryButton } from './view-state.js';
 
@@ -62,7 +66,9 @@ const locations={
   hospital:{map:districts.hospital,name:districts.hospital.name,floors:['一楼','二楼'],areas:['庭院','空桥'],view:[51.6,6.8,35.7,44,3.5,21]},
   power:{map:districts.power,name:districts.power.name,floors:['地面','上层'],areas:['机厅','行车桥'],view:[51,8.4,30.5,74,5,22]},
   polar:{map:polar,name:polar.name,floors:['雪原'],areas:['雪原'],view:[110.5,11,81,76,3.4,68]},
+  mall:{map:mall,name:mall.name,floors:['1F','2F'],areas:['中庭','回廊'],view:[66,5.45,58,59,8.1,42]},
 };
+const teamModes={polar:'conquest',mall:'control'};
 let locationId='tower',manualSelection=null,defuseLocation='tower';
 const preferences=Object.fromEntries(Object.keys(locations).map(id=>[id,{unit:0,hostile:0}]));
 try {
@@ -71,7 +77,7 @@ try {
   if(saved?.adaptive===false)settings.adaptive=false;
   if(Number.isFinite(saved?.volume))settings.volume=clamp(saved.volume,0,100);
   if(Number.isFinite(saved?.sensitivity))settings.sensitivity=clamp(saved.sensitivity,35,165);
-  if(Object.hasOwn(locations,saved?.locationId)&&saved.locationId!=='polar')locationId=saved.locationId;
+  if(Object.hasOwn(locations,saved?.locationId)&&!teamModes[saved.locationId])locationId=saved.locationId;
   for(const id of Object.keys(locations))for(const team of ['unit','hostile'])
     preferences[id][team]=savedSpawnChoice(saved,id,team);
 }catch{ /* Browser storage is optional. */ }
@@ -80,7 +86,7 @@ const requestedScene=new URLSearchParams(location.search).get('scene');
 defuseLocation=locationId;
 if(Object.hasOwn(locations,requestedScene))locationId=requestedScene;
 function saveSettings(){
-  try{localStorage.setItem(settingKey,JSON.stringify({...settings,locationId:manualSelection?.locationId??(locationId==='polar'?defuseLocation:locationId),
+  try{localStorage.setItem(settingKey,JSON.stringify({...settings,locationId:manualSelection?.locationId??(teamModes[locationId]?defuseLocation:locationId),
     ...Object.fromEntries(Object.entries(preferences).map(([id,value])=>[id==='tower'?'spawnPreference':id+'SpawnPreference',value])),
     spawnLayout:5}));}catch{ /* Browser storage is optional. */ }
 }
@@ -123,7 +129,7 @@ function boot(){
   function activate(id){
     if(!worlds.has(id)){
       const scene=new T.Scene();
-      const build=({tower:buildTower,port:buildPort,cruise:buildCruise,metro:buildMetro,castle:buildCastle})[id]??buildDistrict;
+      const build=({tower:buildTower,port:buildPort,cruise:buildCruise,metro:buildMetro,castle:buildCastle,mall:buildGalleria})[id]??buildDistrict;
       const environment=build(scene,renderer,locations[id].map);
       worlds.set(id,{scene,environment,sunlight:id==='tower'?skylight(scene):null,
         flags:id==='polar'?flagFixtures(scene,polar):null});
@@ -140,7 +146,7 @@ function boot(){
     // Crop the empty margins on the long station plan at the source.
     // Cached projections and click selection both use these canvas sizes.
     const station=id==='metro',castle=id==='castle';
-    const bounds=id==='polar'?polar.BOUNDS:districts[id]?.BOUNDS;
+    const bounds=teamModes[id]?locations[id].map.BOUNDS:districts[id]?.BOUNDS;
     const chartHeight=canvas=>Math.ceil((canvas.width-24)*bounds.z2/bounds.x2)+24;
     $('minimap').classList.toggle('station',station||castle||!!bounds);
     $('map').height=bounds?chartHeight($('map')):station?140:castle?184:265;
@@ -153,8 +159,9 @@ function boot(){
   }
   const spawnCanvases=[$('spawn-map-1'),$('spawn-map-2')];
   let series=roundSeries();
-  let polarRound=1,polarTeam='unit';
+  const teamRounds={polar:{round:1,side:'unit'},mall:{round:1,side:'unit'}};
   const flagsUI=flagPanel();
+  const controlUI=controlPanel();
   const previewPlan=setupPlan();
   function shuffle(){
     const previous=manualSelection?{mapId:locationId,...series.plan(locationId)}:null;
@@ -167,24 +174,9 @@ function boot(){
   // Draw before building a world so the default preview only loads one map.
   if(!Object.hasOwn(locations,requestedScene))shuffle();
   let world=activate(locationId);
-  camera.layers.enable(1); // purely decorative objects omitted by the secondary camera
+  camera.layers.enable(1); // decorative details
   const combat=combatVisuals(battle,camera);
   const names=nameplates($('nameplates'),combat);
-  const optic=new T.PerspectiveCamera(16,1,camera.near,camera.far);
-  const lens=new T.WebGLRenderTarget(1,1,{type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType});
-  const lensScene=new T.Scene();
-  const lensQuad=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
-    uniforms:{image:{value:lens.texture}},depthTest:false,depthWrite:false,
-    vertexShader:'varying vec2 lensUV; void main(){ lensUV=uv; gl_Position=vec4(position.xy,0.,1.); }',
-    fragmentShader:`uniform sampler2D image; varying vec2 lensUV;
-      void main(){
-        if(distance(lensUV,vec2(.5))>.5)discard;
-        gl_FragColor=texture2D(image,lensUV);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  }));
-  lensQuad.frustumCulled=false;lensScene.add(lensQuad);
   let canvas=$('view');
   const keys=new Set(),scoreboard=$('scoreboard');
   const motion=displayMotion(),qualityControl=resolutionControl();
@@ -204,13 +196,14 @@ function boot(){
   const markers=Array.from(document.querySelectorAll('.objective'),element=>({element,tag:element.querySelector('b'),label:element.querySelector('span')}));
   const p3=new T.Vector3(), ray=new T.Vector3(), facing=new T.Vector3();
   const sideButtons=$('side-picker').querySelectorAll('[data-side]');
+  const gateButtons=$('mall-gates').querySelectorAll('button');
   const modeButtons=$('mode-picker').querySelectorAll('[data-mode]');
   const spawnChoices=$('spawn-choices');
   function newRound(){
-    const conquest=locationId==='polar';
-    const {layout,round,side}=conquest?{round:polarRound,side:polarTeam}:series.plan(locationId);
+    const {layout,round,side}=teamRounds[locationId]??series.plan(locationId);
     const spawn=preferences[locationId][side];
-    const match=conquest?createConquest(round,spawn,{playerSide:side})
+    const match=locationId==='mall'?createControl(round,spawn,{playerSide:side})
+      :locationId==='polar'?createConquest(round,spawn,{playerSide:side})
       :createMatch(locations[locationId].map.VARIANTS[layout].id,round,spawn,{playerSide:side});
     renderSpawns(match);
     return match;
@@ -236,7 +229,8 @@ function boot(){
       b.append(key,name);
       return b;
     }));
-    $('spawn-note').textContent='点击金色方框或按 1–'+spawns.length+' 选点。'+(!conquest?'默认沿用上次的编号。':
+    $('spawn-note').textContent='点击金色方框或按 1–'+spawns.length+' 选点。'+(match.activePoint?'亮圈为当前控制点，默认沿用上次的入口。':
+      !conquest?'默认沿用上次的编号。':
       forward?'已占领 E 点，3 号复活点在中央站 2F。失守后回到原营地。':'占领中央站 1F 的 E 点可解锁 2F 复活点。');
   }
   let game=newRound(), mode='menu', observer=game.player, spectatorId=null;
@@ -245,7 +239,7 @@ function boot(){
   const primary=primaryButton(),view=firstPersonView(reduced),fps=frameCounter();
   const fpsLabel=$('fps');
   const mouse=mouseLook(),capture=mouseCapture();
-  let lock=false,aim=false,jump=false,pickup=false,mapBounds=null,lensSize=1;
+  let lock=false,aim=false,jump=false,pickup=false,mapBounds=null,scopedFov=0;
   let needsPaint=true,lastPaint=-Infinity;
   let renderScale=1;
   let before=performance.now(),budget=0,hitUntil=0,hitTextUntil=0,shade=0,messageUntil=0,hudAt=0,mapAt=0,frameIndex=0;
@@ -260,9 +254,7 @@ function boot(){
     needsPaint=true;
     camera.aspect=innerWidth/Math.max(1,innerHeight);camera.updateProjectionMatrix();
     sizeBuffer();
-    lensSize=Math.min(innerWidth,innerHeight)*.56;
-    const resolution=Math.max(1,Math.min(profile.lens,Math.round(lensSize*Math.min(profile.dpr,devicePixelRatio))));
-    lens.setSize(resolution,resolution);
+    scopedFov=scopeFov(innerWidth,innerHeight);
     mapBounds=$('minimap').getBoundingClientRect();
   }
   function tuneResolution(elapsed,logic,gpuMs){
@@ -277,9 +269,9 @@ function boot(){
     let next;
     try {next=createRenderer(replacement,nextProfile);}
     catch {return false;}
-    gpu.reset();lens.dispose();
+    gpu.reset();
     const resources=new Set();
-    for(const root of [lensScene,...Array.from(worlds.values(),w=>w.scene)])root.traverse(o=>{
+    for(const {scene} of worlds.values())scene.traverse(o=>{
       if(o.geometry)resources.add(o.geometry);
       if(o.isInstancedMesh)resources.add(o);
       if(o.skeleton?.boneTexture)resources.add(o.skeleton.boneTexture);
@@ -361,7 +353,7 @@ function boot(){
     manualSelection=null;
   }
   const highlight=scenePicker($('entry'),(id,direction)=>{
-    if(mode!=='menu'||locationId==='polar'||(!manualSelection&&locationId===id))return;
+    if(mode!=='menu'||teamModes[locationId]||(!manualSelection&&locationId===id))return;
     if(id==='random')shuffle();
     else{
       restoreManual();
@@ -375,35 +367,50 @@ function boot(){
     }
   });
   for(const b of modeButtons)b.addEventListener('click',()=>{
-    if(mode!=='menu'||(locationId==='polar')===(b.dataset.mode==='conquest'))return;
-    if(locationId==='polar')locationId=defuseLocation;
-    else{defuseLocation=locationId;locationId='polar';}
+    if(mode!=='menu'||b.dataset.mode===(teamModes[locationId]??'defuse'))return;
+    if(!teamModes[locationId])defuseLocation=locationId;
+    locationId=Object.keys(teamModes).find(id=>teamModes[id]===b.dataset.mode)??defuseLocation;
     prepareRound();drawEntry();
   });
   function drawEntry(){
-    const conquest=game.mode==='conquest';
-    results.setMode(conquest);
+    const selected=game.mode??'defuse',teams=selected!=='defuse',conquest=selected==='conquest',control=selected==='control';
+    results.setMode(selected);
     $('game').classList.toggle('conquest',conquest);
-    for(const b of modeButtons)b.setAttribute('aria-pressed',String((b.dataset.mode==='conquest')===conquest));
-    for(const id of ['scene-picker','scene-hint','interact-hint','entry-objectives','entry-opening'])$(id).hidden=conquest;
+    $('game').classList.toggle('control',control);
+    for(const b of modeButtons)b.setAttribute('aria-pressed',String(b.dataset.mode===selected));
+    for(const id of ['scene-picker','scene-hint','interact-hint','entry-objectives','entry-opening'])$(id).hidden=teams;
     $('polar-brief').hidden=!conquest;
+    $('mall-brief').hidden=!control;
+    $('mall-gates').hidden=!control;
     for(const b of sideButtons){
       const team=b.dataset.side;
-      const label=conquest?teamLabel[team]:sideName[team];
+      const label=teams?teamLabel[team]:sideName[team];
       b.setAttribute('aria-label',label);
       b.querySelector('b').textContent=label;
-      b.querySelector('span').textContent=conquest?(team==='unit'?'西侧出发':'东侧出发')
+      b.querySelector('span').textContent=teams?(team==='unit'?'西侧出发':'东侧出发')
         :(team==='unit'?'拆除两处装置':'守住至少一处');
       b.setAttribute('aria-pressed',String(team===game.player.team));
-      b.disabled=!conquest&&game.round>1;
+      b.disabled=!teams&&game.round>1;
+    }
+    if(teams){
+      $('entry').dataset.location=locationId;
+      $('side-label').textContent='选择队伍';
+      $('entry-progress').textContent='双方同时出发 · 阵亡后 5 秒复活';
+      $('start-label').textContent='进入'+game.map.name+' · '+teamLabel[game.player.team];
+    }
+    if(control){
+      const gates=game.spawnOptions[game.player.team];
+      gateButtons.forEach((b,i)=>{
+        b.textContent=(i+1)+'　'+gates[i].name;
+        b.setAttribute('aria-pressed',String(i===game.player.spawnChoice));
+      });
+      $('mode-intro').textContent='每 30 秒换点。同层圈内只有一队时，每秒得 1 分。双方争夺或无人时暂停计分。';
+      $('support').textContent='每局 4 分钟，随机抽取 8 个不同的控制点。总分高者获胜。';
+      return;
     }
     if(conquest){
       previewPlan(game);
-      $('entry').dataset.location='polar';
       $('mode-intro').textContent='每队 100 兵力，阵亡一人扣 1。先归零的一方落败，5 分钟后兵力多的一方获胜。';
-      $('side-label').textContent='选择队伍';
-      $('entry-progress').textContent='双方同时出发 · 阵亡后 5 秒复活';
-      $('start-label').textContent='进入南极研究所 · '+teamLabel[polarTeam];
       $('support').textContent='五旗封锁下全员阵亡，兵力归零。时间到时兵力相同则平局。';
       return;
     }
@@ -440,28 +447,29 @@ function boot(){
     $('minimap').classList.remove('expanded');
     lockAim();startAudio(settings.volume/100);
     const attack=game.player.team==='unit';
-    const conquest=game.mode==='conquest';
+    const conquest=game.mode==='conquest',control=game.mode==='control',teams=conquest||control;
     flagsUI.begin(game,markers);
+    controlUI.begin(game,markers[0]);
     ui.progress.max=conquest?1:DEFUSE_TIME;
-    $('panel-mode').textContent=conquest?'10V10 夺旗':'5V5 拆弹';
+    $('panel-mode').textContent=control?'5V5 控制点':conquest?'10V10 夺旗':'5V5 拆弹';
     for(const team of ['unit','hostile']){
-      const name=conquest?teamLabel[team]:sideName[team]+'方';
+      const name=teams?teamLabel[team]:sideName[team]+'方';
       $(team+'-scores').parentElement.caption.textContent=name;
-      $(team+'-scores').parentElement.tHead.rows[0].cells[6].textContent='状态';
+      $(team+'-scores').parentElement.tHead.rows[0].cells[6].textContent=control?'占点 / 复活':'状态';
       $(team+'-profiles').previousElementSibling.textContent=name;
-      $(team+'-label').textContent=conquest?name+' · 兵力':team==='unit'?'进攻':'守方';
+      $(team+'-label').textContent=control?name:conquest?name+' · 兵力':team==='unit'?'进攻':'守方';
     }
-    document.querySelector('.map-legend .blue').textContent=conquest?'蓝队 · 西侧':'蓝色 · 进攻';
-    document.querySelector('.map-legend .rust').textContent=conquest?'橙队 · 东侧':'橙色 · 防守';
+    document.querySelector('.map-legend .blue').textContent=teams?'蓝队 · 西侧':'蓝色 · 进攻';
+    document.querySelector('.map-legend .rust').textContent=teams?'橙队 · 东侧':'橙色 · 防守';
     ui['prep-hint'].firstElementChild.textContent=attack?'进攻待命':'防守准备';
     ui['prep-hint'].lastElementChild.textContent=attack?'累计命中雷体 '+TRAP_HITS_REQUIRED+' 枪可排雷，打绊线无效':'用 5 / 6 / 7 布防，开战后最多维持 90 秒';
-    $('round-role').textContent='第 '+game.round+' 局 · '+(conquest?teamLabel:sideName)[game.player.team];
+    $('round-role').textContent='第 '+game.round+' 局 · '+(teams?teamLabel:sideName)[game.player.team];
     $('round-role').className=attack?'blue':'rust';
     for(const [i,site] of game.sites.entries())siteStates[i].firstElementChild.textContent=site.call+' · '+floorLabel(site);
     names.reset(game);
-    const layout=locations[game.mapId].name+(conquest?'':' · 布局 '+(series.plan(game.mapId).layout+1));
+    const layout=locations[game.mapId].name+(teams?'':' · 布局 '+(series.plan(game.mapId).layout+1));
     $('panel-location').textContent=layout;
-    message(layout+(conquest?' · 占领 E 解锁中央站 2F 复活点，占齐五旗封锁对方复活':attack?' · 限时拆除 A、B 两处装置':' · 保护 A、B，至少守住一处'),4.4);
+    message(layout+(control?' · 争夺 '+controlLabel(game.activePoint):conquest?' · 占领 E 解锁中央站 2F 复活点，占齐五旗封锁对方复活':attack?' · 限时拆除 A、B 两处装置':' · 保护 A、B，至少守住一处'),4.4);
     drawHUD();drawMap();
     mapBounds=$('minimap').getBoundingClientRect();
   }
@@ -489,10 +497,10 @@ function boot(){
       $('hud').hidden=true;$('mist').style.opacity=0;ui.hurt.style.opacity=0;
       $('overlay').classList.add('result');
       $('result-time').textContent=clockLabel(game.remaining);
-      if(game.mode==='conquest'){
-        polarRound++;
-        flagsUI.finish(game);
-        for(const team of ['unit','hostile'])$(team+'-scores').parentElement.tHead.rows[0].cells[6].textContent='夺旗';
+      if(teamRounds[game.mapId]){
+        teamRounds[game.mapId].round++;
+        (game.flags?flagsUI:controlUI).finish(game);
+        for(const team of ['unit','hostile'])$(team+'-scores').parentElement.tHead.rows[0].cells[6].textContent=game.flags?'夺旗':'占点秒数';
       }else{
         locationId=series.finish(game);
         const next=series.plan(locationId);
@@ -564,11 +572,19 @@ function boot(){
     if(game.flags&&polar.station.upperAt(observer.x,observer.z))
       area='中央站 '+(observer.y>=polar.station.spawn.y-.2?'2F':'1F');
     $('map-floor').textContent=(game.flags?'':level+' ')+(area??locations[game.mapId].areas[floor]);
-    $('map-caption').textContent=game.flags?game.flags.map((f,i)=>(i%2?'　':i?'\n':'')+f.call+' '+f.name+
+    const path=game.activePoint&&observer===game.player&&!inControl(observer,game.activePoint)&&alive(observer)
+      ?routeBetween(game,observer,observer.controlPost):null;
+    // A same-floor shortcut can graze the first tread of the escalator.
+    // Recommend a staircase only when the route crosses its middle.
+    const landing=path?.find(n=>n.y>UPPER*.3&&n.y<UPPER*.7);
+    const stair=landing&&game.map.stairsAt(landing.x,landing.z);
+    $('map-caption').textContent=game.activePoint?controlLabel(game.activePoint)
+      +(stair?' · 走'+stair.name:levelOf(game.activePoint)!==floor?' · F 切层':' · 当前目标')
+      :game.flags?game.flags.map((f,i)=>(i%2?'　':i?'\n':'')+f.call+' '+f.name+
       (f.spawn?' 1F　2F '+(f.owner===game.player.team?'可复活':f.owner?'敌方复活点':'未解锁'):'')).join('')
       :site.call+' 点 · '+site.name+(site.secured?' · 已拆除':'');
     const [map,...spawnMaps]=charts();
-    map.draw(game,observer,floor);
+    map.draw(game,observer,floor,false,path);
     if(!$('respawn').hidden)spawnMaps.forEach((layer,index)=>layer.draw(game,observer,index,true));
   }
   function pickSpawn(index){
@@ -587,7 +603,8 @@ function boot(){
     $('respawn').hidden=!waiting;
     if(!waiting)return;
     const blocked=game.respawnBlocked?.(p.team);
-    $('respawn-title').textContent=blocked?'敌方全占 · 降下一旗即可解封':'选择复活点';
+    $('respawn-title').textContent=game.activePoint?'选择复活点 · '+game.spawnOptions[p.team][p.spawnChoice].name:
+      blocked?'敌方全占 · 降下一旗即可解封':'选择复活点';
     $('respawn-count').textContent=blocked?'复活封锁':secondsLeft(p.respawnAt-game.time)+' 秒';
     ui.spectate.textContent=(observer===p?'等待小队重整':(observer===p.killer?'击倒者':'队友')+'视角 · '+observer.name+' / '+observer.profile.role)
       +(spectators().length>1?' · ← / → 切换':'');
@@ -625,6 +642,7 @@ function boot(){
     }));
   }
   function scoreStatus(a){
+    if(game.activePoint&&(game.status!=='playing'||alive(a)))return String(a.controlScore)+(game.status==='playing'?' 秒':'');
     if(game.flags){
       if(game.status!=='playing')return String(a.captures);
       if(!alive(a)&&game.respawnBlocked(a.team))return '复活封锁';
@@ -643,9 +661,13 @@ function boot(){
     return site.call+' · '+(site.runner===a.id&&site.defuser===null?'推进':'接应');
   }
   function drawScores(){
+    if(game.activePoint&&game.status==='playing')$('score-title').textContent=controlLabel(game.activePoint)+' · '+secondsLeft(game.pointRemaining)+' 秒';
     for(const team of ['unit','hostile']){
-      const rows=game.actors.filter(a=>a.team===team).sort((a,b)=>b.killCount-a.killCount||a.deathCount-b.deathCount||b.damageDealt-a.damageDealt||a.id-b.id);
+      const rows=game.actors.filter(a=>a.team===team).sort((a,b)=>(game.activePoint?b.controlScore-a.controlScore:0)||b.killCount-a.killCount||a.deathCount-b.deathCount||b.damageDealt-a.damageDealt||a.id-b.id);
       const body=$(team+'-scores');
+      if(game.activePoint){
+        body.parentElement.caption.textContent=teamLabel[team]+'　'+game.scores[team]+' 分　存活 '+rows.filter(alive).length+' / '+rows.length;
+      }
       if(game.flags){
         const heading=body.parentElement.caption,{caption}=teamStanding(game,team);
         if(heading.textContent!==caption)heading.textContent=caption;
@@ -687,8 +709,9 @@ function boot(){
     ui.timer.classList.toggle('preparing',preparing);
     ui.timer.classList.toggle('urgent',!preparing&&game.remaining<=18);
     ui['prep-hint'].hidden=!preparing;
-    ui.allies.textContent=game.tickets?.unit??game.actors.filter(a=>a.team==='unit'&&alive(a)).length;
-    ui.hostiles.textContent=game.tickets?.hostile??game.actors.filter(a=>a.team==='hostile'&&alive(a)).length;
+    ui.allies.textContent=game.scores?.unit??game.tickets?.unit??game.actors.filter(a=>a.team==='unit'&&alive(a)).length;
+    ui.hostiles.textContent=game.scores?.hostile??game.tickets?.hostile??game.actors.filter(a=>a.team==='hostile'&&alive(a)).length;
+    if(game.activePoint)controlUI.update(game);
     for(const [i,site] of game.sites.entries()){
       const state=siteStates[i], threatened=p.team==='hostile'&&!site.secured&&site.hold>0;
       const status=site.secured?'已拆除':site.hold>0?(threatened?'敌方拆弹 ':'拆弹中 ')
@@ -743,11 +766,12 @@ function boot(){
   function waypoint(){
     camera.getWorldDirection(facing);
     const placed=[];
-    for(const [i,v] of (game.flags??game.sites).entries()){
+    const waypoints=game.activePoint?[game.activePoint]:game.flags??game.sites;
+    for(const [i,v] of waypoints.entries()){
       const {element,tag,label}=markers[i];
-      element.hidden=!!v.secured;
-      if(v.secured)continue;
-      p3.set(v.x,v.y+(game.flags?3.6:.9),v.z);ray.copy(p3).sub(camera.position);
+      element.hidden=!!v.secured||!!game.activePoint&&inControl(observer,v);
+      if(element.hidden)continue;
+      p3.set(v.x,v.y+(game.flags?3.6:game.activePoint?2.35:.9),v.z);ray.copy(p3).sub(camera.position);
       const f=ray.dot(facing);
       p3.project(camera);
       let x=(p3.x+1)*innerWidth*.5,y=(1-p3.y)*innerHeight*.5;
@@ -756,6 +780,7 @@ function boot(){
         y=innerHeight*.46;
       }
       x=clamp(x,72,innerWidth-72);y=clamp(y,innerHeight*.22,innerHeight*.73);
+      if(game.activePoint&&Math.abs(x-innerWidth*.5)<76&&Math.abs(y-innerHeight*.5)<65)y=innerHeight*.5-76;
       if(mapBounds&&x<mapBounds.right+58&&y<mapBounds.bottom+28)x=mapBounds.right+58;
       const step=y<innerHeight*.5?49:-49;
       while(placed.some(p=>Math.abs(x-p.x)<114&&Math.abs(y-p.y)<48))y+=step;
@@ -792,6 +817,10 @@ function boot(){
       }
       if(e.type==='hurt')shade=.68;
       if(e.type==='notice')message(e.label,1.9);
+      if(e.type==='controlChanged'){
+        message('控制点已转移 · '+controlLabel(e.point),2.7);
+        hudAt=mapAt=-Infinity;
+      }
       if(e.type==='flagCaptured'||e.type==='flagNeutralized'){
         const captured=e.type==='flagCaptured';
         const detail=e.flag.spawn?(captured?' · 解锁中央站 2F 复活点':'旗帜 · 中央站复活点关闭'):(captured?' · '+e.flag.name:'旗帜');
@@ -841,18 +870,6 @@ function boot(){
       fire:primary.consume(),interact:keys.has('KeyE'),pickup,aim,
     });
     jump=false;pickup=false;observer=chooseView();events();
-  }
-  function renderView(scoped){
-    renderer.render(world.scene,camera);
-    if(!scoped)return;
-    if(optic.far!==camera.far){optic.far=camera.far;optic.updateProjectionMatrix();}
-    optic.position.copy(camera.position);optic.quaternion.copy(camera.quaternion);
-    renderer.setRenderTarget(lens);renderer.render(world.scene,optic);renderer.setRenderTarget(null);
-    renderer.autoClear=false;
-    renderer.setViewport((innerWidth-lensSize)*.5,(innerHeight-lensSize)*.5,lensSize,lensSize);
-    renderer.render(lensScene,camera);
-    renderer.setViewport(0,0,innerWidth,innerHeight);
-    renderer.autoClear=true;
   }
   function frame(now){
     requestAnimationFrame(frame);
@@ -910,9 +927,11 @@ function boot(){
     }
     const sniper=game.player.weapon===2;
     const zoom=alive(game.player)?view.zoom:0;
-    const fov=69-zoom*(sniper?0:7);
-    if(Math.abs(camera.fov-fov)>.1){camera.fov=fov;camera.updateProjectionMatrix();}
     const scoped=mode==='playing'&&aim&&sniper&&alive(game.player);
+    // One projection for the scene, head labels and objective markers. The
+    // reticle switches on the same frame, even on a quick right-click.
+    const fov=scoped?scopedFov:menuMode&&game.map===mall?79:69-zoom*(sniper?0:7);
+    if(Math.abs(camera.fov-fov)>.1){camera.fov=fov;camera.updateProjectionMatrix();}
     options.scoped=scoped;
     const sceneTime=menuMode?now*.001:display.effectTime;
     frameIndex++;
@@ -926,7 +945,7 @@ function boot(){
     if(mode==='playing'){
       score(game,observer);
       camera.updateMatrixWorld();waypoint();
-      if(alive(game.player)&&scoreboard.hidden)names.update(display,camera,innerWidth,innerHeight,scoped?optic:null,lensSize,mapBounds);
+      if(alive(game.player)&&scoreboard.hidden)names.update(display,camera,innerWidth,innerHeight,mapBounds);
       else names.hide();
       shade=Math.max(0,shade-dt*1.8);ui.hurt.style.opacity=reduced?Math.min(shade,.29):shade;
       ui.crosshair.classList.toggle('hit',hitUntil>game.time);
@@ -937,15 +956,21 @@ function boot(){
       if(game.time-hudAt>.072){drawHUD();hudAt=game.time;}
       if(game.time-mapAt>.13){drawMap();mapAt=game.time;}
     }
-    renderView(scoped);
+    renderer.render(world.scene,camera);
     gpu.end();
     if(mode==='playing')performanceUI.record(elapsed,renderer,profile,gpuMs);
     needsPaint=false;lastPaint=now;
   }
 
+  gateButtons.forEach((b,i)=>b.addEventListener('click',()=>{
+    if(mode!=='menu'||!game.activePoint||i===game.player.spawnChoice)return;
+    preferences.mall[game.player.team]=i;
+    saveSettings();
+    prepareRound();drawEntry();
+  }));
   for(const b of sideButtons)b.addEventListener('click',()=>{
     if(mode!=='menu'||game.player.team===b.dataset.side)return;
-    if(game.flags)polarTeam=b.dataset.side;
+    if(teamRounds[game.mapId])teamRounds[game.mapId].side=b.dataset.side;
     else series.chooseSide(b.dataset.side);
     prepareRound();drawEntry();
   });
@@ -1061,7 +1086,6 @@ function boot(){
     if(e.button===2){
       e.preventDefault();
       aim=game.player.weapon===2?!aim:true;
-      $('scope').hidden=!(aim&&game.player.weapon===2);
     }
   }
   canvas.addEventListener('mousedown',pressButton);
@@ -1176,6 +1200,9 @@ function createMap(canvas,map){
       }else rect(b,r.x,r.z,Math.max(.49,r.w),Math.max(.49,r.d));
     }
     if(map===polar)drawClimbs(b,x,y,scale);
+    if(map===mall&&!level){
+      b.beginPath();b.arc(x(66),y(42),5.4*scale,0,Math.PI*2);b.fillStyle='#327582';b.fill();
+    }
     return c;
   });
   function dot(a,r,color){
@@ -1198,7 +1225,7 @@ function createMap(canvas,map){
       if(chartLevel(p)===level&&d<radius){best=i;radius=d;}
     }
     return best;
-  },draw(game,observer,level,showRoster=false){
+  },draw(game,observer,level,showRoster=false,path=null){
     ctx.drawImage(bases[level],0,0);
     ctx.fillStyle='#6a9fa9';
     for(const pane of panes)if(chartLevel(pane)===level&&!game.brokenGlass.has(pane))
@@ -1209,6 +1236,21 @@ function createMap(canvas,map){
       ctx.fillStyle='#39616c';
       if(!r.points)rect(ctx,p.x,p.z,r.x2-r.x1,r.z2-r.z1);
       ctx.fillStyle='#dcf1f4';ctx.fillText(r.tag,x(p.x),y(p.z));
+    }
+    // Plot the walkable route only up to the circle. The fountain centre
+    // itself is solid. Both floors include the staircase for orientation.
+    if(path?.length){
+      ctx.save();ctx.strokeStyle='#ffe099';ctx.lineWidth=2;ctx.setLineDash([4,3]);
+      ctx.beginPath();
+      let drawing=false;
+      for(const node of path){
+        if(chartLevel(node)!==level&&(node.y===0||node.y===UPPER)){drawing=false;continue;}
+        if(drawing)ctx.lineTo(x(node.x),y(node.z));
+        else ctx.moveTo(x(node.x),y(node.z));
+        drawing=true;
+        if(chartLevel(game.activePoint)===level&&distance(node,game.activePoint)<=game.activePoint.radius)break;
+      }
+      ctx.stroke();ctx.restore();
     }
     for(const site of game.sites){
       if(chartLevel(site)!==level)continue;
@@ -1234,6 +1276,14 @@ function createMap(canvas,map){
     for(const d of game.devices)if(d.owner.team===game.player.team&&(d.key==='decoy'||d.key==='trip')&&chartLevel(d)===level)
       dot(d,2.7,d.key==='decoy'?'#f2b882':'#df7c70');
     // Draw objectives on top of supplies even on the compact chart.
+    if(game.activePoint&&chartLevel(game.activePoint)===level){
+      const point=game.activePoint,ink=controlColor(point);
+      dot(point,point.radius*scale,ink+'44');
+      ctx.strokeStyle=ink;ctx.lineWidth=1.7;ctx.stroke();
+      dot(point,8,ink);
+      ctx.fillStyle='#0b171d';
+      ctx.fillText(point.call,x(point.x),y(point.z));
+    }
     if(game.flags)for(const f of game.flags){
       dot(f,11,f.contested?'#ffee75':'#0b171d');
       dot(f,9,flagColor(f));ctx.fillStyle='#0b171d';

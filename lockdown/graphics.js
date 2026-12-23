@@ -1,13 +1,19 @@
-// Physical pixel budgets also bound fill cost on high-DPI screens. The lens
-// has a separate budget so changing the main resolution cannot reallocate it.
+// The 56vmin reticle spans 16 degrees. Match its original focal length
+// with a single full-canvas projection, including on a portrait display.
+export function scopeFov(width,height){
+  const diameter=.56*Math.max(1,Math.min(width,height));
+  return 360/Math.PI*Math.atan(Math.tan(8*Math.PI/180)*Math.max(1,height)/diameter);
+}
+
+// Physical pixel budgets also bound fill cost on high-DPI screens.
 export const profiles={
-  low:{key:'low',name:'流畅',aa:false,dpr:.94,pixels:1550000,min:.70,target:90,lens:352,
+  low:{key:'low',name:'流畅',aa:false,dpr:.94,pixels:1550000,min:.70,target:90,
     shadows:false,shadowSize:0,dynamicShadows:false,shafts:false,dust:false,details:false},
-  balanced:{key:'balanced',name:'均衡',aa:true,dpr:1.2,pixels:2350000,min:.75,target:60,lens:448,
+  balanced:{key:'balanced',name:'均衡',aa:true,dpr:1.2,pixels:2350000,min:.75,target:60,
     shadows:true,shadowSize:1024,dynamicShadows:false,shafts:true,dust:false,details:true},
-  high:{key:'high',name:'精细',aa:true,dpr:1.55,pixels:3500000,min:.8,target:60,lens:544,
+  high:{key:'high',name:'精细',aa:true,dpr:1.55,pixels:3500000,min:.8,target:60,
     shadows:true,shadowSize:1536,dynamicShadows:true,shafts:true,dust:true,details:true},
-  ultra:{key:'ultra',name:'极致',aa:true,dpr:2,pixels:5800000,min:.85,target:60,lens:720,
+  ultra:{key:'ultra',name:'极致',aa:true,dpr:2,pixels:5800000,min:.85,target:60,
     shadows:true,shadowSize:2048,dynamicShadows:true,shafts:true,dust:true,details:true},
 };
 

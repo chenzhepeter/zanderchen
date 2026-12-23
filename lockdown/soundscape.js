@@ -10,6 +10,13 @@ import { clamp, rayWorld } from './match.js';
 // Crossfade across the two office door lines instead of changing rooms at a
 // single coordinate. The city is most audible beside the outside facade.
 export function listenerZone(p,time,mapId=p.mapId){
+  if(mapId==='mall'){
+    const x=66-p.x,z=42-p.z,d=Math.hypot(x,z);
+    const atrium=clamp((33-d)/16,0,1),splash=clamp((22-d)/16,0,1);
+    return {hall:.28+.62*atrium,room:.33-.2*atrium,air:.016,airCutoff:550,
+      city:.002+.046*splash,tone:820+2890*splash,
+      pan:.84*(x*Math.cos(p.yaw)+z*Math.sin(p.yaw))/Math.max(1,d)};
+  }
   if(mapId==='polar'){
     const covered=polar.isSheltered(p.x,p.z,p.y);
     const gust=.5+.29*Math.sin(time*.39+p.x*.02)+.21*Math.cos(time*.79);

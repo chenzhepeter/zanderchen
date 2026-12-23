@@ -8,6 +8,15 @@ import { districts } from '../districts.js';
 
 const listener={x:0,y:0,z:0,yaw:0,id:0,hp:100,team:'unit'};
 
+test('mall fountain fades towards both gates, with stone, escalator and cinema footsteps',()=>{
+  const zone=x=>listenerZone({...listener,x,z:42},0,'mall');
+  assert.ok(zone(59).city>zone(7).city);
+  assert.ok(zone(59).pan>0&&zone(73).pan<0);
+  assert.equal(stepSurface({x:45.5,z:41,y:UPPER/2},'mall'),'stairs');
+  assert.equal(stepSurface({x:66,z:71,y:UPPER},'mall'),'carpet');
+  assert.equal(stepSurface({x:66,z:71,y:0},'mall'),'stone');
+});
+
 test('the office transition is continuous and city noise follows the facade',()=>{
   const center=listenerZone(listener,2),door=listenerZone({...listener,x:13},2);
   const office=listenerZone({...listener,x:19},2),edge={...listener,x:31};

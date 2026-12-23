@@ -1,4 +1,4 @@
-import { createLeaderboard, roundPoints } from './leaderboard.js';
+import { createLeaderboard, roundPoints, CONTROL_BONUS } from './leaderboard.js';
 
 const $=id=>document.getElementById(id);
 const number=new Intl.NumberFormat('zh-CN');
@@ -9,8 +9,8 @@ const winRate=row=>percent.format(row.wins/row.games);
 // The title dialog and the match result share one board. Only the end-of-round
 // event records a match. Opening the dialog or switching views is read-only.
 export function scoreView(){
-  const defuse=createLeaderboard(),flags=createLeaderboard(undefined,true);
-  let board=defuse;
+  const boards={defuse:createLeaderboard(),conquest:createLeaderboard(undefined,'conquest'),control:createLeaderboard(undefined,'control')};
+  let board=boards.defuse;
   const dialog=$('career-dialog'),view=$('score-view'),body=$('career-rows');
 
   function select(career){
@@ -22,10 +22,12 @@ export function scoreView(){
   }
 
   function draw(game){
-    const conquest=board===flags;
-    $('career-mode').textContent=conquest?'夺旗模式':'拆弹模式';
-    $('career-objective').textContent=$('objective-points').textContent=conquest?'夺旗':'拆弹';
-    $('record-label').textContent=conquest?'胜 / 平 / 负':'胜 / 负';
+    const conquest=board===boards.conquest,control=board===boards.control,drawsAllowed=conquest||control;
+    $('career-mode').textContent=control?'控制点模式':conquest?'夺旗模式':'拆弹模式';
+    $('career-objective').textContent=control?'占点秒数':conquest?'夺旗':'拆弹';
+    $('objective-points').textContent=control?'有效占点每秒':$('career-objective').textContent;
+    $('objective-bonus').textContent=control?'+'+CONTROL_BONUS:'+200';
+    $('record-label').textContent=drawsAllowed?'胜 / 平 / 负':'胜 / 负';
     const rows=board.rows(),rank=rows.findIndex(row=>row.key==='player'),player=rows[rank];
     $('career-summary').hidden=!player;
     $('career-empty').hidden=!!player;
@@ -40,7 +42,7 @@ export function scoreView(){
       $('round-gain').textContent=game?'本局 +'+number.format(roundPoints(game,game.player)):'';
       $('career-kills').textContent=number.format(player.kills);
       $('career-kd').textContent=ratio(player);
-      $('career-record').textContent=conquest?[player.wins,player.draws,player.games-player.wins-player.draws].join(' / ')
+      $('career-record').textContent=drawsAllowed?[player.wins,player.draws,player.games-player.wins-player.draws].join(' / ')
         :player.wins+' / '+(player.games-player.wins);
       $('career-rate').textContent=winRate(player);
     }
@@ -51,7 +53,7 @@ export function scoreView(){
       tr.insertCell().textContent=i+1;
       const name=document.createElement('th');
       name.scope='row';name.textContent=r.name;tr.append(name);
-      for(const value of [r.points,r.kills,r.deaths,ratio(r),r.damage,r.captures??r.defuses,r.games,r.wins,winRate(r)]){
+      for(const value of [r.points,r.kills,r.deaths,ratio(r),r.damage,r.controlScore??r.captures??r.defuses,r.games,r.wins,winRate(r)]){
         tr.insertCell().textContent=typeof value==='number'?number.format(value):value;
       }
     }
@@ -67,7 +69,7 @@ export function scoreView(){
     dialog.scrollTop=0;
   });
   return {
-    setMode(conquest){board=conquest?flags:defuse;},
+    setMode(mode){board=boards[mode];},
     finish(game){
       board.record(game);
       $('result-scores').append(view);

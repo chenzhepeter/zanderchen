@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="单人战术射击。选择九张地图上的 5v5 双点拆弹，或前往南极研究所参加 10v10 五点夺旗。">
-  <title>突击计划 · 拆弹与夺旗</title>
+  <meta name="description" content="单人战术射击。九张地图 5v5 双点拆弹、南极研究所 10v10 夺旗、日晷广场 5v5 控制点。">
+  <title>突击计划 · 拆弹、夺旗与控制点</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=8.2.2">
+  <link rel="stylesheet" href="style.css?v=9.1">
   <script id="startup">
     (()=>{
-      const revision='8.2.2';
+      const revision='9.1';
       // A file: page cannot reliably fetch an ES module graph. The ordinary
       // script includes its JPEGs so canvas and WebGL can also use them locally.
       const bundled=location.protocol==='file:'||new URLSearchParams(location.search).get('offline')==='1';
@@ -41,7 +41,16 @@
             await loadScript('../twowaters/vendor/three.min.js');
             if(!globalThis.THREE)throw new Error('Three.js unavailable');
             failure='游戏模块加载失败，请检查网络或游戏文件后重试。';
-            await import('./main.js');
+            try{
+              await import('./main.js');
+            }catch(error){
+              // A busy local server can drop one of the parallel imports.
+              // Only retry a fetch failure, never rerun a partially booted game.
+              if(!(error instanceof TypeError)||!/fetch.*module|load.*module|importing a module script failed/i.test(error.message))throw error;
+              status.textContent='部分场景文件未能加载，正在使用完整游戏包…';
+              failure='场景与游戏包均未能加载，请检查网络后重试。';
+              await loadScript('./assets/game.local.js?v='+revision);
+            }
           }
           // A classic script's load event also fires on runtime errors.
           if(start.disabled){
@@ -68,7 +77,8 @@
         'metro','metro-flow','metro-scene','metro-hall','metro-track','metro-platform','metro-atmosphere',
         'district','districts','district-scene','park','park-scene','observatory','observatory-scene',
         'hospital','hospital-scene','hospital-garden','power','power-scene',
-        'polar','polar-terrain','polar-scene','conquest','flag-view','polar-plan'
+        'polar','polar-terrain','polar-scene','polar-station','polar-station-scene','polar-perches','polar-perches-scene','conquest','flag-view','polar-plan',
+        'mall','mall-atrium','mall-scene','control','control-view'
       ];
       const imports={};
       for(const name of modules)imports['./'+name+'.js']='./'+name+'.js?v='+revision;
@@ -95,7 +105,7 @@
           累计排行榜
         </button>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V8.2.2</b> 更新记录
+          <b>V9.1</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -111,8 +121,19 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 22V3c6-4 9 4 16 0v11c-7 4-10-4-16 0"/></svg>
             夺旗模式 <small>10v10</small>
           </button>
+          <button type="button" data-mode="control" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 22 12 12 22 2 12Z"/><circle cx="12" cy="12" r="4"/></svg>
+            控制点 <small>5v5</small>
+          </button>
         </div>
         <p class="intro" id="mode-intro"></p>
+        <div id="mall-brief" hidden>
+          <div><p class="eyebrow">01　MERIDIAN GALLERIA</p><h2>日晷广场</h2></div>
+          <div class="mall-floors">
+            <div><small>1F</small>中庭 · 超市 · 商街 · 展厅<b>10 选 4</b></div>
+            <div><small>2F</small>花桥 · 影院 · 观景廊<b>10 选 4</b></div>
+          </div>
+        </div>
         <div id="polar-brief" hidden>
           <div><p class="eyebrow">01　ANTARCTICA</p><h2>南极研究所</h2>
             <p>占领中央站一楼 E 旗，可在二楼复活。</p>
@@ -178,6 +199,11 @@
             <b>防守</b><span>守住至少一处</span>
           </button>
         </div>
+        <div id="mall-gates" role="group" aria-label="选择出发点" hidden>
+          <span>出发点</span>
+          <button type="button" aria-pressed="true"></button>
+          <button type="button" aria-pressed="false"></button>
+        </div>
         <p class="entry-label" id="entry-opening"><b>开局随机分组 · 2 + 3</b><span id="entry-starts" aria-live="polite"></span></p>
         <button id="start" class="primary" disabled><span id="start-label" aria-live="polite">进入随机游戏</span> <span aria-hidden="true">↗</span></button>
         <button type="button" id="retry" class="primary" hidden>重新加载</button>
@@ -200,13 +226,32 @@
 
     <dialog id="versions" aria-labelledby="versions-title">
       <header>
-        <div><p class="eyebrow">突击计划 <b>／</b> 10 张地图</p><h2 id="versions-title">更新记录</h2></div>
+        <div><p class="eyebrow">突击计划 <b>／</b> 11 张地图</p><h2 id="versions-title">更新记录</h2></div>
         <form method="dialog"><button aria-label="关闭更新记录" autofocus>×</button></form>
       </header>
       <div class="version-log">
         <p class="release-date"><time datetime="2026-12-23">2026.12.23</time></p>
         <section>
-          <h3><b>V8.2.2</b> 左键射击修复 <small>当前版本</small></h3>
+          <h3><b>V9.1</b> 日晷广场 · 随机换点 <small>当前版本</small></h3>
+          <ul>
+            <li>两层共 20 个预设控制点。每局每层随机抽 4 个，每 30 秒换点，局内不重复。结算按出现顺序列出双方得分。</li>
+            <li>双方各有南北两个出发点，复活时可按 1 或 2 换门。中庭扶梯收窄、缩短，新增两座影院梯、商街侧路和南展厅侧门。</li>
+            <li>控制点和夺旗模式的队员会在圈内巡查、转向声源、边移动边还击，受压时会寻找掩体。</li>
+            <li>狙击镜与主画面共用一次渲染。镜内倍率不变，镜外视野同步拉近。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V9.0</b> 日晷广场 · 控制点</h3>
+          <ul>
+            <li>新增 5v5 控制点模式。蓝队从西门出发，橙队从东门出发，阵亡后 5 秒复活。</li>
+            <li>每局 4 分钟。每 30 秒激活一个控制点，四点各出现两次。圈内同层只有一队时每秒得 1 分，多人不叠加。争夺和空点均停分。</li>
+            <li>喷泉中庭、北翼超市、花园连桥和影院前厅分布在两层。双扶梯和四处侧梯连接上下层。按 F 切换地图楼层。</li>
+            <li>局内显示比分和换点倒计时，结算列出各点得分。控制点战绩单独累计。</li>
+            <li>网页请求场景模块失败时会自动尝试加载同版本的完整游戏包。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V8.2.2</b> 左键射击修复</h3>
           <ul>
             <li>实战中按左键即可射击，重新锁定鼠标不会再吞掉第一枪或整次长按。只想锁定鼠标时可按 L。</li>
             <li>修复移动鼠标时偶尔中断连射、必须松开再按的问题。</li>
@@ -576,6 +621,9 @@
           <span><b></b> <em></em></span>
         </div>
         <div id="flag-states" aria-label="五处旗点状态" hidden></div>
+        <div id="control-strip" hidden>
+          <b id="control-location"></b><span id="control-state"></span><strong id="control-clock"></strong>
+        </div>
         <div id="blockade" role="status" hidden></div>
         <div id="prep-hint" role="status" hidden><b>防守准备</b><span></span></div>
       </div>
@@ -633,7 +681,7 @@
             <button type="button" id="show-round" aria-controls="round-board" aria-pressed="true">本局战绩</button>
             <button type="button" id="show-career" aria-controls="career-board" aria-pressed="false">累计排行榜</button>
           </div>
-          <span class="score-rules">击杀 <b>+100</b>　<span id="objective-points">拆弹</span> <b>+200</b>　获胜 <b>+300</b></span>
+          <span class="score-rules">击杀 <b>+100</b>　<span id="objective-points">拆弹</span> <b id="objective-bonus">+200</b>　获胜 <b>+300</b></span>
         </div>
         <div id="round-board"></div>
         <div id="career-board" hidden>
