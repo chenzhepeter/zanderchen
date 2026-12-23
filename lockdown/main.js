@@ -25,6 +25,7 @@ import { combatVisuals, mistOpacity } from './presentation.js';
 import { nameplates } from './nameplates.js';
 import { play, score, startAudio, volume } from './audio.js';
 import { profiles, pixelDensity, resolutionControl, gpuTimer, performancePanel } from './graphics.js';
+import { mouseCapture, mouseLook } from './mouse-look.js';
 import { defuseNotice, defuseProgress, defuseSeconds, displayMotion, firstPersonView, frameCounter, minimapLayer, primaryButton } from './view-state.js';
 
 const T=globalThis.THREE;
@@ -243,8 +244,9 @@ function boot(){
   const floorLabel=a=>game.mapId==='tower'?(levelOf(a)+1)+'F':locations[game.mapId].floors[levelOf(a)];
   const primary=primaryButton(),view=firstPersonView(reduced),fps=frameCounter();
   const fpsLabel=$('fps');
-  let lock=false,lockPending=false,lockUnavailable=!canvas.requestPointerLock,aim=false,jump=false,pickup=false,mapBounds=null,lensSize=1;
-  let freeMouse=null,needsPaint=true,lastPaint=-Infinity;
+  const mouse=mouseLook(),capture=mouseCapture();
+  let lock=false,aim=false,jump=false,pickup=false,mapBounds=null,lensSize=1;
+  let needsPaint=true,lastPaint=-Infinity;
   let renderScale=1;
   let before=performance.now(),budget=0,hitUntil=0,hitTextUntil=0,shade=0,messageUntil=0,hudAt=0,mapAt=0,frameIndex=0;
 
@@ -254,6 +256,7 @@ function boot(){
         ||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(innerWidth,innerHeight,ratio);
   }
   function resize(){
+    mouse.resize(innerWidth,innerHeight);
     needsPaint=true;
     camera.aspect=innerWidth/Math.max(1,innerHeight);camera.updateProjectionMatrix();
     sizeBuffer();
@@ -313,26 +316,21 @@ function boot(){
     $('performance').hidden=!enabled;
     performanceUI.reset();
   }
-  async function lockAim(){
-    if(lockPending||document.pointerLockElement===canvas||!canvas.requestPointerLock)return;
-    lockPending=true;
-    try {
-      try {await canvas.requestPointerLock({unadjustedMovement:true});}
-      catch(error){
-        if(error.name!=='NotSupportedError'&&error.name!=='TypeError')throw error;
-        if(mode==='playing'&&alive(game.player))await canvas.requestPointerLock();
-      }
-    }catch{lockUnavailable=true;}
-    finally {lockPending=false;}
+  function lockAim(retry=false){
+    if(document.pointerLockElement!==canvas)capture.request(canvas,retry);
+  }
+  function canRelock(){
+    return !lock&&!!canvas.requestPointerLock&&!capture.manual;
   }
   function releaseAim(){
     lock=false;
+    capture.reset();
     if(document.pointerLockElement===canvas)document.exitPointerLock();
   }
   function clear(keepDefuse=false){
     // Keyup still runs in the pause menu. Preserve only a continuous hold.
     const held=keepDefuse&&game.defuseIntent&&keys.has('KeyE');
-    keys.clear();freeMouse=null;primary.reset();aim=false;jump=false;pickup=false;
+    keys.clear();mouse.reset();primary.reset();aim=false;jump=false;pickup=false;
     if(held)keys.add('KeyE');
     names.hide();
   }
@@ -440,7 +438,7 @@ function boot(){
     resetClock();
     $('entry').hidden=true;$('overlay').hidden=true;$('hud').hidden=false;
     $('minimap').classList.remove('expanded');
-    startAudio(settings.volume/100);lockAim();
+    lockAim();startAudio(settings.volume/100);
     const attack=game.player.team==='unit';
     const conquest=game.mode==='conquest';
     flagsUI.begin(game,markers);
@@ -485,7 +483,7 @@ function boot(){
       scoreboard.hidden=true;
       drawProfiles();
       $('panel-title').textContent='行动暂停';
-      $('panel-detail').textContent='未锁定时，在画面内移动鼠标也可转向。点击画面可重新锁定鼠标。';
+      $('panel-detail').textContent='左键射击。未锁定时，鼠标贴边可持续转向，往回移一点即可停止。'+(canvas.requestPointerLock?'按 L 可单独锁定鼠标。':'');
       $('panel-main').textContent='继续行动';
     }else{
       $('hud').hidden=true;$('mist').style.opacity=0;ui.hurt.style.opacity=0;
@@ -515,8 +513,9 @@ function boot(){
     $('panel-main').focus({preventScroll:ended});
   }
   function resume(){
-    mode='playing';clear(true);resetClock();$('overlay').hidden=true;startAudio(settings.volume/100);
+    mode='playing';clear(true);resetClock();$('overlay').hidden=true;
     if(alive(game.player))lockAim();
+    startAudio(settings.volume/100);
     drawHUD();drawMap();
   }
   function chooseView(){
@@ -719,7 +718,7 @@ function boot(){
       :atKit?(p.hp<100?'医疗包 · 恢复 '+Math.min(40,100-p.hp)+' 点生命':'医疗包 · 生命已满')
       :atAmmo?'弹药包 · '+(gain?supplyLabel(gain):'备弹和道具已满'):'加固门洞';
     ui['mouse-hint'].hidden=!isAlive||lock;
-    const hint=lockUnavailable?'窗口模式 · 在画面内移动鼠标转向':'点击画面锁定鼠标';
+    const hint=canvas.requestPointerLock?'左键射击 · L 锁定鼠标 · 贴边转向':'左键射击 · 贴边持续转向';
     if(ui['mouse-hint'].textContent!==hint)ui['mouse-hint'].textContent=hint;
     const progressSite=game.flags?null:defuseProgress(game,atBomb);
     if(game.flags)flagsUI.update(game,ui);
@@ -815,7 +814,7 @@ function boot(){
       if(e.type==='respawn'&&e.actor===game.player){
         clear();view.reset();spectatorId=null;shade=0;$('respawn').hidden=true;drawMap();
         const spawn=game.spawnOptions[game.player.team][e.index]??game.forwardFlag?.spawn;
-        message((game.flags?'':floorLabel(spawn)+' ')+spawn.name+' 已复活'+(lockUnavailable?'':' · 点击画面锁定鼠标'),2.6);
+        message((game.flags?'':floorLabel(spawn)+' ')+spawn.name+' 已复活'+(canRelock()?' · 移动或按 L 锁定鼠标':''),2.6);
       }
       if(e.type==='down'){
         if(e.actor===game.player){clear();releaseAim();drawRespawn();drawMap();}
@@ -827,6 +826,7 @@ function boot(){
   function simulate(dt){
     if(alive(game.player)){
       const p=game.player;
+      if(!lock)mouse.step(p,dt,settings.sensitivity,aim);
       p.yaw+=(Number(keys.has('ArrowRight'))-Number(keys.has('ArrowLeft')))*dt*1.88;
       p.pitch=clamp(p.pitch+(Number(keys.has('ArrowUp'))-Number(keys.has('ArrowDown')))*dt*1.15,-1.38,1.38);
     }
@@ -974,12 +974,13 @@ function boot(){
     locationId=game.mapId;
     begin();
   });
-  document.addEventListener('pointerlockerror',()=>{if(!lock)lockUnavailable=true;});
+  document.addEventListener('pointerlockerror',capture.error);
   document.addEventListener('pointerlockchange',()=>{
     const locked=document.pointerLockElement===canvas;
     if(locked&&(mode!=='playing'||!alive(game.player))){releaseAim();return;}
     if(lock&&!locked&&mode==='playing')panel('paused');
-    lock=locked;freeMouse=null;if(locked)lockUnavailable=false;
+    lock=locked;mouse.reset();
+    if(locked)capture.reset();
     ui['mouse-hint'].hidden=mode!=='playing'||!alive(game.player)||lock;
   });
   function loseFocus(){
@@ -989,6 +990,13 @@ function boot(){
   window.addEventListener('blur',loseFocus);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)loseFocus();});
   window.addEventListener('resize',resize);
+  document.addEventListener('fullscreenchange',mouse.reset);
+  document.addEventListener('mouseout',e=>{
+    if(!lock&&e.target===canvas){
+      mouse.reset();
+      if(!e.relatedTarget&&document.pointerLockElement!==canvas)primary.release();
+    }
+  });
   document.addEventListener('keydown',e=>{
     if(e.code==='Escape'&&mode==='playing'){panel('paused');return;}
     if(mode!=='playing'||e.metaKey)return;
@@ -1006,18 +1014,26 @@ function boot(){
     if(e.code==='Tab'){
       if(e.altKey||e.ctrlKey)return;
       e.preventDefault();
-      if(!e.repeat){scoreboard.hidden=false;drawScores();}
+      if(!e.repeat){mouse.reset();scoreboard.hidden=false;drawScores();}
       return;
     }
     if(['Space','KeyE','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault();
     // Held movement can start at the signal, but never queue an interaction.
     if(e.code==='KeyE'&&(e.repeat||awaitingAttack()))return;
+    // Respawn clears the key set. A key held through the spawn screen can
+    // resume movement on a repeat, with no new initial keydown.
+    const movementKey=/^Key[WASD]$/.test(e.code),held=keys.has(e.code);
     keys.add(e.code);
-    if(e.repeat)return;
+    if(e.repeat&&(!movementKey||held))return;
     if(!alive(game.player)){
       if(e.code==='ArrowRight')nextSpectator();
       if(e.code==='ArrowLeft')nextSpectator(-1);
       return;
+    }
+    if(!lock&&!e.ctrlKey&&!e.altKey){
+      // A repeat may not grant user activation. Keep the next click available
+      // for a normal retry if the browser rejects it.
+      if(e.code==='KeyL'||(canRelock()&&movementKey))lockAim(!e.repeat);
     }
     if(e.code==='Space')jump=true;
     if(e.code==='KeyE')pickup=true;
@@ -1038,8 +1054,9 @@ function boot(){
   function pressButton(e){
     if(mode!=='playing'||!alive(game.player)||game.player.sprinting&&e.button===2)return;
     if(e.button===0){
-      if(!lock&&!e.altKey&&!lockUnavailable){lockAim();return;}
+      // Shooting must work even when lock is denied or already pending.
       if(!game.prepRemaining)primary.press();
+      if(!e.altKey&&canRelock())lockAim(true);
     }
     if(e.button===2){
       e.preventDefault();
@@ -1054,20 +1071,16 @@ function boot(){
   }
   document.addEventListener('pointerup',releaseButton,true);
   document.addEventListener('mouseup',releaseButton,true);
-  document.addEventListener('pointercancel',()=>{primary.reset();aim=false;},true);
+  document.addEventListener('pointercancel',()=>{mouse.reset();primary.reset();aim=false;},true);
   document.addEventListener('contextmenu',e=>{if(mode==='playing')e.preventDefault();},true);
   document.addEventListener('mousemove',e=>{
     const p=game.player;
-    if(mode!=='playing'||!alive(p)||(!lock&&e.target!==canvas&&!e.altKey)){
-      freeMouse=null;return;
+    if(mode!=='playing'||!alive(p)||(!lock&&(!scoreboard.hidden||e.target!==canvas&&!e.altKey))){
+      mouse.reset();return;
     }
-    if(!(e.buttons&1))primary.release();
+    primary.move(e.buttons);
     if(p.weapon!==2&&!(e.buttons&2))aim=false;
-    const s=.00202*settings.sensitivity/100*(aim?.7:1);
-    const dx=lock?(e.movementX||0):freeMouse?e.clientX-freeMouse.x:0;
-    const dy=lock?(e.movementY||0):freeMouse?e.clientY-freeMouse.y:0;
-    freeMouse=lock?null:{x:e.clientX,y:e.clientY};
-    p.yaw+=dx*s;p.pitch=clamp(p.pitch-dy*s,-1.38,1.38);
+    mouse.move(p,e,lock,settings.sensitivity,aim);
   },{passive:true});
   for(const key of ['quality','volume','sensitivity'])$(key).addEventListener('input',()=>{
     settings[key]=key==='quality'?$(key).value:Number($(key).value);

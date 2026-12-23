@@ -54,14 +54,17 @@ export function frameCounter() {
   };
 }
 
-// A press and release can both happen between two fixed simulation steps.
+// Only a live press on the game canvas starts a burst. A move can briefly
+// report zero buttons while pointer lock changes, then report the hold again.
 export function primaryButton() {
-  let held = false, pressed = false;
+  let active = false, held = false, pressed = false;
   return {
-    press() { held = pressed = true; },
-    release() { held = false; },
-    reset() { held = pressed = false; },
+    press() { active = held = pressed = true; },
+    move(buttons) { held = active && Boolean(buttons & 1); },
+    release() { active = held = false; },
+    reset() { active = held = pressed = false; },
     consume() {
+      // A quick tap can start and end between two simulation steps.
       const down = held || pressed;
       pressed = false;
       return down;

@@ -6,10 +6,10 @@
   <meta name="description" content="单人战术射击。选择九张地图上的 5v5 双点拆弹，或前往南极研究所参加 10v10 五点夺旗。">
   <title>突击计划 · 拆弹与夺旗</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=8.2">
+  <link rel="stylesheet" href="style.css?v=8.2.2">
   <script id="startup">
     (()=>{
-      const revision='8.2';
+      const revision='8.2.2';
       // A file: page cannot reliably fetch an ES module graph. The ordinary
       // script includes its JPEGs so canvas and WebGL can also use them locally.
       const bundled=location.protocol==='file:'||new URLSearchParams(location.search).get('offline')==='1';
@@ -60,7 +60,7 @@
 
       // Keep nested imports on the same release as the entry point.
       const modules=[
-        'main','view-state','match','rounds','leaderboard','score-view','tower','port','equipment','roster','graphics',
+        'main','mouse-look','view-state','match','rounds','leaderboard','score-view','tower','port','equipment','roster','graphics',
         'audio','soundscape','presentation','characters','contacts','nameplates','firstperson',
         'explosion','model','scenery','finishes','wayfinding','skylight','port-scene','port-materials','harbor',
         'cruise','cruise-scene','cruise-sunset','cruise-furniture','cruise-water',
@@ -95,7 +95,7 @@
           累计排行榜
         </button>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V8.2</b> 更新记录
+          <b>V8.2.2</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -204,9 +204,24 @@
         <form method="dialog"><button aria-label="关闭更新记录" autofocus>×</button></form>
       </header>
       <div class="version-log">
+        <p class="release-date"><time datetime="2026-12-23">2026.12.23</time></p>
+        <section>
+          <h3><b>V8.2.2</b> 左键射击修复 <small>当前版本</small></h3>
+          <ul>
+            <li>实战中按左键即可射击，重新锁定鼠标不会再吞掉第一枪或整次长按。只想锁定鼠标时可按 L。</li>
+            <li>修复移动鼠标时偶尔中断连射、必须松开再按的问题。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V8.2.1</b> 鼠标转向修复</h3>
+          <ul>
+            <li>九张拆弹地图和南极研究所均已修复。复活后按 WASD 或点击画面会重新尝试锁定鼠标，提前按住移动键也能触发。锁定失败时可按 L 重试。</li>
+            <li>未锁定时，鼠标贴近画面边缘可持续转向，往回移一点即可停止。全屏和窗口模式均可使用。</li>
+          </ul>
+        </section>
         <p class="release-date"><time datetime="2026-12-22">2026.12.22</time></p>
         <section>
-          <h3><b>V8.2</b> 突击计划 · 中央站争夺 <small>当前版本</small></h3>
+          <h3><b>V8.2</b> 突击计划 · 中央站争夺</h3>
           <ul>
             <li>游戏更名为《突击计划》，保留之前的设置和累计战绩。</li>
             <li>南极研究所新增双层中央站。占领一楼 E 旗后，按 3 可选二楼复活。E 旗降至中立时，自动切回上次选择的边缘复活点。</li>
@@ -566,7 +581,7 @@
       </div>
       <div id="round-role" aria-live="polite"></div>
       <button id="pause" aria-label="暂停游戏">Ⅱ</button>
-      <span id="mouse-hint" hidden>点击画面锁定鼠标</span>
+      <span id="mouse-hint" hidden>左键射击 · L 锁定鼠标 · 贴边转向</span>
       <div class="objective"><b></b><span></span></div>
       <div class="objective"><b></b><span></span></div>
       <div class="objective" hidden><b></b><span></span></div>

@@ -48,6 +48,35 @@ test('a tap between ticks survives once, a held button repeats, reset discards b
   assert.equal(button.consume(), false);
 });
 
+test('a transient missing button mask can recover a live burst, even while aiming', () => {
+  const button = primaryButton();
+  button.press();
+  assert.equal(button.consume(), true);
+  button.move(0);
+  assert.equal(button.consume(), false);
+  button.move(3);
+  assert.equal(button.consume(), true);
+  button.move(2);
+  assert.equal(button.consume(), false);
+  button.move(1);
+  assert.equal(button.consume(), true);
+});
+
+test('dragging into play, releasing, or cancelling cannot start a burst from movement alone', () => {
+  const button = primaryButton();
+  button.move(1);
+  assert.equal(button.consume(), false);
+  button.press();
+  button.release();
+  button.move(1);
+  assert.equal(button.consume(), true); // the original quick tap
+  assert.equal(button.consume(), false);
+  button.press();
+  button.reset();
+  button.move(3);
+  assert.equal(button.consume(), false);
+});
+
 const standing = () => ({ crouch: false, grounded: true, vy: 0, stride: 0, gaitPhase: 0 });
 test('view transitions agree at 30 and 120 Hz without snapping on crouch', () => {
   const samples = [30,120].map(rate => {
