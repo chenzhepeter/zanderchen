@@ -25,6 +25,7 @@ export function createLeaderboard(storage,mode='defuse'){
   const fields=['games','wins','kills','deaths','damage',...(drawsAllowed?[conquest?'captures':'controlScore','draws']:['defuses'])];
   // Identity follows the team slot through respawns and side changes.
   const names={player:profileFor('unit',0,true).name};
+  // Keep slots 8 and 9 valid for career records from earlier 10v10 games.
   for(const team of ['unit','hostile'])for(let slot=0;slot<(conquest?10:5);slot++)
     names[team+':'+slot]=profileFor(team,slot,false).name;
   function valid(key,row){

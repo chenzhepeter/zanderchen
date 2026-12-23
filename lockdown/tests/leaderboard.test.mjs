@@ -37,14 +37,14 @@ test('control time earns individual credit without changing the team score or ot
   assert.deepEqual(createLeaderboard(storage,true).rows(),[]);
 });
 
-test('conquest captures, draws and twenty players persist without touching defuse totals',()=>{
+test('conquest captures, draws and sixteen players persist without touching defuse totals',()=>{
   const storage=store(),defuse=createLeaderboard(storage),flags=createLeaderboard(storage,true);
   const bomb=timeout(createLiveMatch());
   defuse.record(bomb);
   const before=defuse.rows();
   const game=createConquest();
   Object.assign(game.player,{captures:4,killCount:2});
-  game.time=300;
+  game.time=game.map.ROUND_TIME;
   tick(game,1/60);
   assert.equal(game.status,'draw');
   assert.equal(flags.record(bomb),false);
@@ -52,18 +52,36 @@ test('conquest captures, draws and twenty players persist without touching defus
   assert.equal(flags.record(game),true);
   assert.equal(flags.record(game),false);
   const restored=createLeaderboard(storage,true);
-  assert.equal(restored.rows().length,20);
+  assert.equal(restored.rows().length,16);
   assert.equal(player(restored).draws,1);
   assert.equal(player(restored).points,1000);
   const second=createConquest(2,0,{playerSide:'hostile'});
   second.tickets.unit=0;
   tick(second,1/60);
   restored.record(second);
-  assert.equal(flags.rows().length,21);
+  assert.equal(flags.rows().length,17);
   assert.equal(player(flags).wins,1);
   assert.equal(player(flags).points,1300);
   assert.deepEqual(defuse.rows(),before);
 });
+
+test('an 8v8 result preserves both teams’ former 10v10 slots in the saved conquest leaderboard',()=>{
+  const storage=store();
+  const old={games:3,wins:1,draws:1,kills:4,deaths:3,damage:512,captures:2};
+  const keys=['unit:8','unit:9','hostile:8','hostile:9'];
+  storage.setItem('lockdown-conquest-leaderboard-v1',JSON.stringify(Object.fromEntries(keys.map(key=>[key,old]))));
+  const board=createLeaderboard(storage,'conquest');
+  const previous=board.rows();
+  assert.deepEqual(previous.map(r=>r.key).sort(),keys.slice().sort());
+  const game=createConquest();
+  game.tickets.unit=0;
+  tick(game,1/60);
+  assert.equal(board.record(game),true);
+  const rows=createLeaderboard(storage,'conquest').rows();
+  assert.equal(rows.length,20);
+  assert.deepEqual(rows.filter(r=>keys.includes(r.key)),previous);
+});
+
 function timeout(game){
   game.time=game.map.ROUND_TIME;
   tick(game,1/60);

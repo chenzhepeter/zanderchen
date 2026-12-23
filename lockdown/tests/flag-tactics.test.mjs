@@ -19,6 +19,8 @@ test('a flank squad stays on task across alarms, but releases respawns and regro
     coordinate();
     const group=raiders();
     assert.equal(group.length,3);
+    const reserves=bots.filter(a=>!a.perch&&!group.includes(a));
+    assert.deepEqual(reserves.map(a=>a.siteCall).sort(),['B','C','E']);
     g.time+=2;
     group[0].life++;
     coordinate();

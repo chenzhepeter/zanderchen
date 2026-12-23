@@ -6,10 +6,11 @@ import { teamStanding } from '../flag-view.js';
 
 const teams=['unit','hostile'];
 const match=(playerSide='unit',spawn=0)=>createConquest(2,spawn,{playerSide,seed:234});
+const opponent=g=>g.actors.find(a=>a.team!==g.player.team&&a.slot===0);
 const at=(a,{x,y,z})=>Object.assign(a,{x,y,z});
 const advance=(g,frames)=>{for(let i=0;i<frames;i++)tick(g,1/60);};
 
-test('polar is separate from the nine bomb maps, with ten players and two edge bases per side',()=>{
+test('polar is separate from the nine bomb maps, with eight players and two edge bases per side',()=>{
   assert.equal(Object.keys(maps).length,9);
   assert.ok(!maps.polar);
   for(const team of teams)for(let spawn=0;spawn<2;spawn++){
@@ -17,7 +18,8 @@ test('polar is separate from the nine bomb maps, with ten players and two edge b
     assert.equal(g.mode,'conquest');
     assert.equal(g.mapId,'polar');
     assert.equal(g.round,2);
-    assert.equal(g.remaining,300);
+    assert.equal(g.remaining,240);
+    assert.equal(g.map.ROUND_TIME,240);
     assert.equal(g.prepRemaining,0);
     assert.deepEqual(g.sites,[]);
     assert.equal(g.flags.length,5);
@@ -27,15 +29,15 @@ test('polar is separate from the nine bomb maps, with ten players and two edge b
     assert.equal(g.actors[0],g.player);
     assert.equal(g.player.team,team);
     assert.equal(distance(g.player,g.spawnOptions[team][spawn]),0);
-    assert.equal(new Set(g.actors.map(a=>a.name)).size,20);
+    assert.equal(new Set(g.actors.map(a=>a.name)).size,16);
     assert.ok(g.actors.every((a,i)=>a.id===i&&a.captures===0&&!g.actors.some(b=>a!==b&&distance(a,b)<1.32)));
     for(const side of teams){
       const squad=g.actors.filter(a=>a.team===side);
-      assert.equal(squad.length,10);
-      assert.equal(new Set(squad.map(a=>a.slot)).size,10);
+      assert.equal(squad.length,8);
+      assert.equal(new Set(squad.map(a=>a.slot)).size,8);
       assert.equal(g.spawnOptions[side].length,2);
-      assert.equal(squad.filter(a=>a.startIndex===0).length,5);
-      assert.equal(squad.filter(a=>a.startIndex===1).length,5);
+      assert.equal(squad.filter(a=>a.startIndex===0).length,4);
+      assert.equal(squad.filter(a=>a.startIndex===1).length,4);
       assert.equal(squad.filter(a=>a.profile.primary===2).length,1);
       assert.ok(squad.every(a=>a.y===0&&(side==='unit'?a.x<10:a.x>158)));
     }
@@ -51,15 +53,15 @@ test('team readouts distinguish remaining tickets, living players and actual own
   Object.assign(g.flags[0],{owner:'unit',progress:.4,contested:true});
   Object.assign(g.flags[1],{raising:'hostile',progress:.6});
   Object.assign(g.flags[2],{owner:'unit',progress:1});
-  assert.equal(teamStanding(g,'unit').caption,'蓝队　兵力 81　存活 9/10　控旗 2 · A C');
-  assert.equal(teamStanding(g,'hostile').caption,'橙队　兵力 100　存活 10/10　控旗 0');
-  at(g.actors[10],g.flags[1]);
+  assert.equal(teamStanding(g,'unit').caption,'蓝队　兵力 81　存活 7/8　控旗 2 · A C');
+  assert.equal(teamStanding(g,'hostile').caption,'橙队　兵力 100　存活 8/8　控旗 0');
+  at(opponent(g),g.flags[1]);
   updateFlags(g,2);
-  assert.equal(teamStanding(g,'hostile').strength,'存活 10/10　控旗 1 · B');
+  assert.equal(teamStanding(g,'hostile').strength,'存活 8/8　控旗 1 · B');
 });
 
 test('a neutral pole takes five seconds even with friends, and only living same-level opponents contest it',()=>{
-  const g=match(),f=g.flags[1],p=g.player,ally=g.actors[1],enemy=g.actors[10];
+  const g=match(),f=g.flags[1],p=g.player,ally=g.actors[1],enemy=opponent(g);
   assert.ok(f.y>0);
   for(const a of [p,ally,enemy])at(a,f);
   p.x+=6;
@@ -100,7 +102,7 @@ test('under enemy control, lower for five seconds then raise for another five, i
   assert.deepEqual(g.events.map(e=>e.type),['flagNeutralized','flagCaptured']);
   assert.deepEqual(g.tickets,{unit:100,hostile:100});
   g.player.x+=6.01;
-  const foe=g.actors[10];
+  const foe=opponent(g);
   at(foe,f);
   updateFlags(g,2);
   assert.equal(f.progress,.6);
@@ -113,7 +115,7 @@ test('under enemy control, lower for five seconds then raise for another five, i
 
 test('a real shot costs the victim one ticket and both teams respawn five seconds after death',()=>{
   for(const side of teams){
-    const g=match(side),p=g.player,foe=g.actors[10];
+    const g=match(side),p=g.player,foe=opponent(g);
     g.actors=[p,foe];
     at(foe,p);
     p.yaw=side==='unit'?Math.PI/2:-Math.PI/2;
@@ -137,7 +139,7 @@ test('a real shot costs the victim one ticket and both teams respawn five second
 for(const side of teams){
   test(side+' · only the owner can select the station and its upper floor cannot contest E',()=>{
     const g=match(side,1),p=g.player,f=g.forwardFlag,other=teams.find(t=>t!==side);
-    const ally=g.actors[side==='unit'?1:11],enemy=g.actors[10];
+    const ally=g.actors.find(a=>a.team===side&&a.slot===1),enemy=opponent(g);
     g.actors=[p,ally,enemy];
     assert.equal(f.call,'E');
     assert.equal(f.x,f.spawn.x);
@@ -164,7 +166,7 @@ for(const side of teams){
   });
 
   test(side+' · losing the station on the respawn tick restores the last selected camp',()=>{
-    const g=match(side),p=g.player,f=g.forwardFlag,foe=g.actors[10];
+    const g=match(side),p=g.player,f=g.forwardFlag,foe=opponent(g);
     at(p,f);updateFlags(g,5);
     Object.assign(p,{hp:0,respawnAt:0});
     assert.ok(selectSpawn(g,1)&&selectSpawn(g,2));
@@ -184,7 +186,7 @@ for(const side of teams){
 }
 
 test('the fifth flag blocks a due respawn until a survivor neutralizes any flag',()=>{
-  const g=match(),p=g.player,ally=g.actors[1],enemy=g.actors[10];
+  const g=match(),p=g.player,ally=g.actors[1],enemy=opponent(g);
   g.actors=[p,ally,enemy];
   for(const f of g.flags)Object.assign(f,{owner:'hostile',progress:1});
   Object.assign(g.flags[4],{owner:null,raising:'hostile',progress:.999});
@@ -218,7 +220,7 @@ test('a locked wipe, zero tickets, and timeouts including a draw resolve once',(
   assert.equal(locked.winner,'unit');
   assert.equal(locked.tickets.hostile,0);
   assert.equal(locked.status,'won');
-  assert.ok(locked.remaining>299);
+  assert.ok(locked.remaining>239);
   const empty=match();
   empty.tickets.unit=0;
   tick(empty,1/60);
@@ -226,11 +228,13 @@ test('a locked wipe, zero tickets, and timeouts including a draw resolve once',(
   assert.equal(empty.status,'lost');
   for(const [unit,hostile,winner,status] of [[2,1,'unit','lost'],[1,2,'hostile','won'],[2,2,null,'draw']]){
     const g=match('hostile');
-    g.time=299.999;
+    g.time=239.99;
     g.tickets={unit,hostile};
+    tick(g,.009);
+    assert.equal(g.status,'playing');
     tick(g,1/60);
     tick(g,1/60);
-    assert.equal(g.time,300);
+    assert.equal(g.time,240);
     assert.equal(g.remaining,0);
     assert.equal(g.winner,winner);
     assert.equal(g.status,status);

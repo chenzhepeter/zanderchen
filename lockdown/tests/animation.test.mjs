@@ -19,7 +19,7 @@ const {combatVisuals,mistOpacity}=await import('../presentation.js');
 const {character,updateCharacter}=await import('../characters.js');
 const {contactShadows}=await import('../contacts.js');
 
-test('all twenty polar rigs render with finite positions and pole height follows the signal',()=>{
+test('all sixteen polar rigs render with finite positions and pole height follows the signal',()=>{
   const g=createConquest(),scene=new T.Scene(),camera=new T.PerspectiveCamera(69,1,.065,265);
   const fixtures=flagFixtures(scene,g.map);
   const cloth=scene.children.filter(m=>m.geometry?.type==='PlaneGeometry');
@@ -35,7 +35,7 @@ test('all twenty polar rigs render with finite positions and pole height follows
   combat.update(g,1/60,true,g.actors[2],false,0,0,false);
   scene.updateMatrixWorld();
   const rigs=scene.children.filter(m=>m.isSkinnedMesh);
-  assert.equal(rigs.length,20);
+  assert.equal(rigs.length,16);
   for(const m of rigs){
     assert.ok(m.geometry.attributes.position.array.every(Number.isFinite));
     assert.ok(m.skeleton.bones.every(b=>b.matrixWorld.elements.every(Number.isFinite)));

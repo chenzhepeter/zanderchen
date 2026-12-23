@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="单人战术射击。九张地图 5v5 双点拆弹、南极研究所 10v10 夺旗、日晷广场 5v5 控制点。">
+  <meta name="description" content="单人战术射击。九张地图 5v5 双点拆弹、南极研究所 8v8 夺旗、日晷广场 5v5 控制点。">
   <title>突击计划 · 拆弹、夺旗与控制点</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=9.1.1">
+  <link rel="stylesheet" href="style.css?v=9.1.2">
   <script id="startup">
     (()=>{
-      const revision='9.1.1';
+      const revision='9.1.2';
       // A file: page cannot reliably fetch an ES module graph. The ordinary
       // script includes its JPEGs so canvas and WebGL can also use them locally.
       const bundled=location.protocol==='file:'||new URLSearchParams(location.search).get('offline')==='1';
@@ -105,7 +105,7 @@
           累计排行榜
         </button>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V9.1.1</b> 更新记录
+          <b>V9.1.2</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -119,7 +119,7 @@
           </button>
           <button type="button" data-mode="conquest" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 22V3c6-4 9 4 16 0v11c-7 4-10-4-16 0"/></svg>
-            夺旗模式 <small>10v10</small>
+            夺旗模式 <small>8v8</small>
           </button>
           <button type="button" data-mode="control" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 22 12 12 22 2 12Z"/><circle cx="12" cy="12" r="4"/></svg>
@@ -214,7 +214,7 @@
     </section>
 
     <dialog id="plan-dialog" aria-labelledby="plan-title">
-      <header><div><p class="eyebrow">10v10 夺旗 <b>／</b> 184 × 116 米</p><h2 id="plan-title">南极研究所</h2></div>
+      <header><div><p class="eyebrow">8v8 夺旗 <b>／</b> 184 × 116 米</p><h2 id="plan-title">南极研究所</h2></div>
         <form method="dialog"><button aria-label="关闭地图" autofocus>×</button></form>
       </header>
       <div id="plan-controls" role="group" aria-label="地图图层">
@@ -232,7 +232,14 @@
       <div class="version-log">
         <p class="release-date"><time datetime="2026-12-24">2026.12.24</time></p>
         <section>
-          <h3><b>V9.1.1</b> 控制点轮换 <small>当前版本</small></h3>
+          <h3><b>V9.1.2</b> 南极研究所 · 8v8 夺旗 <small>当前版本</small></h3>
+          <ul>
+            <li>夺旗模式改为每队 8 人，每局限时 4 分钟。双方仍各有 100 兵力，阵亡后 5 秒复活。</li>
+            <li>调整电脑队员派出突袭小队的条件，狙击手在高地掩护时，队友也能组队争夺远端旗点。</li>
+          </ul>
+        </section>
+        <section>
+          <h3><b>V9.1.1</b> 控制点轮换</h3>
           <ul>
             <li>日晷广场改为每 40 秒换点。每局仍为 4 分钟，两层各随机抽取 3 个控制点，整局 6 个点不重复。</li>
           </ul>

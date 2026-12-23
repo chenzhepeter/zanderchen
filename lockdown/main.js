@@ -15,6 +15,7 @@ import { mall } from './mall.js';
 import { buildGalleria } from './mall-atrium.js';
 import { controlPanel, controlColor, controlLabel } from './control-view.js';
 import { createConquest, createControl, routeBetween } from './match.js';
+import { CONQUEST_TIME, INITIAL_TICKETS, TEAM_SIZE } from './conquest.js';
 import { CONTROL_INTERVAL, CONTROL_POINT_COUNT, CONTROL_TIME, inControl } from './control.js';
 import { flagFixtures, flagPanel, teamLabel, flagColor, teamStanding } from './flag-view.js';
 import { setupPlan, drawRelief, drawClimbs } from './polar-plan.js';
@@ -413,7 +414,7 @@ function boot(){
     }
     if(conquest){
       previewPlan(game);
-      $('mode-intro').textContent='每队 100 兵力，阵亡一人扣 1。先归零的一方落败，5 分钟后兵力多的一方获胜。';
+      $('mode-intro').textContent='每队 '+INITIAL_TICKETS+' 兵力，阵亡一人扣 1。先归零的一方落败，'+CONQUEST_TIME/60+' 分钟后兵力多的一方获胜。';
       $('support').textContent='五旗封锁下全员阵亡，兵力归零。时间到时兵力相同则平局。';
       return;
     }
@@ -454,7 +455,7 @@ function boot(){
     flagsUI.begin(game,markers);
     controlUI.begin(game,markers[0]);
     ui.progress.max=conquest?1:DEFUSE_TIME;
-    $('panel-mode').textContent=control?'5V5 控制点':conquest?'10V10 夺旗':'5V5 拆弹';
+    $('panel-mode').textContent=control?'5V5 控制点':conquest?TEAM_SIZE+'V'+TEAM_SIZE+' 夺旗':'5V5 拆弹';
     for(const team of ['unit','hostile']){
       const name=teams?teamLabel[team]:sideName[team]+'方';
       $(team+'-scores').parentElement.caption.textContent=name;

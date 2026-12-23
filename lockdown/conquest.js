@@ -1,13 +1,14 @@
-export const CONQUEST_TIME=300;
+export const CONQUEST_TIME=240;
 export const CONQUEST_RESPAWN=5;
 export const INITIAL_TICKETS=100;
 export const FLAG_RADIUS=6;
 export const FLAG_SECONDS=5;
-export const TEAM_SIZE=10;
+export const TEAM_SIZE=8;
 
 const teams=['unit','hostile'];
 const homeFlag={unit:'A',hostile:'D'};
 const farFlag={unit:'D',hostile:'A'};
+const raidSize=3;
 
 export function inFlag(a,flag){
   return a.hp>0&&Math.abs(a.y-flag.y)<.9
@@ -132,13 +133,16 @@ function raid(game,team,squad,jobs,available){
     state.group=null;
     return;
   }
-  if(game.time>=state.next&&squad.length>=7&&!home.flag.contested&&!home.flag.occupant){
+  // The player and an overwatching marksman are outside this squad. Leave
+  // one available runner per flag between the safe home and the raid target.
+  const reserves=jobs.length-2;
+  if(game.time>=state.next&&squad.length>=raidSize+reserves&&!home.flag.contested&&!home.flag.occupant){
     // Pair the closest fighters with runners who push through contacts
     // (the same slots that keep moving under fire in updateBot).
     const score=i=>away.costs[i]-(squad[i].slot%3===0?55:0);
     const candidates=[...available].filter(i=>away.costs[i]>=0&&squad[i].siteCall!==home.flag.call)
       .sort((i,j)=>score(i)-score(j));
-    state.group=candidates.slice(0,3).map(i=>({bot:squad[i],life:squad[i].life}));
+    state.group=candidates.slice(0,raidSize).map(i=>({bot:squad[i],life:squad[i].life}));
     state.until=game.time+21;
     state.next=game.time+36;
   }
