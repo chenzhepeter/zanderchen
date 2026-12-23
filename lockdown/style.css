@@ -496,7 +496,7 @@ progress{width:100%;height:5px;display:block;margin-top:7px;border:0;accent-colo
 #mall-gates{display:flex;align-items:center;gap:7px;margin-bottom:14px;font-size:13px}
 #mall-gates span{margin-right:6px;color:var(--muted)}
 #mall-gates button{flex:1;min-height:33px;padding:5px 9px}
-.control #result-sites{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.control #result-sites{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .control #result-sites div{padding:7px 4px 7px 40px}
 .control #result-sites b{width:24px;height:24px;left:8px;font-size:15px}
 .control #result-sites dd{font-size:12px;gap:0 8px}

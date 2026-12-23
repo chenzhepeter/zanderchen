@@ -6,10 +6,10 @@
   <meta name="description" content="单人战术射击。九张地图 5v5 双点拆弹、南极研究所 10v10 夺旗、日晷广场 5v5 控制点。">
   <title>突击计划 · 拆弹、夺旗与控制点</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=9.1">
+  <link rel="stylesheet" href="style.css?v=9.1.1">
   <script id="startup">
     (()=>{
-      const revision='9.1';
+      const revision='9.1.1';
       // A file: page cannot reliably fetch an ES module graph. The ordinary
       // script includes its JPEGs so canvas and WebGL can also use them locally.
       const bundled=location.protocol==='file:'||new URLSearchParams(location.search).get('offline')==='1';
@@ -105,7 +105,7 @@
           累计排行榜
         </button>
         <button type="button" id="version-button" aria-haspopup="dialog" aria-controls="versions">
-          <b>V9.1</b> 更新记录
+          <b>V9.1.1</b> 更新记录
           <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v5h5M2 8a8 8 0 1 1 1.1 6M10 6v4l3 2"/></svg>
         </button>
       </header>
@@ -130,8 +130,8 @@
         <div id="mall-brief" hidden>
           <div><p class="eyebrow">01　MERIDIAN GALLERIA</p><h2>日晷广场</h2></div>
           <div class="mall-floors">
-            <div><small>1F</small>中庭 · 超市 · 商街 · 展厅<b>10 选 4</b></div>
-            <div><small>2F</small>花桥 · 影院 · 观景廊<b>10 选 4</b></div>
+            <div><small>1F</small>中庭 · 超市 · 商街 · 展厅<b></b></div>
+            <div><small>2F</small>花桥 · 影院 · 观景廊<b></b></div>
           </div>
         </div>
         <div id="polar-brief" hidden>
@@ -230,9 +230,16 @@
         <form method="dialog"><button aria-label="关闭更新记录" autofocus>×</button></form>
       </header>
       <div class="version-log">
+        <p class="release-date"><time datetime="2026-12-24">2026.12.24</time></p>
+        <section>
+          <h3><b>V9.1.1</b> 控制点轮换 <small>当前版本</small></h3>
+          <ul>
+            <li>日晷广场改为每 40 秒换点。每局仍为 4 分钟，两层各随机抽取 3 个控制点，整局 6 个点不重复。</li>
+          </ul>
+        </section>
         <p class="release-date"><time datetime="2026-12-23">2026.12.23</time></p>
         <section>
-          <h3><b>V9.1</b> 日晷广场 · 随机换点 <small>当前版本</small></h3>
+          <h3><b>V9.1</b> 日晷广场 · 随机换点</h3>
           <ul>
             <li>两层共 20 个预设控制点。每局每层随机抽 4 个，每 30 秒换点，局内不重复。结算按出现顺序列出双方得分。</li>
             <li>双方各有南北两个出发点，复活时可按 1 或 2 换门。中庭扶梯收窄、缩短，新增两座影院梯、商街侧路和南展厅侧门。</li>

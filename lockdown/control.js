@@ -2,15 +2,16 @@ import { inFlag as inControl } from './conquest.js';
 
 export { inControl };
 export const CONTROL_TIME=240;
-export const CONTROL_INTERVAL=30;
+export const CONTROL_INTERVAL=40;
+export const CONTROL_POINT_COUNT=CONTROL_TIME/CONTROL_INTERVAL;
 export const CONTROL_RESPAWN=5;
 export const CONTROL_TEAM_SIZE=5;
 
 // Sample without replacement, before combat consumes the seeded stream.
-// Take four per floor and favour rounds that don't put most of the action
+// Split points evenly between floors and favour rounds that don't put most of the action
 // next to one team's gates. Bound the search even for a pathological seed.
 function schedule(game,random){
-  const count=CONTROL_TIME/CONTROL_INTERVAL,centre=game.map.BOUNDS.x2/2;
+  const count=CONTROL_POINT_COUNT,centre=game.map.BOUNDS.x2/2;
   let best,penalty=Infinity;
   for(let attempt=0;attempt<24&&penalty>0;attempt++){
     const bag=game.points.slice(),order=[];

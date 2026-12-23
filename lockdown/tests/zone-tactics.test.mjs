@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createConquest, createControl, tick } from '../match.js';
 import { inFlag } from '../conquest.js';
-import { assignControl } from '../control.js';
+import { assignControl, CONTROL_INTERVAL } from '../control.js';
 
 // Isolate one guard. Freeze strategic reassignment so that being sent
 // elsewhere after a capture cannot be mistaken for abandoning a zone.
@@ -12,7 +12,7 @@ function guard(game,point){
   game.coordinateAt=Infinity;
   if(game.activePoint){
     game.activePoint=point;
-    game.pointRemaining=30;
+    game.pointRemaining=CONTROL_INTERVAL;
     assignControl(game,bot);
   }
   const post=game.flags?point.posts[bot.slot]:bot.controlPost;

@@ -42,24 +42,24 @@ test('the mall splits each team across two protected gates, with a choice of sta
   }
 });
 
-test('the seeded schedule takes eight different points and changes seven times on exact boundaries',()=>{
+test('the seeded schedule takes six different points and changes five times on 40-second boundaries',()=>{
   for(const seed of [1,500,1000,1500,2000]){
     const g=match('unit',seed);
     const schedule=game=>[game.activePoint,...game.rotation].map(p=>p.call);
     const order=schedule(g);
     assert.deepEqual(order,schedule(match('hostile',seed)));
-    assert.equal(order.length,8);
-    assert.equal(new Set(order).size,8);
-    assert.equal([g.activePoint,...g.rotation].filter(p=>p.y===0).length,4);
+    assert.equal(order.length,6);
+    assert.equal(new Set(order).size,6);
+    assert.equal([g.activePoint,...g.rotation].filter(p=>p.y===0).length,3);
     for(const [i,call] of order.entries()){
       assert.equal(g.activePoint.call,call);
       assert.equal(g.pointHistory.length,i+1);
-      assert.equal(g.pointRemaining,30);
+      assert.equal(g.pointRemaining,40);
       assert.ok(g.actors.every(a=>a.siteCall===call));
-      updateControl(g,29.99);
+      updateControl(g,39.99);
       assert.equal(g.activePoint.call,call);
       updateControl(g,.01);
-      assert.equal(g.events.length,Math.min(i+1,7));
+      assert.equal(g.events.length,Math.min(i+1,5));
     }
     assert.equal(g.pointRemaining,0);
     assert.deepEqual(g.events.map(e=>e.point.call),order.slice(1));
@@ -73,8 +73,8 @@ test('all twenty distinct locations can open a round, with varied routes and bal
     const g=match('unit',i*3983917);
     starts.add(g.activePoint.call);
     const points=[g.activePoint,...g.rotation];
-    assert.equal(new Set(points).size,8);
-    assert.ok(Math.abs(points.reduce((sum,p)=>sum+p.x-66,0)/8)<5);
+    assert.equal(new Set(points).size,6);
+    assert.ok(Math.abs(points.reduce((sum,p)=>sum+p.x-66,0)/points.length)<5);
     for(const a of g.actors)if(a.via)stairs.add(g.map.stairsAt(a.via.x,a.via.z).name);
   }
   assert.equal(starts.size,20);
@@ -115,21 +115,21 @@ test('a straddling tick gives each point exactly its part of the frame',()=>{
   const g=match(),first=g.activePoint,next=g.rotation[0];
   at(g.player,g.player.controlPost);
   at(g.actors[5],next.posts.hostile[0]);
-  updateControl(g,29.5);
+  updateControl(g,39.5);
   updateControl(g,1.5);
   assert.equal(g.activePoint,next);
-  assert.deepEqual(first.scores,{unit:30,hostile:0});
+  assert.deepEqual(first.scores,{unit:40,hostile:0});
   assert.deepEqual(next.scores,{unit:0,hostile:1});
   assert.equal(first.occupant,null);
   assert.equal(g.activePoint.occupant,'hostile');
-  assert.equal(g.pointRemaining,29);
-  assert.deepEqual(g.scores,{unit:30,hostile:1});
+  assert.equal(g.pointRemaining,39);
+  assert.deepEqual(g.scores,{unit:40,hostile:1});
   assert.equal(g.events[0].type,'controlChanged');
 });
 
 test('both sides revive five seconds after a lethal shot, including during a fountain round',()=>{
   for(const side of teams){
-    const g=match(side),p=g.player,foe=g.actors[5];
+    const g=match(side,103581842),p=g.player,foe=g.actors[5];
     assert.equal(g.activePoint.call,'A');
     g.actors=[p,foe];
     at(foe,p);
@@ -222,10 +222,10 @@ test('bots contest both floors for a complete seeded match and point totals reco
     for(const e of g.events)if(e.type==='controlChanged')rotations++;
     g.events.length=0;
   }
-  assert.equal(rotations,7);
+  assert.equal(rotations,5);
   assert.ok(visited.size>=4);
   assert.equal(new Set(g.points.filter(p=>visited.has(p.call)).map(p=>p.y)).size,2);
-  assert.equal(g.pointHistory.length,8);
+  assert.equal(g.pointHistory.length,6);
   assert.notEqual(g.status,'playing');
   for(const side of teams){
     assert.equal(g.scores[side],g.pointHistory.reduce((sum,p)=>sum+p.scores[side],0));

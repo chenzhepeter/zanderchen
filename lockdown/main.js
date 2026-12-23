@@ -15,7 +15,7 @@ import { mall } from './mall.js';
 import { buildGalleria } from './mall-atrium.js';
 import { controlPanel, controlColor, controlLabel } from './control-view.js';
 import { createConquest, createControl, routeBetween } from './match.js';
-import { inControl } from './control.js';
+import { CONTROL_INTERVAL, CONTROL_POINT_COUNT, CONTROL_TIME, inControl } from './control.js';
 import { flagFixtures, flagPanel, teamLabel, flagColor, teamStanding } from './flag-view.js';
 import { setupPlan, drawRelief, drawClimbs } from './polar-plan.js';
 import { randomOpening, roundSeries, savedSpawnChoice, scenePicker } from './rounds.js';
@@ -404,8 +404,11 @@ function boot(){
         b.textContent=(i+1)+'　'+gates[i].name;
         b.setAttribute('aria-pressed',String(i===game.player.spawnChoice));
       });
-      $('mode-intro').textContent='每 30 秒换点。同层圈内只有一队时，每秒得 1 分。双方争夺或无人时暂停计分。';
-      $('support').textContent='每局 4 分钟，随机抽取 8 个不同的控制点。总分高者获胜。';
+      for(const label of $('mall-brief').querySelectorAll('.mall-floors b')){
+        label.textContent=game.points.length/2+' 选 '+CONTROL_POINT_COUNT/2;
+      }
+      $('mode-intro').textContent='每 '+CONTROL_INTERVAL+' 秒换点。同层圈内只有一队时，每秒得 1 分。双方争夺或无人时暂停计分。';
+      $('support').textContent='每局 '+CONTROL_TIME/60+' 分钟，随机抽取 '+CONTROL_POINT_COUNT+' 个不同的控制点。总分高者获胜。';
       return;
     }
     if(conquest){
